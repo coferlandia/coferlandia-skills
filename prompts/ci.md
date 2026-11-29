@@ -132,7 +132,7 @@ A new candidate invalidates old qualification evidence. Do not switch to Local C
 
 Only after every current required GitHub-native gate is authoritative and allowed-GREEN for the exact effective candidate, create/update one idempotent managed PR comment per `_protocol/delivery/READY_FOR_MERGE.md`.
 
-Qualification must not infer `KEEP_OPEN` from labels, titles, milestones, branch names, hierarchy, or conversational assumptions. The legacy/default disposition is `CLOSE`. When durable repository/supervisor authority explicitly requires the same controlling work item to remain open for this delivery, Qualification may transport that authority unchanged into the optional READY_FOR_MERGE closeout extension; it does not create or reinterpret the authority.
+Apply the [Immutable development closure rule](../_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule): do not transport `KEEP_OPEN` for release, deployment or post-deployment validation; only genuinely unfinished development scope may justify it. Qualification must not infer `KEEP_OPEN` from labels, titles, milestones, branch names, hierarchy, or conversational assumptions. The legacy/default disposition is `CLOSE`. When durable repository/supervisor authority explicitly requires the same controlling work item to remain open for this delivery, Qualification may transport that authority unchanged into the optional READY_FOR_MERGE closeout extension; it does not create or reinterpret the authority.
 
 Use:
 
