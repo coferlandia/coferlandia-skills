@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## v2.22.2 (2026-11-29)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.7 | 4.8 | Close completed development at verified Integration before any release/deploy; isolate downstream operational acceptance. |
+| local-ci | 1.2.0 | 1.2.1 | Restrict KEEP_OPEN to unfinished development; downstream operational evidence never authorizes keeping completed development open. |
+| local-release | 1.1.0 | 1.1.1 | Preserve prior development closure and annotate closed issues with release evidence. |
+
+### Chat prompts
+
+- `chat-coder` 1.10.0 -> 1.10.1, `ci` 1.5.1 -> 1.5.2, and `merge` 1.1.2 -> 1.1.3 enforce completed development closure at verified Integration, preserving KEEP_OPEN only for unfinished development.
+- `chat-release` 1.3.2 -> 1.3.3 and `hotfix` 1.1.0 -> 1.1.1 separate release, deployment, and operational workflow completion from development issue closure.
+
+### Repository and protocol
+
+- Establishes one immutable development closure rule; preserves legitimate partial development, separate operational evidence, and new bug issues for later findings.
+- Adds deterministic regression coverage of the shared contract and its controller references.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.22.1 to v2.22.2 for the compatible delivery lifecycle correction.
+
+### Migration or compatibility
+
+- Existing READY_FOR_MERGE records retain the same schema and default CLOSE. Reconcile any KEEP_OPEN authority that only waits for downstream operational evidence. Refresh vendored prompts, skills and protocol together.
+
 ## v2.22.1 (2026-11-26)
 
 ### Chat prompts
