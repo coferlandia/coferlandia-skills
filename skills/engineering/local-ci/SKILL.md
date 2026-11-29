@@ -45,7 +45,7 @@ Once this skill is active, the Qualification strategy is `LOCAL`. Do not ask a s
 3. Prove handoff Candidate SHA equals current PR head/current assigned candidate.
 4. Load `.coferlandia/ci/profile.json` and validate/fingerprint it with `coferlandia-ci-adapter` tooling when available.
 5. Confirm the profile has a non-empty `local.qualification_commands` list and required environment/services are available.
-6. Require `Base SHA observed` from the handoff. For `identity.base_sensitive = true`, re-read the current authoritative base and resolve the repository-authorized effective/synthetic merge candidate for the frozen Development candidate before starting expensive local commands.
+6. Require `Base SHA observed` from the handoff; a legacy schema-v1 `Base SHA synchronized` may be normalized to the historical observed base for that unchanged candidate. For `identity.base_sensitive = true`, re-read the current authoritative base and resolve the repository-authorized effective/synthetic merge candidate for the frozen Development candidate before starting expensive local commands.
 
 A stale/missing handoff or invalid profile blocks qualification. Do not substitute older local results or remote CI evidence. Base movement alone is not a blocker and must not force source-branch mutation. If an actual conflict, effective-candidate construction failure, or explicit repository policy requires source-branch reconciliation, return `DEVELOPMENT_RECONCILIATION_REQUIRED`; Local CI must not silently currentize or mutate the candidate inside Qualification. Return to the already-resolved upstream Development flow when one exists; otherwise report the state and stop.
 
