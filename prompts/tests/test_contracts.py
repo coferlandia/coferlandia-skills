@@ -381,6 +381,8 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("Base advancement alone is never a reason to manufacture a new Development candidate", ci)
         self.assertIn("Base SHA observed:", ready)
         self.assertIn("base-only movement does **not** invalidate this Development handoff by itself", ready)
+        self.assertIn("legacy schema-v1 handoff", ready)
+        self.assertIn("legacy schema-v1 `Base SHA synchronized`", ci)
         self.assertIn("DEVELOPMENT_RECONCILIATION_REQUIRED", local_ci)
         self.assertIn("Base movement alone is not a blocker", local_ci)
         self.assertIn("must not silently currentize or mutate the candidate inside Qualification", local_ci)
