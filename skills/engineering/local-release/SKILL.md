@@ -11,7 +11,7 @@ compatibility: >
   repository-approved release work-surface, integration, and publication mechanisms.
 metadata:
   author: coferlandia
-  version: "1.1.0"
+  version: "1.1.1"
   category: engineering
   status: active
   tested: "2026-09-21 - LOCAL release candidate initialization, optional frozen/materialized candidate identity, source-drift independence, aggregate review, READY_FOR_RELEASE, qualification boundaries, and publisher composition covered by contract tests."
