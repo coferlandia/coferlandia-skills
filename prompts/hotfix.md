@@ -70,7 +70,7 @@ For a free-form report:
    - reproduction/evidence;
    - impact;
    - known constraints;
-   - acceptance criterion for production stabilization.
+   - development acceptance criteria and, separately, production stabilization criteria owned by the operational HOTFIX lifecycle.
 
 Do not fabricate reproduction steps, impact, root cause or certainty. Mark unknown facts as unknown and continue only when the hotfix can still be bounded safely.
 
