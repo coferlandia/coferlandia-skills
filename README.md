@@ -168,6 +168,11 @@ AGENTS.md        Entry point for agents
 
 **v2.23.0 — 2026-11-29**
 
+| Changed skill | Version | Main change |
+|---|---:|---|
+| software-development | 4.8 | Recasts standard implementation as one approved plan, one implementation loop, and one frozen-candidate validation/review handoff; in-scope acceptance evidence no longer creates procedural phases or repeated approvals. |
+| local-ci | 1.3.0 | Qualifies the frozen Development head against the current effective/synthetic merge candidate and requests Development reconciliation only for real conflicts, candidate-construction failures, or explicit repository policy. |
+
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
 
