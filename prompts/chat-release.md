@@ -41,6 +41,8 @@ Invoking `chat-release` selects release Qualification strategy `GITHUB_NATIVE`. 
 
 A release is not inferred merely because development work is merged, a branch exists, CI is green, or a commit has not yet been tagged.
 
+Under the [Immutable development closure rule](../_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule), included completed development work items close during their Integration, not during this release. Release metadata may annotate already closed work; never defer or reopen development for publication, deployment or operational acceptance.
+
 Unless the user explicitly requests a dry-run/planning-only release, an explicit `chat-release` invocation authorizes this controller's release-side effects: initialization/reuse of the repository-approved release work surface, repository-approved release integration, and publication through `coferlandia-release-publisher`. It never grants deployment authority.
 
 ## Repository authority
