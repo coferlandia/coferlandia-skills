@@ -39,7 +39,7 @@ Invoking this skill selects `LOCAL` for release Qualification. It **never falls 
 
 The target repository owns its release topology, source/target refs, release manifest, local qualification commands, integration method, publication requirements, reconciliation and deployment policy. This skill must not hardcode project branch names, workflow names, test commands, version numbers, runners or production topology.
 
-This skill **must not deploy**. Deployment remains a separate repository-owned authority.
+This skill **must not deploy**. Deployment remains a separate repository-owned authority. Apply the canonical `_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule`: included completed development work closes at Integration, before this release; only annotate already closed issues with release evidence.
 
 ## Activation boundary
 
