@@ -16,7 +16,7 @@ PR: <number>
 Branch: <branch>
 Candidate SHA: <exact PR head>
 Base SHA studied: <exact authoritative base studied during development>
-Base SHA synchronized: <exact authoritative development base reconciled into the candidate immediately before handoff>
+Base SHA observed: <exact authoritative development base observed when the candidate was frozen>
 Implementation: COMPLETE
 Development validation: <fresh evidence for every applicable required development check>
 Development evidence: <concise proof containing candidate:<exact PR head SHA>>
@@ -32,8 +32,8 @@ Validity requires all of the following:
 - the recorded Candidate SHA equals the current PR head;
 - when repository policy exposes a controlling PR work item, the `Issue:` field matches that exact current identity; the same controlling work-item identity must be preserved through `READY_FOR_MERGE` and Integration closeout;
 - the handoff exists and validates before any repository-declared Qualification activation mutation such as Draft -> Ready; activation never backfills or implies `READY_FOR_CI`;
-- `Base SHA synchronized` identifies the exact authoritative development base reconciled into that candidate immediately before handoff;
-- repository-approved Git evidence proves the candidate contains/reconciles the recorded synchronized base;
+- `Base SHA observed` identifies the exact authoritative development base seen when Development froze the candidate;
+- base advancement by itself does not require Development to mutate the candidate or refresh candidate-bound evidence; any repository policy that explicitly requires pre-Qualification synchronization remains authoritative and must be satisfied before handoff;
 - development validation evidence was produced against that exact Candidate SHA;
 - `Development evidence` is present, identifies the exact candidate as `candidate:<sha>`, and the handoff's PR number and branch match the current pull request;
 - when `Development evidence` references a repository Development run, Qualification verifies the run's current successful attempt and declared gate through GitHub Actions; an exact-head dispatch also exposes its PR number and requested candidate in the workflow run title so a run for another request cannot be reused;
@@ -50,6 +50,6 @@ Validity requires all of the following:
 - secret values are never included in the handoff;
 - Implementation is COMPLETE and Review Critical / Review Important are both zero.
 
-A new head invalidates this handoff. A changed remote Development fingerprint invalidates remote Development evidence. `Base SHA studied` remains historical evidence of what Development originally analyzed, while `Base SHA synchronized` is the base identity actually currentized into the handed-off candidate. For a base-sensitive selected Qualification profile, movement of the authoritative development base after handoff makes `READY_FOR_CI` stale for Qualification until Development currentizes the candidate again, refreshes required cheap validation/review, and rewrites the handoff. Base-insensitive profiles follow their explicit repository identity policy.
+A new head invalidates this handoff. A changed remote Development fingerprint invalidates remote Development evidence. `Base SHA studied` remains historical evidence of what Development originally analyzed, while `Base SHA observed` records the authoritative base visible when the source candidate was frozen. Later base-only movement does **not** invalidate this Development handoff by itself. Qualification re-resolves the current authoritative base and evaluates the repository-defined effective/synthetic merge candidate. It returns to Development only when an actual conflict/incompatibility, merge-candidate construction failure, or explicit repository policy requires source-branch reconciliation.
 
 `READY_FOR_CI` proves source-candidate development readiness only. It does not prove that an effective or synthetic merge candidate passes Qualification, and it must never be treated as merge authority.
