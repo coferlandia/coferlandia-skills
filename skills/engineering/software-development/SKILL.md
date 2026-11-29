@@ -11,10 +11,10 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.7"
+  version: "4.8"
   category: engineering
   status: active
-  tested: "2026-10-01 - Architecture Gate compatibility plus optional Product Knowledge Impact propagation/review covered by contract tests."
+  tested: "2026-11-29 - KISS two-gate/one-loop development lifecycle, material-deviation reapproval, and terminal-review semantics covered by contract tests."
 ---
 
 ## Context
@@ -301,6 +301,29 @@ Initial counterpart materialization performed: none
 Implementation performed: none
 ```
 
+## KISS execution lifecycle
+
+For standard developer, debugger, and coding-agent work, use **two control gates and one implementation loop**:
+
+```text
+Study + Test Impact + one approved/executable plan
+        ↓
+implementation loop
+RED/reproduce -> minimal change -> focused validation -> corrections
+        ↓
+freeze exact candidate
+        ↓
+required validation + one terminal independent review
+        ↓
+handoff/integration authority
+```
+
+A test, acceptance criterion, A/B run, migration check, benchmark, external-system proof, or discovered in-scope regression is **evidence inside the implementation loop**, not a new lifecycle phase or approval checkpoint. Do not invent F-style phase ladders or require a supervisor decision after every in-scope correction.
+
+The initial plan/work contract approval authorizes the bounded implementation loop. Return to the control authority only when new evidence requires a material change to approved scope, architecture, public/shared contracts, compatibility policy, destructive behavior, dependencies, or another reserved decision.
+
+Keep progress reporting proportional to coordination needs. Durable status records are for blockers, authority decisions, and terminal handoffs; internal iterations do not each require a permanent checkpoint.
+
 ## Role: developer
 
 Use `developer` for a feature, functional improvement, new implementation, or approved refactor
@@ -308,13 +331,18 @@ that is not already a detailed executable work contract.
 
 1. Study the issue, architecture, related code, tests, conventions, and documentation without
    modifying files; report material inconsistencies.
-2. Prepare a concise implementation plan covering scope, affected areas, validation, risks,
-   documentation, and the required human-supervised working-location choice. Obtain explicit
+2. Prepare one concise implementation plan covering scope, affected areas, Test Impact/validation,
+   risks, documentation, and the required human-supervised working-location choice. Obtain explicit
    approval from the active control authority.
-3. Implement in the approved location. Use `superpowers:test-driven-development` when available;
-   otherwise follow RED-GREEN-REFACTOR and disclose the fallback.
-4. Run relevant validation, update in-scope docs/traceability, and hand off uncommitted work to a
-   distinct reviewer in `awaiting_review`.
+3. Execute one implementation loop in the approved location. Use
+   `superpowers:test-driven-development` when available; otherwise follow RED-GREEN-REFACTOR and
+   disclose the fallback. Batch related corrections instead of creating procedural checkpoints for
+   each failing acceptance condition.
+4. When the work is complete, freeze the resulting candidate/diff, run all required validation,
+   update in-scope docs/traceability, and hand it off once to a distinct reviewer in
+   `awaiting_review`.
+5. Re-enter planning/approval only when implementation evidence requires a material deviation from
+   the approved contract; ordinary in-scope corrections remain inside the implementation loop.
 
 ## Role: debugger
 
@@ -324,10 +352,15 @@ behavior.
 1. Study without modifying files. Separate facts, symptoms, hypotheses, and missing evidence.
 2. Use `superpowers:systematic-debugging` when available; otherwise reproduce/pinpoint the failure
    and identify root cause before proposing a fix.
-3. Prepare/approve the smallest root-cause correction with regression coverage and the required
-   human working-location choice.
-4. Implement, validate related behavior, update relevant traceability, and hand off uncommitted
-   work to a distinct reviewer.
+3. Prepare and obtain approval for the smallest root-cause correction, regression coverage, Test
+   Impact, and the required human working-location choice.
+4. Execute the correction as one implementation loop: RED/reproduction -> minimal fix -> focused
+   validation -> inspect evidence -> batch in-scope corrections. New evidence does not create a new
+   lifecycle phase.
+5. When the bug contract is satisfied, freeze the candidate/diff, run required validation, update
+   relevant traceability, and hand it off once to a distinct reviewer.
+6. Escalate for re-approval only when the evidence requires a material scope/architecture/public
+   contract change rather than another bounded correction.
 
 ## Role: coding-agent
 
@@ -355,10 +388,13 @@ Supported origins include:
    Analyst task to Analyst/control authority; do not silently redesign scope or architecture.
 5. Use `superpowers:test-driven-development` before implementation when available; otherwise follow
    RED-GREEN-REFACTOR and disclose the fallback.
-6. Implement only the assigned contract, run all required tests/linters/static checks/validation,
-   and update only in-scope documentation/traceability.
-7. Leave standalone implementation uncommitted in `awaiting_review` and hand off to a distinct
-   reviewer. In orchestrated mode, emit protocol output and let the controller own commits/reviews.
+6. Execute the assigned contract as one implementation loop: implement only in-scope behavior,
+   run focused tests/linters/static checks, inspect the evidence, and batch bounded corrections.
+   Acceptance criteria remain evidence inside this loop rather than becoming separate lifecycle phases.
+7. When the work contract is satisfied, freeze the resulting candidate/diff, run all required
+   terminal validation, update only in-scope documentation/traceability, and hand off once to a
+   distinct reviewer. In orchestrated mode, emit protocol output and let the controller own
+   commits/reviews.
 
 The coding agent must not create a replacement implementation plan, run a duplicate planning and
 approval phase, review its own implementation, commit, push, merge, alter unrelated code, or claim
@@ -470,6 +506,9 @@ affects them.
   authorization; orchestrated Git mutation belongs only to the controller.
 - **Implementation agent self-reviews:** prohibited; reviewer identity must be distinct.
 - **Scope-changing review fix:** escalate rather than changing the approved contract.
+- **Acceptance criterion promoted to a phase:** wrong. Keep tests, A/B checks, benchmarks and other
+  in-scope acceptance evidence inside the implementation loop; only material authority changes create
+  a new approval gate.
 - **Retouch expanded silently:** stop when a mandatory exclusion appears.
 - **Product Knowledge Impact silently inferred:** wrong. Consume an explicit impact contract/profile;
   do not manufacture product-documentation scope from filenames or assumptions.
