@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+## v2.23.0 (2026-11-29)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.7 | 4.8 | Recasts standard implementation as one approved plan, one implementation loop, and one frozen-candidate validation/review handoff; in-scope acceptance evidence no longer creates procedural phases or repeated approvals. |
+| local-ci | 1.2.0 | 1.3.0 | Qualifies the frozen Development head against the current effective/synthetic merge candidate and requests Development reconciliation only for real conflicts, candidate-construction failures, or explicit repository policy. |
+
+### Chat prompts
+
+- `chat-coder` 1.10.0 -> 1.11.0 adopts the same two-gate/one-loop Development lifecycle, removes the separate formal focused-review gate, and stops routine authoritative-base currentization from manufacturing new source candidates.
+- `ci` 1.5.1 -> 1.6.0 resolves the current effective/synthetic merge candidate during Qualification; base movement alone no longer invalidates an unchanged Development candidate.
+
+### Repository and protocol
+
+- READY_FOR_CI v1 now records `Base SHA observed` rather than requiring `Base SHA synchronized`.
+- Existing schema-v1 handoffs containing `Base SHA synchronized` remain consumable as a historical observed-base alias for the unchanged candidate.
+- Candidate/head changes still invalidate Development evidence; Qualification remains fail-closed for conflicts, stale candidate identity, unconstructible effective candidates, profile drift, or repository-declared synchronization requirements.
+- README and contract tests now describe the KISS lifecycle: plan gate -> implementation loop -> frozen candidate -> Development validation/final review -> Qualification.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.22.1 to v2.23.0 for the substantial compatible Development/Qualification simplification.
+
+### Migration or compatibility
+
+- Consumer repositories should vendor the updated `chat-coder`, `ci`, READY_FOR_CI protocol, and LOCAL qualification contract together.
+- Existing READY_FOR_CI v1 records using `Base SHA synchronized` remain readable; new Development handoffs should emit `Base SHA observed`.
+- Repositories that explicitly require pre-Qualification source-branch synchronization keep that authority; the generic workflow simply stops imposing synchronization when the repository does not require it.
+
+
 ## v2.22.1 (2026-11-26)
 
 ### Chat prompts
