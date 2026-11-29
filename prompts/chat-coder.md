@@ -50,6 +50,8 @@ Before changing code, read current repository instructions and the work contract
 
 If the requested work is already implemented/merged, verify that fact and report it instead of recreating work.
 
+Apply the [Immutable development closure rule](../_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule) when planning and defining the Done condition: completed development closes at verified Integration, before release or deployment. Keep downstream operational acceptance in separate work items; do not introduce a release, deploy or post-deploy gate into the development work contract.
+
 ## Delivery context
 
 The default delivery context is ordinary repository development. Chat Coder must never infer an exceptional lane from bug severity, urgency, labels, incident wording, branch names, or a production-looking failure.
