@@ -10,10 +10,10 @@ compatibility: >
   and every runtime/service required by the target repository's .coferlandia/ci/profile.json.
 metadata:
   author: coferlandia
-  version: "1.2.0"
+  version: "1.3.0"
   category: engineering
   status: active
-  tested: "2026-09-25 - invocation ownership, no-fallback, base-sensitive pre-Qualification currentization barrier, and READY_FOR_MERGE semantics covered by contract tests."
+  tested: "2026-11-29 - invocation ownership, no-fallback, effective-candidate qualification without routine base currentization, and READY_FOR_MERGE semantics covered by contract tests."
 ---
 
 ## Context
@@ -45,14 +45,14 @@ Once this skill is active, the Qualification strategy is `LOCAL`. Do not ask a s
 3. Prove handoff Candidate SHA equals current PR head/current assigned candidate.
 4. Load `.coferlandia/ci/profile.json` and validate/fingerprint it with `coferlandia-ci-adapter` tooling when available.
 5. Confirm the profile has a non-empty `local.qualification_commands` list and required environment/services are available.
-6. Require `Base SHA synchronized` from the handoff. For `identity.base_sensitive = true`, re-read the current authoritative base and prove it still equals that synchronized SHA and is reconciled into the candidate before starting any expensive local command.
+6. Require `Base SHA observed` from the handoff. For `identity.base_sensitive = true`, re-read the current authoritative base and resolve the repository-authorized effective/synthetic merge candidate for the frozen Development candidate before starting expensive local commands.
 
-A stale/missing handoff or invalid profile blocks qualification. Do not substitute older local results or remote CI evidence. Base-sensitive drift is `DEVELOPMENT_CURRENTIZATION_REQUIRED`: Local CI must not currentize or mutate the candidate inside Qualification. Return to the already-resolved upstream Development flow when one exists; otherwise report the state and stop.
+A stale/missing handoff or invalid profile blocks qualification. Do not substitute older local results or remote CI evidence. Base movement alone is not a blocker and must not force source-branch mutation. If an actual conflict, effective-candidate construction failure, or explicit repository policy requires source-branch reconciliation, return `DEVELOPMENT_RECONCILIATION_REQUIRED`; Local CI must not silently currentize or mutate the candidate inside Qualification. Return to the already-resolved upstream Development flow when one exists; otherwise report the state and stop.
 
 ## Workflow
 
 1. Keep work on the exact candidate branch/worktree assigned by the repository's active development workflow.
-2. Re-read current authoritative base according to the profile identity rules and verify it matches the Development-currentized handoff. Do not change the candidate here.
+2. Re-read the current authoritative base according to the profile identity rules and resolve the effective/synthetic candidate against the frozen Development head. If it remains constructible, continue without changing the source candidate merely because the base moved.
 3. Start/verify only services explicitly required by the profile; never invent infrastructure requirements.
 4. Execute `local.qualification_commands` in declared order from `local.working_directory`. Record exact command, candidate SHA, start/result and relevant summarized output.
 5. If a command fails, use focused diagnosis/systematic debugging. Make only bounded in-scope corrections permitted by the work contract and active development role.
@@ -87,14 +87,14 @@ Read `references/requalification.md` when candidate, base, profile or validation
 
 - Missing local runtime/service: report `LOCAL_QUALIFICATION_BLOCKED`; do not fall back to GitHub-native CI.
 - Test/product failure: diagnose and correct only in scope, then create fresh candidate-bound evidence.
-- Base/profile drift: stop and reconcile/requalify according to shared rules.
+- Base-only drift: re-resolve the effective/synthetic candidate and continue when constructible; actual conflict, candidate-construction failure, explicit reconciliation policy, or profile drift returns to the appropriate upstream authority.
 - Explicit Chat `ci` invocation: this skill is not the selected controller; leave GITHUB_NATIVE handling to the Chat prompt.
 - Exceptional/HOTFIX lane: follow only repository-owned documentation and external authorization. This skill never invents or grants exceptional-lane authority.
 
 ## Expected Output
 
 ```text
-Qualification state = READY_FOR_MERGE | DEVELOPMENT_CURRENTIZATION_REQUIRED | LOCAL_QUALIFICATION_BLOCKED | FAILED
+Qualification state = READY_FOR_MERGE | DEVELOPMENT_RECONCILIATION_REQUIRED | LOCAL_QUALIFICATION_BLOCKED | FAILED
 Strategy = LOCAL
 Issue = <identity>
 PR = <number>
