@@ -1,7 +1,7 @@
 ---
 name: ci
 description: "Generic Chat GitHub-native Qualification controller resolved directly, by explicit composition, or by the declared standalone Chat Coder default pipeline."
-version: "1.5.1"
+version: "1.5.2"
 stage: qualification
 status: active
 ---
