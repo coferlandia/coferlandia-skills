@@ -1,7 +1,7 @@
 ---
 name: merge
 description: "Generic Chat Integration controller that consumes current READY_FOR_MERGE evidence, integrates through repository-approved GitHub policy into the PR's authoritative target ref, verifies delivery, applies the explicit work-item closeout disposition, and returns COMPLETE."
-version: "1.1.2"
+version: "1.1.3"
 stage: integration
 status: active
 ---
