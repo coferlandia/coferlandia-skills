@@ -1,5 +1,14 @@
 # Changelog — software-development
 
+## 4.8 — 2026-11-29
+
+### Changed
+
+- Simplifies standard implementation to two control gates and one implementation loop: one approved/executable plan, iterative RED/fix/focused-validation corrections, then one frozen-candidate validation and independent-review handoff.
+- Keeps in-scope acceptance evidence inside the implementation loop instead of promoting tests, A/B runs, benchmarks, or discovered regressions into new lifecycle phases or approval checkpoints.
+- Requires re-approval only for material deviations in scope, architecture, public/shared contracts, compatibility policy, destructive behavior, dependencies, or other reserved decisions.
+
+
 ## 4.7 — 2026-10-01
 
 ### Changed

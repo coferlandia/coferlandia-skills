@@ -20,7 +20,7 @@ class ProductKnowledgeCrossSkillTests(unittest.TestCase):
 
     def test_software_development_preserves_and_reviews_explicit_handoff(self) -> None:
         text = self.text("skills/engineering/software-development/SKILL.md")
-        self.assertIn('version: "4.7"', text)
+        self.assertIn('version: "4.8"', text)
         self.assertIn("## Product Knowledge Impact", text)
         self.assertIn("Analyst preserves", text)
         self.assertIn("Code Reviewer checks the exact impact reference", text)

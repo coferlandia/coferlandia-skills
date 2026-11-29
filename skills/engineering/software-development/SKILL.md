@@ -11,10 +11,10 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.7"
+  version: "4.8"
   category: engineering
   status: active
-  tested: "2026-10-01 - Architecture Gate compatibility plus optional Product Knowledge Impact propagation/review covered by contract tests."
+  tested: "2026-11-29 - KISS two-gate/one-loop development lifecycle, material-deviation reapproval, and terminal-review semantics covered by contract tests."
 ---
 
 ## Context
@@ -301,72 +301,52 @@ Initial counterpart materialization performed: none
 Implementation performed: none
 ```
 
+## KISS execution lifecycle
+
+Standard developer, debugger, and coding-agent work uses **two control gates and one implementation loop**:
+
+```text
+Study + Test Impact + approved/executable plan
+-> RED/reproduce -> minimal change -> focused validation -> corrections
+-> freeze exact candidate -> required validation + one terminal independent review
+-> handoff/integration authority
+```
+
+Tests, acceptance criteria, A/B runs, migrations, benchmarks, external proofs, and discovered in-scope regressions are evidence inside the implementation loop, not lifecycle phases or approval checkpoints. The approved plan/work contract authorizes bounded corrections; re-approval is required only for material changes to scope, architecture, public/shared contracts, compatibility, destructive behavior, dependencies, or another reserved decision. Durable status records are for blockers, authority decisions, and terminal handoffs, not internal iterations.
+
 ## Role: developer
 
-Use `developer` for a feature, functional improvement, new implementation, or approved refactor
-that is not already a detailed executable work contract.
+Use `developer` for a feature, functional improvement, new implementation, or approved refactor that is not already a detailed executable work contract.
 
-1. Study the issue, architecture, related code, tests, conventions, and documentation without
-   modifying files; report material inconsistencies.
-2. Prepare a concise implementation plan covering scope, affected areas, validation, risks,
-   documentation, and the required human-supervised working-location choice. Obtain explicit
-   approval from the active control authority.
-3. Implement in the approved location. Use `superpowers:test-driven-development` when available;
-   otherwise follow RED-GREEN-REFACTOR and disclose the fallback.
-4. Run relevant validation, update in-scope docs/traceability, and hand off uncommitted work to a
-   distinct reviewer in `awaiting_review`.
+1. Study the issue, architecture, code, tests, conventions, and documentation without modifying files.
+2. Prepare one concise plan covering scope, Test Impact/validation, risks, documentation, and the required human-supervised working-location choice; obtain control-authority approval.
+3. Execute one implementation loop. Use `superpowers:test-driven-development` when available; otherwise follow RED-GREEN-REFACTOR and disclose the fallback. Batch related corrections.
+4. Freeze the completed candidate/diff, run required validation, update in-scope traceability, and hand off once to a distinct reviewer in `awaiting_review`.
+5. Re-plan/re-approve only for a material deviation from the approved contract.
 
 ## Role: debugger
 
-Use `debugger` for bugs, regressions, failing tests, exceptions, data inconsistencies, or unexpected
-behavior.
+Use `debugger` for bugs, regressions, failing tests, exceptions, data inconsistencies, or unexpected behavior.
 
-1. Study without modifying files. Separate facts, symptoms, hypotheses, and missing evidence.
-2. Use `superpowers:systematic-debugging` when available; otherwise reproduce/pinpoint the failure
-   and identify root cause before proposing a fix.
-3. Prepare/approve the smallest root-cause correction with regression coverage and the required
-   human working-location choice.
-4. Implement, validate related behavior, update relevant traceability, and hand off uncommitted
-   work to a distinct reviewer.
+1. Study without modifying files; separate facts, symptoms, hypotheses, and missing evidence.
+2. Use `superpowers:systematic-debugging` when available; otherwise reproduce/pinpoint root cause before proposing a fix.
+3. Obtain approval for the smallest root-cause correction, regression coverage, Test Impact, and working location.
+4. Execute one loop: RED/reproduction -> minimal fix -> focused validation -> inspect evidence -> batch in-scope corrections.
+5. Freeze the satisfied bug candidate, run required validation, update traceability, and hand off once to a distinct reviewer. Escalate only material contract changes.
 
 ## Role: coding-agent
 
-Activate `coding-agent` whenever the supplied input is a sufficiently detailed **Executable Work
-Contract**. An implementation plan is one supported subtype; a separate declaration that it is
-approved is unnecessary.
+Activate `coding-agent` for a sufficiently detailed **Executable Work Contract**; an implementation plan is one supported subtype and needs no duplicate approval declaration. Supported origins include direct detailed specifications, approved plans, Analyst local tasks, and orchestrator-materialized GitHub task contracts.
 
-Supported origins include:
+1. Read the complete assigned contract and directly referenced execution documents; confirm compatibility with repository reality.
+2. Under direct supervision, use the recorded current-branch/worktree choice; under orchestration, use only the assigned worktree and bounded local contract files.
+3. For Analyst-decomposed work, avoid repeating broad architecture research; inspect only context needed to execute and validate the prescribed approach.
+4. Escalate only when the contract materially contradicts repository reality, omits a required implementation decision, or is unsafe/impossible; never silently redesign scope.
+5. Use `superpowers:test-driven-development` when available; otherwise follow RED-GREEN-REFACTOR and disclose the fallback.
+6. Execute one bounded implementation loop, keeping acceptance criteria as evidence rather than phases; batch related corrections.
+7. Freeze the completed candidate/diff, run required terminal validation, update only in-scope traceability, and hand off once to a distinct reviewer. In orchestrated mode, emit protocol output and leave commits/reviews to the controller.
 
-- a direct detailed specification;
-- an approved implementation plan;
-- an Analyst-produced local task document;
-- an orchestrator-materialized GitHub Issue/Sub-Issue task contract.
-
-1. Read the complete assigned work contract and every directly referenced execution document.
-   Confirm it is compatible with current repository reality.
-2. Under direct human supervision, use the explicitly recorded current-branch vs isolated-worktree
-   choice. Under orchestration, use only the assigned implementation worktree and bounded local
-   contract files.
-3. In Analyst-decomposed orchestrated work, do **not** re-perform broad architectural research by
-   default. Inspect only repository context reasonably necessary to execute and validate the
-   prescribed approach.
-4. Ask/escalate only when the contract materially contradicts repository reality, omits a required
-   implementation decision, or is unsafe/impossible as written. Return a materially incorrect
-   Analyst task to Analyst/control authority; do not silently redesign scope or architecture.
-5. Use `superpowers:test-driven-development` before implementation when available; otherwise follow
-   RED-GREEN-REFACTOR and disclose the fallback.
-6. Implement only the assigned contract, run all required tests/linters/static checks/validation,
-   and update only in-scope documentation/traceability.
-7. Leave standalone implementation uncommitted in `awaiting_review` and hand off to a distinct
-   reviewer. In orchestrated mode, emit protocol output and let the controller own commits/reviews.
-
-The coding agent must not create a replacement implementation plan, run a duplicate planning and
-approval phase, review its own implementation, commit, push, merge, alter unrelated code, or claim
-final delivery while review/integration is pending.
-
-An orchestrated coding agent does **not** require `gh`, GitHub API credentials, Project access,
-Issue browsing, or the original planning conversation. It may only inspect/modify its assigned
-worktree, test, run static analysis, update in-scope docs, and emit protocol output.
+The coding agent must not create a replacement plan, duplicate planning/approval, review its own implementation, commit, push, merge, alter unrelated code, or claim final delivery while review/integration is pending. An orchestrated coding agent needs no `gh`, GitHub credentials, Project access, Issue browsing, or original planning conversation beyond its assigned worktree and contract.
 
 ## Role: fix-agent
 
@@ -470,6 +450,9 @@ affects them.
   authorization; orchestrated Git mutation belongs only to the controller.
 - **Implementation agent self-reviews:** prohibited; reviewer identity must be distinct.
 - **Scope-changing review fix:** escalate rather than changing the approved contract.
+- **Acceptance criterion promoted to a phase:** wrong. Keep tests, A/B checks, benchmarks and other
+  in-scope acceptance evidence inside the implementation loop; only material authority changes create
+  a new approval gate.
 - **Retouch expanded silently:** stop when a mandatory exclusion appears.
 - **Product Knowledge Impact silently inferred:** wrong. Consume an explicit impact contract/profile;
   do not manufacture product-documentation scope from filenames or assumptions.
