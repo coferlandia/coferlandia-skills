@@ -18,7 +18,7 @@ def module():
 class DeliveryContractTests(unittest.TestCase):
     def test_shared_handoffs_have_required_identity(self):
         ready_ci = (Path(__file__).parent / "READY_FOR_CI.md").read_text(encoding="utf-8")
-        for field in ("Issue:", "PR:", "Branch:", "Candidate SHA:", "Base SHA studied:", "Base SHA synchronized:", "Review Critical: 0", "Review Important: 0"):
+        for field in ("Issue:", "PR:", "Branch:", "Candidate SHA:", "Base SHA studied:", "Base SHA observed:", "Review Critical: 0", "Review Important: 0"):
             self.assertIn(field, ready_ci)
         ready_merge = (Path(__file__).parent / "READY_FOR_MERGE.md").read_text(encoding="utf-8")
         for field in ("Candidate SHA:", "Qualified base SHA:", "Effective candidate:", "Qualification strategy: LOCAL | GITHUB_NATIVE", "CI profile fingerprint:"):
