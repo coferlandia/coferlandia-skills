@@ -1,7 +1,7 @@
 ---
 name: hotfix
 description: "Generic explicit emergency-remediation Chat controller that turns an existing Issue or free-form bug report into a repository-approved hotfix flow with durable permanent-fix follow-up when mitigation is temporary."
-version: "1.1.0"
+version: "1.1.1"
 stage: hotfix
 status: active
 ---
