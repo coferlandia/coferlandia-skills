@@ -21,6 +21,7 @@
 - READY_FOR_CI v1 now records `Base SHA observed` rather than requiring `Base SHA synchronized`.
 - Existing schema-v1 handoffs containing `Base SHA synchronized` remain consumable as a historical observed-base alias for the unchanged candidate.
 - Candidate/head changes still invalidate Development evidence; Qualification remains fail-closed for conflicts, stale candidate identity, unconstructible effective candidates, profile drift, or repository-declared synchronization requirements.
+- REQUALIFICATION now treats authoritative-base-only movement as a Qualification concern: READY_FOR_CI stays candidate-valid, while READY_FOR_MERGE remains stale until the current effective/synthetic candidate is qualified.
 - README and contract tests now describe the KISS lifecycle: plan gate -> implementation loop -> frozen candidate -> Development validation/final review -> Qualification.
 
 ### Plugin and packaging
