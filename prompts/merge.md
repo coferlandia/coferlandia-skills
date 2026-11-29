@@ -58,7 +58,8 @@ Resolve closeout from the durable `READY_FOR_MERGE` record:
 
 - `CLOSE` is the ordinary completed-work-item disposition.
 - For backward compatibility, absence means `CLOSE`.
-- `KEEP_OPEN` is valid only when `Closeout authority` names durable current evidence that explicitly requires the same controlling work item to remain open across this partial delivery.
+- `KEEP_OPEN` is valid only when `Closeout authority` names durable current evidence of genuinely unfinished development scope for the same controlling work item across this partial delivery.
+- Apply the [Immutable development closure rule](../_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule): release/deploy/post-deploy validation is never valid `KEEP_OPEN` authority. Reject such a disposition as `CLOSEOUT_POLICY_CONFLICT`, reconcile to `CLOSE`, and track operational obligations in independent work items before integration. Never delay verified development closeout to await those obligations.
 
 Do not infer `KEEP_OPEN` from issue labels, title words such as epic/umbrella/parent, milestones, branch names, PR naming, project hierarchy, or incomplete-looking acceptance criteria. The closeout decision is control authority, not classification.
 
