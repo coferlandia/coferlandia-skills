@@ -286,6 +286,17 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("target/context mismatch blocks the handoff", text)
         self.assertIn("Delivery context = STANDARD | <explicit repository-approved context>", text)
 
+    def test_chat_coder_uses_two_gates_and_one_implementation_loop(self):
+        text = (PROMPTS / "chat-coder.md").read_text(encoding="utf-8")
+        self.assertIn("two control gates and one implementation loop", text)
+        self.assertIn("Plan gate", text)
+        self.assertIn("Implementation loop", text)
+        self.assertIn("Candidate gate", text)
+        self.assertIn("they do not become lifecycle phases or approval checkpoints", text)
+        self.assertIn("Do not create F-style phase ladders", text)
+        self.assertIn("one final holistic review", text)
+        self.assertIn("Re-approval is required only when", text)
+
     def test_chat_coder_reconciles_existing_tests_before_adding_coverage(self):
         text = (PROMPTS / "chat-coder.md").read_text(encoding="utf-8")
         self.assertIn("inspect the existing tests that cover the affected surface before adding or modifying tests", text)
@@ -317,9 +328,9 @@ class PromptContractTests(unittest.TestCase):
         text = (PROMPTS / "chat-coder.md").read_text(encoding="utf-8")
         self.assertIn("one logical correction batch as one candidate publication", text)
         self.assertIn("stack propagation", text)
-        self.assertIn("authoritative-base currentization", text)
+        self.assertIn("branch reconciliation", text)
         self.assertIn("final integration", text)
-        self.assertIn("does **not** by itself currentize the child", text)
+        self.assertIn("Base advancement alone is not a reason to manufacture a new candidate", text)
         self.assertIn("consume the parent branch's integration lifecycle", text)
 
     def test_chat_coder_keeps_remote_development_waits_resumable_and_stage_correct(self):
@@ -356,22 +367,23 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("not synchronization prerequisites", ready)
         self.assertIn("not required to be committed or snapshot-fresh", ready)
 
-    def test_ready_for_ci_currentizes_base_before_expensive_qualification(self):
+    def test_ready_for_ci_preserves_frozen_candidate_across_base_only_movement(self):
         chat_coder = (PROMPTS / "chat-coder.md").read_text(encoding="utf-8")
         ci = (PROMPTS / "ci.md").read_text(encoding="utf-8")
         ready = (ROOT / "_protocol" / "delivery" / "READY_FOR_CI.md").read_text(encoding="utf-8")
         local_ci = (ROOT / "skills" / "engineering" / "local-ci" / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("Authoritative-base currentization before handoff", chat_coder)
-        self.assertIn("Base SHA synchronized", chat_coder)
-        self.assertIn("post-currentization validation", chat_coder)
-        self.assertIn("DEVELOPMENT_CURRENTIZATION_BLOCKED", chat_coder)
-        self.assertIn("Current-base qualification barrier", ci)
-        self.assertIn("DEVELOPMENT_CURRENTIZATION_REQUIRED", ci)
-        self.assertIn("do **not** currentize the branch inside Qualification", ci)
-        self.assertIn("Base SHA synchronized:", ready)
-        self.assertIn("base-sensitive selected Qualification profile", ready)
-        self.assertIn("DEVELOPMENT_CURRENTIZATION_REQUIRED", local_ci)
-        self.assertIn("must not currentize or mutate the candidate inside Qualification", local_ci)
+        self.assertIn("Freeze candidate and base observation before handoff", chat_coder)
+        self.assertIn("Base SHA observed", chat_coder)
+        self.assertIn("Do **not** mutate/currentize the branch merely because", chat_coder)
+        self.assertIn("Base advancement alone is not a reason to manufacture a new candidate", chat_coder)
+        self.assertIn("Effective-candidate qualification barrier", ci)
+        self.assertIn("DEVELOPMENT_RECONCILIATION_REQUIRED", ci)
+        self.assertIn("Base advancement alone is never a reason to manufacture a new Development candidate", ci)
+        self.assertIn("Base SHA observed:", ready)
+        self.assertIn("base-only movement does **not** invalidate this Development handoff by itself", ready)
+        self.assertIn("DEVELOPMENT_RECONCILIATION_REQUIRED", local_ci)
+        self.assertIn("Base movement alone is not a blocker", local_ci)
+        self.assertIn("must not silently currentize or mutate the candidate inside Qualification", local_ci)
 
     def test_chat_coder_ready_for_ci_requires_environment_classification(self):
         text = (PROMPTS / "chat-coder.md").read_text(encoding="utf-8")
