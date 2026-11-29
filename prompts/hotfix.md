@@ -146,6 +146,8 @@ Current queued/pending work is not GREEN. Old-SHA, superseded, cancelled or unre
 
 After qualification succeeds, integrate only through repository-approved safeguards. Do not force-push, bypass required controls or weaken tests/checks to make the emergency path pass.
 
+Apply the [Immutable development closure rule](../_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule): verify and close the primary development issue at Integration, before release or deployment. A later stabilization or reconciliation obligation belongs to the separate HOTFIX lifecycle/operational work item; it cannot hold the integrated development issue open. For temporary mitigation, the distinct permanent-fix development Issue remains open until its own development scope is integrated.
+
 ## Release, deployment, reconciliation and verification
 
 When repository policy requires a formal release for a hotfix, pass the exact integrated commit to `coferlandia-release-publisher`; do not duplicate its SemVer/tag/GitHub Release logic. The repository decides whether the emergency release must be PATCH-compatible or follows another declared version policy.
