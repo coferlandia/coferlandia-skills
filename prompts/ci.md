@@ -45,7 +45,7 @@ Require all of:
 2. current PR head equals its Candidate SHA;
 3. `.coferlandia/ci/profile.json` exists and validates against the central profile contract;
 4. the profile contains a GitHub qualification definition and current profile fingerprint;
-5. the handoff contains `Base SHA observed`; Qualification re-reads the **current** authoritative base independently and must not assume it still equals the observed Development base;
+5. the handoff contains `Base SHA observed`; a legacy schema-v1 `Base SHA synchronized` may be normalized to the historical observed base for that unchanged candidate. Qualification re-reads the **current** authoritative base independently and must not assume it still equals either historical value;
 6. when repository policy exposes a controlling PR work item, that identity matches the `Issue:` identity in `READY_FOR_CI`.
 
 If any candidate/profile/work-item precondition is stale or missing, fail closed. Do not infer readiness from chat history, old comments, old checks, cancelled runs or a different SHA. Base movement alone is not a stale-candidate condition; resolve it through the effective-candidate barrier below.
