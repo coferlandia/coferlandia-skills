@@ -47,7 +47,9 @@ standalone chat coder
   v
 chat-coder (Development)
   |
-authoritative-base currentization + cheap post-sync validation/review
+plan gate -> implementation loop -> frozen candidate
+  |
+Development validation + final holistic review
   |
 READY_FOR_CI (internal durable handoff)
   |
@@ -62,7 +64,7 @@ merge (Integration + explicit work-item closeout policy)
 COMPLETE
 ```
 
-Standalone `chat coder` / `chat-coder` is the simple GitHub-native path: the prompt registry resolves Development -> `ci` -> `merge` before execution starts, so the user does not need separate CI and merge commands. The stages keep their existing authority boundaries and durable handoffs. Integration closes ordinary completed work items by default; an explicitly authorized partial delivery can instead preserve its controlling work item open without marking it Done. Use `chat dev` / `chat-dev` to stop after Development at `READY_FOR_CI`, or compose explicitly (for example `chat coder + local ci + merge`) when another Qualification surface is intended. Explicit composition always overrides the standalone default, and no strategy silently falls back to another.
+Standalone `chat coder` / `chat-coder` is the simple GitHub-native path: the prompt registry resolves Development -> `ci` -> `merge` before execution starts, so the user does not need separate CI and merge commands. Development uses one plan approval, one iterative implementation loop, and one frozen-candidate validation/review gate. Base movement alone does not manufacture a new Development candidate; Qualification resolves the current effective/synthetic merge candidate and returns to Development only for a real conflict/incompatibility or an explicit repository synchronization rule. The stages keep their existing authority boundaries and durable handoffs. Integration closes ordinary completed work items by default; an explicitly authorized partial delivery can instead preserve its controlling work item open without marking it Done. Use `chat dev` / `chat-dev` to stop after Development at `READY_FOR_CI`, or compose explicitly (for example `chat coder + local ci + merge`) when another Qualification surface is intended. Explicit composition always overrides the standalone default, and no strategy silently falls back to another.
 
 `chat reviewer` / `chat-reviewer` is a separate explicit independent-review surface. It evaluates one exact pull-request or branch delta against its authoritative contract, records the reviewed head/base identity, and returns a concise READY/NOT_READY verdict without modifying implementation state or creating new validation evidence.
 
