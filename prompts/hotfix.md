@@ -156,7 +156,7 @@ When repository policy requires production stabilization through deployment, do 
 
 Production is `HOTFIX_STABILIZED` only when durable deployment evidence proves that the exact release resolved to the expected SHA and the declared deployment authority returned `HEALTHY`. A release/SHA mismatch, conflicting active deployment or unavailable authority remains fail-closed and resumable rather than permission to invent an emergency deployment path.
 
-Treat stabilization and engineering closeout as distinct milestones. Perform repository-declared post-deploy reconciliation and verification after stabilization when policy classifies them as closeout guarantees. Examples may include reconciling the production line back into a development line or running asynchronous broad validation, but this prompt must not assume concrete branch names or workflows. Repository-declared post-deploy work **must not block production stabilization**.
+Treat stabilization and completion of the operational HOTFIX lifecycle as distinct milestones. Perform repository-declared post-deploy reconciliation and verification after stabilization when policy classifies them as closeout guarantees. Examples may include reconciling the production line back into a development line or running asynchronous broad validation, but this prompt must not assume concrete branch names or workflows. Repository-declared post-deploy work **must not block production stabilization**.
 
 When a release or deployment identity becomes known, update the primary Issue and, for temporary mitigation, the permanent-fix Issue with the durable release/PR/deployment references required by repository policy.
 
