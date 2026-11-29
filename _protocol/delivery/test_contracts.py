@@ -93,6 +93,24 @@ class DeliveryContractTests(unittest.TestCase):
         self.assertIn("KEEP_OPEN", prompt_index)
         self.assertIn("disposition", prompt_index.lower())
 
+    def test_completed_development_never_waits_for_operational_lifecycle(self):
+        protocol = (Path(__file__).parent / "DELIVERY_PROTOCOL.md").read_text(encoding="utf-8")
+        ready_merge = (Path(__file__).parent / "READY_FOR_MERGE.md").read_text(encoding="utf-8")
+        merge = (ROOT / "prompts" / "merge.md").read_text(encoding="utf-8")
+        coder = (ROOT / "prompts" / "chat-coder.md").read_text(encoding="utf-8")
+        skill = (ROOT / "skills" / "engineering" / "software-development" / "SKILL.md").read_text(encoding="utf-8")
+        hotfix = (ROOT / "prompts" / "hotfix.md").read_text(encoding="utf-8")
+        self.assertIn("## Immutable development closure rule", protocol)
+        self.assertIn("never wait for release, deployment, or post-deployment validation", protocol)
+        self.assertIn("only for genuinely unfinished development scope", protocol)
+        self.assertIn("independent operational work items", protocol)
+        self.assertIn("new bug issue", protocol)
+        self.assertIn("release/deploy/post-deploy", ready_merge)
+        self.assertIn("release/deploy/post-deploy", merge)
+        self.assertIn("Immutable development closure rule", coder)
+        self.assertIn("Immutable development closure rule", skill)
+        self.assertIn("before release or deployment", hotfix)
+
     def test_requalification_matrix_is_fail_closed(self):
         text = (Path(__file__).parent / "REQUALIFICATION.md").read_text(encoding="utf-8")
         self.assertIn("Development PR head changes", text)
