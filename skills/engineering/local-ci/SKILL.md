@@ -10,7 +10,7 @@ compatibility: >
   and every runtime/service required by the target repository's .coferlandia/ci/profile.json.
 metadata:
   author: coferlandia
-  version: "1.2.0"
+  version: "1.2.1"
   category: engineering
   status: active
   tested: "2026-09-25 - invocation ownership, no-fallback, base-sensitive pre-Qualification currentization barrier, and READY_FOR_MERGE semantics covered by contract tests."
