@@ -29,6 +29,8 @@ Next stage: Qualification
 
 Validity requires all of the following:
 
+> Compatibility: an existing schema-v1 handoff created by an older controller may contain `Base SHA synchronized` instead of `Base SHA observed`. Qualification may treat that exact SHA as the historical observed base for the unchanged candidate. New Development handoffs write only `Base SHA observed`; the legacy field does not restore routine-currentization semantics.
+
 - the recorded Candidate SHA equals the current PR head;
 - when repository policy exposes a controlling PR work item, the `Issue:` field matches that exact current identity; the same controlling work-item identity must be preserved through `READY_FOR_MERGE` and Integration closeout;
 - the handoff exists and validates before any repository-declared Qualification activation mutation such as Draft -> Ready; activation never backfills or implies `READY_FOR_CI`;
