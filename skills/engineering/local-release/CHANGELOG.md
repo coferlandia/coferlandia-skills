@@ -1,5 +1,11 @@
 # Changelog — local-release
 
+## 1.1.1 — 2026-11-29
+
+### Changed
+
+- Preserve prior development closure and annotate closed issues with release evidence.
+
 ## 1.1.0 — 2026-09-21
 
 ### Changed
