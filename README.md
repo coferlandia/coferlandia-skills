@@ -164,7 +164,13 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.22.1 — 2026-11-26**
+**v2.22.2 — 2026-11-29**
+
+| Changed skill | Version | Main change |
+|---|---:|---|
+| software-development | 4.8 | Close completed development at verified Integration before any release/deploy; isolate downstream operational acceptance. |
+| local-ci | 1.2.1 | Restrict KEEP_OPEN to unfinished development; downstream operational evidence never authorizes keeping completed development open. |
+| local-release | 1.1.1 | Preserve prior development closure and annotate closed issues with release evidence. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
