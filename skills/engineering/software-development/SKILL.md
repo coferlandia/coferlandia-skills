@@ -27,6 +27,10 @@ instruction from the human supervisor can authorize a standalone reviewer to com
 In orchestrated mode, `project-orchestrator` owns Git, worktrees, commits, integration, external
 operational tracking, one-time contract-store initialization, and cleanup. Development roles never push.
 
+### Immutable development closure rule
+
+Follow the canonical `_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule` when defining work contracts and handing off completed development. Close at verified Integration after required review and validation; never wait for release, deployment or post-deployment checks. Track operational acceptance separately and open a new bug for a later defect. Preserve Git/integration authority boundaries.
+
 ## Role Routing
 
 Select exactly one role before changing production files. Retouch Mode is checked first.
