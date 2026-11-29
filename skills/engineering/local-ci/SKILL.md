@@ -77,7 +77,7 @@ CI profile fingerprint: <sha256>
 Qualification evidence: <ordered command/result evidence for exact candidate>
 ```
 
-The envelope must match the Chat CI strategy's candidate/base/profile fields. Only the strategy-specific evidence differs.
+The envelope must match the Chat CI strategy's candidate/base/profile fields. Only the strategy-specific evidence differs. Apply the canonical `_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule`: `KEEP_OPEN` requires unfinished development scope and cannot be used for release, deployment or post-deployment acceptance.
 
 ## Requalification
 
