@@ -1,7 +1,7 @@
 ---
 name: ci
 description: "Generic Chat GitHub-native Qualification controller resolved directly, by explicit composition, or by the declared standalone Chat Coder default pipeline."
-version: "1.5.1"
+version: "1.6.0"
 stage: qualification
 status: active
 ---
@@ -45,31 +45,39 @@ Require all of:
 2. current PR head equals its Candidate SHA;
 3. `.coferlandia/ci/profile.json` exists and validates against the central profile contract;
 4. the profile contains a GitHub qualification definition and current profile fingerprint;
-5. the handoff contains `Base SHA synchronized`, and for a base-sensitive profile the current authoritative base SHA still equals that synchronized SHA and remains reconciled into the candidate.
+5. the handoff contains `Base SHA observed`; Qualification re-reads the **current** authoritative base independently and must not assume it still equals the observed Development base;
 6. when repository policy exposes a controlling PR work item, that identity matches the `Issue:` identity in `READY_FOR_CI`.
 
-If any precondition is stale or missing, fail closed. Do not infer readiness from chat history, old comments, old checks, cancelled runs or a different SHA. A base-sensitive current-base mismatch is `DEVELOPMENT_CURRENTIZATION_REQUIRED`; it must be resolved in Development before any operation that can submit or trigger expensive Qualification.
+If any candidate/profile/work-item precondition is stale or missing, fail closed. Do not infer readiness from chat history, old comments, old checks, cancelled runs or a different SHA. Base movement alone is not a stale-candidate condition; resolve it through the effective-candidate barrier below.
 
 ## Repository and profile authority
 
 The target repository owns its actual workflows, checks, scripts, services and policy. The profile only points to those facts. Re-read referenced repository documentation and authoritative GitHub state before acting. Never invent a workflow/check name or terminal conclusion.
 
-## Current-base qualification barrier
+## Effective-candidate qualification barrier
 
-Before any operation that can submit, trigger, or intentionally observe a new expensive Qualification run, re-read the authoritative development base and the `Base SHA synchronized` recorded in `READY_FOR_CI`.
+Before any operation that can submit, trigger, or intentionally observe a new expensive Qualification run, re-read the current authoritative development base and construct/resolve the repository-authorized **effective or synthetic merge candidate** for the frozen Development candidate.
 
-When the profile declares `identity.base_sensitive = true`, require the current authoritative base SHA to equal the synchronized base SHA and require repository/Git evidence that the current candidate is reconciled with that base. If the base moved, do **not** currentize the branch inside Qualification and do not start expensive CI. Return:
+For `identity.base_sensitive = true`:
+
+1. bind Qualification to the current PR head plus the current authoritative base;
+2. use the repository/GitHub-defined merge candidate, merge-group candidate, or equivalent deterministic synthetic candidate when one exists;
+3. if the base moved but the candidate remains mergeable/constructible, continue Qualification without mutating the source branch;
+4. if an actual merge conflict, synthetic-candidate construction failure, or explicit repository policy requires source-branch reconciliation, do not guess or mutate inside Qualification. Return:
 
 ```text
-DEVELOPMENT_CURRENTIZATION_REQUIRED
+DEVELOPMENT_RECONCILIATION_REQUIRED
 Candidate SHA: <current PR head>
-Synchronized base SHA: <READY_FOR_CI base>
+Base SHA observed by Development: <READY_FOR_CI base>
 Current authoritative base SHA: <current base>
+Reason: <conflict | candidate-construction-failure | explicit repository policy>
 ```
 
-If this `ci` stage was reached from an already-resolved sequence that includes the upstream Development controller, hand control back to that Development flow to currentize, rerun cheap Development validation/review, refresh `READY_FOR_CI`, then re-enter the same selected Qualification strategy. A direct standalone `ci` invocation reports the state and stops rather than implicitly inventing Development authority.
+If this `ci` stage was reached from an already-resolved sequence containing upstream Development, hand control back to that Development flow for the smallest required reconciliation, fresh applicable Development validation/review, and a new candidate-bound `READY_FOR_CI`. A direct standalone `ci` invocation reports the state and stops rather than inventing Development authority.
 
-A profile with `identity.base_sensitive = false` follows its declared identity policy; do not impose current-base equality that the repository explicitly disabled.
+A profile with `identity.base_sensitive = false` follows its declared identity policy; do not impose synthetic merge-candidate semantics that the repository explicitly disabled.
+
+**Base advancement alone is never a reason to manufacture a new Development candidate.**
 
 ## Environment / configuration qualification barrier
 
@@ -90,13 +98,13 @@ This barrier validates that environment impact was recognized and mechanically c
 
 ## Qualification activation barrier
 
-A repository may declare an optional GitHub submission `activation` in `.coferlandia/ci/profile.json`. Activation is a Qualification side effect and can never manufacture Development readiness. For `activation.kind = ready-for-review`, require an open Draft PR and validate the exact current `READY_FOR_CI` before activation, including candidate/head, synchronized base, review, environment, Development evidence and controlling work-item identity. Only then mark the PR Ready exactly once, immediately re-read PR state/head, and treat the resulting `ready_for_review` event as the repository-declared submission.
+A repository may declare an optional GitHub submission `activation` in `.coferlandia/ci/profile.json`. Activation is a Qualification side effect and can never manufacture Development readiness. For `activation.kind = ready-for-review`, require an open Draft PR and validate the exact current `READY_FOR_CI` before activation, including candidate/head, observed Development base, current authoritative base/effective-candidate resolvability, review, environment, Development evidence and controlling work-item identity. Only then mark the PR Ready exactly once, immediately re-read PR state/head, and treat the resulting `ready_for_review` event as the repository-declared submission.
 
 Do not toggle Ready/Draft, remove/re-add activation state, or manufacture empty commits as a retry mechanism. If the profile omits `activation`, preserve the repository's legacy/passive existing-event semantics and observe only events that repository policy already authorizes.
 
 ## Qualification
 
-1. Resolve current PR, exact head, authoritative base, synchronized base and profile fingerprint, and pass the current-base qualification barrier. Re-resolve the exact `READY_FOR_CI` and any repository-owned adjunct Development evidence; a comment marker or old GREEN without current identity is insufficient.
+1. Resolve current PR, exact head, Development-observed base, current authoritative base, effective/synthetic candidate identity and profile fingerprint, and pass the effective-candidate qualification barrier. Re-resolve the exact `READY_FOR_CI` and any repository-owned adjunct Development evidence; a comment marker or old GREEN without current identity is insufficient.
 2. Determine the profile-declared GitHub submission mode and optional activation. Trigger only the declared workflow/operation when explicit dispatch is required; otherwise use only the repository-authorized PR event. When `activation.kind = ready-for-review`, apply the activation barrier above before the single Draft -> Ready mutation. When no explicit activation is declared for `existing-pr-events`, otherwise observe the repository's existing PR-event qualification rather than inventing a manual dispatch. Never introduce `workflow_dispatch` merely because this controller is GitHub-native; dispatch remains valid only when the profile explicitly declares it.
 3. Treat later candidate-identity changes as invalidation, not implicit resubmission. A compatible same-candidate transient failure may use only the repository-approved bounded rerun/retry mechanism after currentness is rechecked; a code/head change returns to Development and requires a fresh handoff.
 4. Read current workflow/check evidence for the exact authoritative candidate and validation depth. Queued, waiting, requested, pending or in-progress is not GREEN. A repository-authorized depth change invalidates evidence that does not satisfy the new depth without implying unrelated compatible evidence must be rerun.
@@ -124,7 +132,7 @@ On reentry, reconstruct the exact PR/head/profile/run state from GitHub rather t
 
 ## Failure loop
 
-For a current RED gate, inspect the exact failing run/job/check. Classify repository/product defect versus transient/provider failure. When Chat capabilities and the approved work contract allow a bounded correction, use systematic debugging, add/regress the failing behavior where appropriate, perform fresh focused validation/review, push a new candidate through the repository-approved development flow, refresh `READY_FOR_CI`, and restart GitHub-native qualification for that new SHA.
+For a current RED gate, inspect the exact failing run/job/check. Classify repository/product defect versus transient/provider failure. When Chat capabilities and the approved work contract allow a bounded correction, use systematic debugging and return the defect to the Development implementation loop; batch the required in-scope correction, freeze a new candidate, perform fresh applicable Development validation plus terminal review, refresh `READY_FOR_CI`, and restart GitHub-native qualification for that new SHA.
 
 A new candidate invalidates old qualification evidence. Do not switch to Local CI because GitHub-native qualification failed or is unavailable.
 
