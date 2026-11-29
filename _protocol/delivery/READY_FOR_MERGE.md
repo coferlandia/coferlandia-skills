@@ -37,6 +37,6 @@ Closeout authority: NONE | <durable reference>
 
 The absence of `Work-item closeout` preserves the v1 legacy meaning and is equivalent to `CLOSE`. `CLOSE` is the normal completed-work-item disposition and does not require a separate closeout authority. `KEEP_OPEN` requires a durable authority reference that explicitly applies to the same controlling work item and this delivery boundary. Labels, titles, branch names, milestone names, or inferred parent/umbrella semantics are not closeout authority.
 
-Qualification may transport an explicitly authorized `KEEP_OPEN` disposition but must not invent one. Integration must revalidate the referenced authority immediately before merge. Contradictory, stale, missing, or ambiguous `KEEP_OPEN` authority fails closed before integration.
+Apply the [Immutable development closure rule](DELIVERY_PROTOCOL.md#immutable-development-closure-rule). `KEEP_OPEN` requires remaining development scope; release/deploy/post-deploy validation is never valid closeout authority. A completed development candidate must use `CLOSE`; track outstanding operational work separately. Qualification may transport an explicitly authorized `KEEP_OPEN` disposition but must not invent one. Integration must revalidate the referenced authority immediately before merge. Contradictory, stale, missing, or ambiguous `KEEP_OPEN` authority fails closed before integration.
 
 The handoff is stale if current candidate/profile/effective-base authority no longer matches the recorded qualification.
