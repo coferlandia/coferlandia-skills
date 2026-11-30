@@ -2,15 +2,14 @@
 
 ## Unreleased
 
-
-## v2.20.0 (2026-10-25)
+## v2.24.0 (2026-11-29)
 
 ### Skills
 
 | Skill | Previous | Current | Summary |
 |---|---:|---:|---|
-| coferlandia-project-manager | 0.9.0 | 0.10.0 | Adds provider-neutral external Agent Skill discovery, doctor diagnostics, canonical upstream links, and explicit-approval installation handoffs while preserving legacy Superpowers checks. |
-| software-development | 4.7 | 4.8 | Requests independently installed specialist skills contextually without transferring Coferlandia scope, Git, review, or delivery authority. |
+| coferlandia-project-manager | 0.9.0 | 0.10.0 | Adds provenance-aware external Agent Skill discovery, doctor diagnostics, canonical upstream links, installed-version compatibility evidence, and explicit-approval installation handoffs. |
+| software-development | 4.8 | 4.9 | Adds context-driven external specialist routing without transferring Coferlandia scope, Git, review, or delivery authority. |
 | the-architect | 1.0.0 | 1.1.0 | Adds subordinate specialist review/evidence disciplines for material architecture work without changing Architecture Gate ownership. |
 | project-orchestrator | 2.4 | 2.5 | Deduplicates missing external specialist recommendations durably at the controller boundary so workers cannot spam the same provider/skill warning across one run. |
 
@@ -28,10 +27,218 @@
 - Existing Superpowers config and the public `pm-detect-superpowers.sh` / `pm-check-superpowers-skills.sh` entry points remain available and are routed through the generic resolver.
 - Missing recommended Addy skills do not block development; required dependencies continue to fail only at their dependent capability boundary when no authorized fallback exists.
 - Coferlandia does not vendor, fork, patch, pin, or automatically update third-party skills.
+- The v2.23.0 KISS Development/Qualification lifecycle remains authoritative; external skills add expertise only and do not recreate lifecycle phases or approval gates.
 
 ### Plugin and packaging
 
-- Bumps the repository/plugin from v2.19.1 to v2.20.0 for the additive external-provider capability and cross-role specialist routing.
+- Bumps the repository/plugin from v2.23.0 to v2.24.0 for the additive external-provider capability and cross-role specialist routing.
+
+
+## v2.23.0 (2026-11-29)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.7 | 4.8 | Recasts standard implementation as one approved plan, one implementation loop, and one frozen-candidate validation/review handoff; in-scope acceptance evidence no longer creates procedural phases or repeated approvals. |
+| local-ci | 1.2.0 | 1.3.0 | Qualifies the frozen Development head against the current effective/synthetic merge candidate and requests Development reconciliation only for real conflicts, candidate-construction failures, or explicit repository policy. |
+
+### Chat prompts
+
+- `chat-coder` 1.10.0 -> 1.11.0 adopts the same two-gate/one-loop Development lifecycle, removes the separate formal focused-review gate, and stops routine authoritative-base currentization from manufacturing new source candidates.
+- `ci` 1.5.1 -> 1.6.0 resolves the current effective/synthetic merge candidate during Qualification; base movement alone no longer invalidates an unchanged Development candidate.
+
+### Repository and protocol
+
+- READY_FOR_CI v1 now records `Base SHA observed` rather than requiring `Base SHA synchronized`.
+- Existing schema-v1 handoffs containing `Base SHA synchronized` remain consumable as a historical observed-base alias for the unchanged candidate.
+- Candidate/head changes still invalidate Development evidence; Qualification remains fail-closed for conflicts, stale candidate identity, unconstructible effective candidates, profile drift, or repository-declared synchronization requirements.
+- REQUALIFICATION now treats authoritative-base-only movement as a Qualification concern: READY_FOR_CI stays candidate-valid, while READY_FOR_MERGE remains stale until the current effective/synthetic candidate is qualified.
+- README and contract tests now describe the KISS lifecycle: plan gate -> implementation loop -> frozen candidate -> Development validation/final review -> Qualification.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.22.1 to v2.23.0 for the substantial compatible Development/Qualification simplification.
+
+### Migration or compatibility
+
+- Consumer repositories should vendor the updated `chat-coder`, `ci`, READY_FOR_CI protocol, and LOCAL qualification contract together.
+- Existing READY_FOR_CI v1 records using `Base SHA synchronized` remain readable; new Development handoffs should emit `Base SHA observed`.
+- Repositories that explicitly require pre-Qualification source-branch synchronization keep that authority; the generic workflow simply stops imposing synchronization when the repository does not require it.
+
+
+## v2.22.1 (2026-11-26)
+
+### Chat prompts
+
+- `merge` 1.1.1 -> 1.1.2 adds explicit `CLOSE | KEEP_OPEN` work-item closeout disposition so an authorized partial delivery can preserve its controlling work item open while ordinary completed work keeps the existing close behavior.
+- `ci` 1.5.0 -> 1.5.1 transports durable `KEEP_OPEN` authority into READY_FOR_MERGE without inferring umbrella/partial semantics from repository metadata.
+
+### Repository and protocol
+
+- Extends READY_FOR_MERGE v1 compatibly with optional `Work-item closeout` and `Closeout authority` fields; absence remains equivalent to `CLOSE`.
+- Adds fail-closed `CLOSEOUT_POLICY_CONFLICT` before merge when `KEEP_OPEN` authority is missing, stale, ambiguous, mismatched or contradictory.
+- Makes both closeout paths idempotent and prohibits close/reopen as the normal partial-delivery mechanism.
+- Keeps GitHub Project projection separate: `KEEP_OPEN` must not project Done, and unsupported projection surfaces are reported explicitly rather than claimed as synchronized.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.22.0 to v2.22.1 for the compatible Integration lifecycle correction.
+
+### Migration or compatibility
+
+- Existing READY_FOR_MERGE records and consumer repositories remain compatible because omitted closeout disposition retains the existing `CLOSE` behavior.
+- Consumers that vendor Chat delivery controllers should refresh `ci.md`, `merge.md`, READY_FOR_MERGE, and related catalog documentation together before using `KEEP_OPEN`.
+
+## v2.22.0 (2026-11-20)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| coferlandia-deploy | new | 1.0 | Adds exact immutable-release deployment delegation through a repository-declared authority, with expected-SHA binding, HEALTHY no-op re-entry, terminal evidence, and no provider-state duplication. |
+
+### Chat prompts
+
+- `hotfix` 1.0.0 -> 1.1.0 adds `HOTFIX_STABILIZED` as the production-restoration milestone and delegates required production deployment to `coferlandia-deploy` after formal publication.
+- Post-deploy reconciliation, broad validation, and administrative closeout remain repository-owned and may complete after stabilization when policy keeps them off the MTTR-critical path.
+- `chat-release` remains publish-only and `coferlandia-release-publisher` remains Commit -> Release only.
+
+### Repository and protocol
+
+- Extends the HOTFIX v1 durable lifecycle compatibly with conditional deployment evidence and `HOTFIX_STABILIZED` while preserving existing pre-qualification records.
+- Reuses repository policy as deployment-authority discovery rather than introducing a second configuration registry.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.21.2 to v2.22.0 for the additive generic deployment and HOTFIX-stabilization capability.
+
+### Migration or compatibility
+
+- Existing repositories that do not declare deployment requirements retain their current release/HOTFIX behavior.
+- Repositories that require production deployment may declare an authority/environment mapping and vendor `coferlandia-deploy`; provider-specific execution remains outside Skills.
+
+## v2.21.2 (2026-11-17)
+
+### Chat prompts
+
+- `chat-release` 1.3.1 -> 1.3.2 makes compatibility outcome handling repository-policy-driven: an explicitly allowed rollback-incompatible result is valid evidence and does not itself block a release.
+- A compatibility result blocks as `RELEASE_REPAIR_REQUIRED` only when it violates a repository-declared compatibility guarantee; missing/ambiguous required evidence remains fail-closed.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.21.1 to v2.21.2 for the compatibility-policy clarification.
+
+
+## v2.21.1 (2026-11-17)
+
+### Chat prompts
+
+- `chat-release` 1.3.0 -> 1.3.1 separates forward deployment compatibility from previous-release/rollback compatibility whenever repository policy declares versioned persistent state, migration compatibility, a rollback window, previous-release operability, or an equivalent release concern.
+- Release review may no longer infer rollback safety solely from additive, forward-safe, or non-destructive migrations; repository-declared deterministic compatibility evidence is consumed when available and required but unproven compatibility fails closed.
+
+### Repository and protocol
+
+- Adds prompt contract coverage for the compatibility-classification invariant while keeping application/framework-specific migration systems outside the generic controller.
+- Keeps repository-owned policy and gates authoritative for the actual compatibility mechanism.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.21.0 to v2.21.1 for the compatible release-safety correction.
+
+### Migration or compatibility
+
+- Existing repositories without a declared rollback/previous-release compatibility concern are unchanged.
+- Consumers vendoring `chat-release` should refresh the prompt artifact to receive the stricter release-review invariant.
+
+
+## v2.21.0 (2026-11-12)
+
+### Chat prompts
+
+- Adds `chat-reviewer` 1.0.0 as an explicit independent Review controller for one exact pull request or branch delta.
+- The reviewer resolves the current authoritative contract, records exact head/base identity, evaluates correctness, completeness, regressions/contradictions, applicable security or isolation concerns, target-specific checks, and blockers, then emits a compact READY/NOT_READY verdict using the versioned `<!-- independent-review:v1 -->` format.
+- Review execution is read-only over repository and Git state. Existing validation evidence may be consumed, while tests, builds, linters, workflows, operational commands, and implementation fixes remain outside this controller. The only allowed side effect is publishing the review to the requested canonical destination.
+
+### Repository and protocol
+
+- Adds `review` as a first-class Chat prompt stage in the prompt specification and validator.
+- Registers `chat reviewer` / `chat-reviewer` without a standalone default expansion, keeps it independent from internal reviews owned by other controllers, and extends catalog/bootstrap/contract coverage accordingly.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.20.0 to v2.21.0 for the new compatible independent-review capability.
+
+### Migration or compatibility
+
+- Existing Chat controllers, Agent Skills, aliases, Qualification strategies, and standalone Chat Coder orchestration remain compatible and unchanged.
+- Consumers that vendor the prompt catalog should refresh the registry, prompt specification, and new `chat-reviewer.md` artifact together.
+
+## v2.20.0 (2026-11-11)
+
+### Chat prompts
+
+- `chat-coder` 1.9.0 -> 1.10.0 adds an explicit production artifact/build contract parity check to Development.
+- Behavior that depends on packaging, compilation, bundling, image construction, runtime assembly, deployment manifests, or equivalent build-time inclusion must be proven against the repository-owned production artifact/runtime boundary rather than inferred from source-level tests alone.
+- The controller selects the cheapest deterministic evidence that preserves the full invariant and requires real build/package/runtime validation only when cheaper structural or contract evidence cannot prove inclusion and activation.
+
+### Repository and protocol
+
+- Keeps the contract framework- and repository-agnostic: build-system specifics remain consumer-owned.
+- Adds prompt contract coverage that prevents consumer-specific names or implementation details from leaking into the generic controller.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.19.3 to v2.20.0 for the additive compatible Chat Coder Development capability.
+
+### Migration or compatibility
+
+- Existing repositories remain compatible.
+- Consumers vendoring `chat-coder` should refresh the prompt artifact to gain artifact/build parity enforcement; repositories decide their own cheap contract test or build/runtime evidence.
+
+
+## v2.19.3 (2026-10-31)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| coferlandia-ci-adapter | 1.5.1 | 1.5.2 | Completes Node 24-compatible first-party GitHub Actions majors in the release-publication renderer without changing publication authority or application runtimes. |
+
+### Repository and protocol
+
+- Updates the GitHub-native publication renderer to setup-python v7 and checkout v7 for both the trusted publication control plane and exact release target.
+- Preserves publication runner selection, minimal permissions, exact integrated-SHA binding, control-plane isolation, and authenticated Git publication semantics.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.19.2 to v2.19.3 for the compatible publication renderer maintenance fix.
+
+### Migration or compatibility
+
+- Publication policy schema and release authority are unchanged; consumers using GitHub-native publication should re-render or re-vendor the adapter to remove the remaining Node 20-targeting first-party action majors.
+
+## v2.19.2 (2026-10-31)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| coferlandia-ci-adapter | 1.5.0 | 1.5.1 | Generates Node 24-compatible GitHub Actions majors for remote Development validation without changing repository application runtimes. |
+
+### Repository and protocol
+
+- Regenerates this repository's own Development contract/workflow with setup-python v7 and checkout v7, preserving its Python 3.13 runtime and exact-head semantics.
+- Updates the repository CI bootstrap to checkout v7 and setup-python v7 so its own validation no longer depends on Node 20-targeting first-party action majors.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.19.1 to v2.19.2 for the compatible Development renderer maintenance fix.
+
+### Migration or compatibility
+
+- Development contract schema, candidate binding, runner policy, permissions and application runtime declarations remain unchanged; consumers should re-render/re-vendor the adapter to remove Node 20-targeting action majors.
+
 
 ## v2.19.1 (2026-10-16)
 

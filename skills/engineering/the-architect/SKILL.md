@@ -18,7 +18,7 @@ metadata:
   version: "1.1.0"
   category: engineering
   status: active
-  tested: "2026-10-25 - External architecture-specialist routing and authority boundaries covered by project-manager cross-role contract tests."
+  tested: "2026-11-29 - External architecture-specialist routing and authority boundaries covered by project-manager cross-role contract tests."
 ---
 
 ## Context

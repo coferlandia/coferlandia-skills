@@ -16,7 +16,7 @@ metadata:
   version: "0.10.0"
   category: ops
   status: active
-  tested: "2026-10-25 - External provider registry, read-only doctor/install handoff, Superpowers compatibility wrappers, and cross-role specialist boundaries covered by contract tests."
+  tested: "2026-11-29 - External provider registry, read-only doctor/install handoff, Superpowers compatibility wrappers, and cross-role specialist boundaries covered by contract tests."
 ---
 
 ## Context

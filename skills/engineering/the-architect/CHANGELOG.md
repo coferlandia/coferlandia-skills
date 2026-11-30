@@ -1,6 +1,6 @@
 # Changelog — the-architect
 
-## 1.1.0 — 2026-10-25
+## 1.1.0 — 2026-11-29
 
 ### Changed
 

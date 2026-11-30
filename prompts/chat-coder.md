@@ -1,7 +1,7 @@
 ---
 name: chat-coder
 description: "Generic Chat Development controller used by the standalone GitHub-native Chat Coder pipeline or by explicit Development-only/composed delivery flows."
-version: "1.9.0"
+version: "1.11.0"
 stage: development
 status: active
 ---
@@ -10,24 +10,26 @@ status: active
 
 ## Responsibility
 
-Build a correct, reviewed development candidate for the repository named by the user or current project context.
+Build one correct, reviewed Development candidate for the repository named by the user or current project context.
 
 ```text
 Issue / approved work contract
--> ownership and current-state study
--> Test Impact planning
--> one implementation branch
--> TDD / implementation
--> focused iteration validation
--> development readiness validation
--> focused review
--> corrections
--> holistic review
--> Draft PR
--> authoritative-base currentization
--> post-currentization Development validation and final review
+-> ownership + current-state study
+-> Test Impact + one approved plan
+-> one implementation branch / Draft PR
+-> implementation loop: RED/diagnose -> minimal change -> focused validation -> corrections
+-> freeze candidate
+-> Development validation + final holistic review + impact classification
 -> durable READY_FOR_CI
 ```
+
+Development has **two control gates and one implementation loop**:
+
+1. **Plan gate** — approve scope, approach and Test Impact before production edits.
+2. **Implementation loop** — requirements, regressions, A/B checks and other acceptance evidence are executed inside the loop; they do not become lifecycle phases or approval checkpoints.
+3. **Candidate gate** — freeze one exact candidate, run required Development validation and one final holistic review, then publish `READY_FOR_CI`.
+
+Do not create F-style phase ladders or durable progress comments for every internal test/checkpoint. Use one managed handoff/status surface plus blocker comments only when durable coordination actually requires them.
 
 This controller **must not perform Qualification**, must not mark a candidate `READY_FOR_MERGE`, must not merge, close the Issue, project completion, or perform delivery closeout.
 
@@ -83,9 +85,13 @@ The Draft PR, `READY_FOR_CI`, downstream `READY_FOR_MERGE`, and Integration clos
 
 ## Study before modification
 
-Study architecture, relevant source, tests, current consumers, durable repository documentation, related merged work and current base. Reconcile the plan with implementation reality without silently changing product requirements or public compatibility decisions.
+Study architecture, relevant source, tests, current consumers, durable repository documentation, related merged work and the current authoritative base. Reconcile the plan with implementation reality without silently changing product requirements or public compatibility decisions.
 
-During Study, before production edits, freeze a Test Impact plan for every behavior or contract change. The plan may remain internal when the execution surface does not need to display it, but its decisions must be reflected in implementation, review and candidate-bound evidence.
+Before production edits, establish the Test Impact decisions and prepare **one concise implementation plan** covering scope, affected areas, validation, risks, documentation/traceability, artifact/build impact when applicable, and the selected work surface. Obtain explicit approval from the active control authority unless the supplied work contract is already an approved/executable contract under repository policy.
+
+That approval authorizes the bounded implementation loop. In-scope discoveries, failing regression tests and acceptance checks do **not** require new approval merely because they create another correction iteration. Re-approval is required only when the work would materially change approved scope, architecture, public/shared contracts, compatibility policy, destructive behavior, or another decision reserved to the control authority.
+
+During Study, freeze a Test Impact plan for every behavior or contract change. The plan may remain internal when the execution surface does not need to display it, but its decisions must be reflected in implementation, review and candidate-bound evidence.
 
 If the supplied contract has an unresolved required Architecture Gate, stop before production edits.
 
@@ -154,9 +160,39 @@ When the repository exposes timings, budgets or regression checks, use the repos
 
 When the repository does not define performance tooling or a budget, Chat Coder must not invent thresholds, percentages or universal timing limits and must not create performance infrastructure outside the work scope merely to measure the change. Record `Performance evidence: repository budget not defined`, evaluate qualitatively whether the candidate introduces a new expensive/heavy class, and continue when all actual repository contracts pass; the absence of a repository budget does not block Development by itself.
 
+## Production artifact / build contract impact
+
+Treat source correctness and production-artifact correctness as separate Development invariants whenever changed behavior depends on packaging, compilation, bundling, image construction, code generation, runtime assembly, deployment manifests, or equivalent build-time inclusion.
+
+Before implementation, determine whether any affected invariant can be lost between reviewed source and the artifact/runtime contract that production actually executes. When applicable:
+
+- identify the repository-owned build/package/runtime inputs that must carry the behavior into the production artifact;
+- inspect existing artifact/build contract coverage before adding tests;
+- select the cheapest deterministic evidence that proves the complete inclusion invariant, preferring structural or contract checks over heavyweight builds when they preserve the same semantics;
+- use a real build/package/runtime check when cheaper evidence cannot prove that the production artifact contains and activates the required behavior;
+- keep framework-, container-, compiler-, and deployment-specific details in repository-owned policy/tests rather than hardcoding them into this generic controller;
+- treat a candidate as defective when source-level behavior is correct but the repository-owned production artifact/runtime contract omits, strips, shadows, or cannot activate it.
+
+Do not infer that a successful source/unit suite proves artifact parity. Conversely, do not introduce an expensive production build solely for ceremony when an existing cheap deterministic repository-owned contract fully protects the same inclusion boundary.
+
+Record the result in the Test Impact plan under the affected invariant and expected validation surface. If no affected behavior crosses a build/package/runtime boundary, artifact/build contract impact is `NOT APPLICABLE`.
+
 ## Implementation
 
-For behavior changes use RED -> minimal GREEN -> refactor. Keep scope bounded to the work contract. Run focused validation while iterating. Never invent a canonical command: discover validation from current repository-owned documentation, scripts, package metadata, Development validation contract, CI profile, or executable workflows.
+Execute the approved work as one bounded implementation loop:
+
+```text
+RED / reproduce / diagnose
+-> minimal in-scope change
+-> focused validation
+-> inspect evidence
+-> batch related corrections
+-> repeat until the candidate is ready to freeze
+```
+
+For behavior changes use RED -> minimal GREEN -> refactor. Keep scope bounded to the work contract. Never invent a canonical command: discover validation from current repository-owned documentation, scripts, package metadata, Development validation contract, CI profile, or executable workflows.
+
+Acceptance criteria are evidence requirements, not lifecycle phases. A heavy A/B run, migration check, artifact proof, external-system check or regression suite may be essential, but it remains part of the implementation loop unless repository policy explicitly defines a separate authority boundary.
 
 For every behavior or contract change, inspect the existing tests that cover the affected surface before adding or modifying tests. Treat the affected test suite as part of the implementation contract:
 
@@ -172,15 +208,15 @@ Test-count growth is not a goal. Add new tests only for meaningful missing cover
 
 ### Candidate batching and dependent-branch propagation
 
-Treat one logical correction batch as one candidate publication. When one exact RED Development result exposes several related stale fixtures, assertions, mappings or bounded implementation defects, investigate the complete failing evidence first and batch the related corrections before publishing the next candidate whenever that can be done safely. Do not create a new remote candidate merely because the next individual edit is known.
+Treat one logical correction batch as one candidate publication. When one RED result exposes several related stale fixtures, assertions, mappings or bounded implementation defects, investigate the complete failing evidence first and batch the related corrections before publishing the next candidate whenever that can be done safely. Do not create a new remote candidate merely because the next individual edit is known.
 
-When repository policy explicitly uses dependent or stacked implementation branches, distinguish three different operations:
+When repository policy explicitly uses dependent or stacked implementation branches, distinguish:
 
-- **stack propagation** moves an exact parent implementation candidate into a dependent child implementation branch;
-- **authoritative-base currentization** reconciles an implementation branch with the repository's current development base before handoff;
-- **final integration** moves a qualified implementation candidate into its canonical integration target.
+- **stack propagation** — move an exact parent implementation candidate into a dependent child implementation branch;
+- **branch reconciliation** — synchronize with an authoritative base only when repository policy explicitly requires it or an actual conflict/incompatibility requires Development action;
+- **final integration** — move a qualified implementation candidate into its canonical integration target.
 
-Stack propagation changes the child candidate and invalidates child-bound validation/review evidence. It does **not** by itself currentize the child against the authoritative development base, consume the parent branch's integration lifecycle, or prove the parent is integrated into its canonical target. Follow the repository's explicit stack policy when it exists; never invent auxiliary merge semantics from branch names alone.
+Stack propagation changes the child candidate and invalidates child-bound validation/review evidence. It does not by itself consume the parent branch's integration lifecycle or prove the parent is integrated into its canonical target. Base advancement alone is not a reason to manufacture a new candidate.
 
 ## Development readiness validation
 
@@ -196,6 +232,7 @@ Immediately before the terminal development review and handoff, discover and run
 - for backend behavior or contract changes, run the narrow regression target plus the repository's standard backend development validation when one is defined;
 - for frontend behavior or contract changes, run the repository's canonical complete frontend unit-test suite, plus repository-defined lint and typecheck checks when they are part of the cheap development contract;
 - run any other cheap deterministic contract check that repository instructions, scripts, or repository-owned Development/CI contracts explicitly require before Qualification.
+- when an affected invariant depends on packaging/build/runtime inclusion, execute the repository-owned artifact/build contract evidence selected in Test Impact and require it to prove that the production artifact/runtime retains and can activate the reviewed behavior; source-level tests alone are insufficient for that invariant.
 - validate every applicable cheap repository-owned work-surface guard for the Draft PR, including required work-item linkage, branch/target topology, Draft lifecycle state and equivalent metadata contracts; do not emit `READY_FOR_CI` while a required work-surface guard is RED, stale or unknown.
 
 ### Execution backends for Development validation
@@ -245,7 +282,11 @@ If Chat Coder is resumed after a Qualification failure, first identify the exact
 
 ## Review
 
-Perform focused review of changed behavior, fix every Critical/Important finding, rerun affected tests, then perform a holistic review of the exact candidate. Any material correction creates a new candidate and invalidates older candidate-bound review/validation evidence.
+During the implementation loop, continuously inspect changed behavior and fix obvious in-scope defects; this is normal development, not a separate formal review phase.
+
+After the implementation loop is complete, **freeze one exact candidate** and perform one holistic Development review against the work contract, final diff and Test Impact decisions. Fix every Critical/Important finding.
+
+A material correction after the terminal review unfreezes the candidate and returns to the implementation loop. When corrections are complete, freeze the new exact candidate and rerun the applicable Development validation plus the terminal holistic review. Do not preserve stale candidate-bound review evidence.
 
 Terminal development review state:
 
@@ -260,19 +301,17 @@ Review Important = 0
 
 When `Heavy test impact = YES`, the evidence must identify the concrete justification without dumping a full test inventory.
 
-## Authoritative-base currentization before handoff
+## Freeze candidate and base observation before handoff
 
-Development must hand Qualification a candidate that is already reconciled with the repository's current authoritative development base. Do this **before** durable `READY_FOR_CI`, not inside Qualification. If a repository uses stacked implementation branches, complete any repository-approved parent-to-child stack propagation separately; stack propagation is not authoritative-base currentization.
+Development freezes the source candidate; Qualification owns compatibility with the **current effective/synthetic merge candidate**.
 
-1. Re-read the authoritative development base ref and exact SHA after the candidate has passed its ordinary Development checks/review.
-2. Determine whether the current candidate already contains/reconciles that exact base according to repository-approved Git policy. Never invent merge/rebase/update-branch policy.
-3. If currentization changes the PR head, treat all older candidate-bound Development validation and review evidence as stale. Resolve conflicts within the approved work contract, then rerun every applicable cheap deterministic Development check affected by the currentization and perform the terminal exact-candidate review again.
-4. Re-read the authoritative base immediately before handoff. For repositories whose Qualification identity is base-sensitive, the candidate must still be synchronized with that exact base SHA. Record it as `Base SHA synchronized`.
-5. Only after currentization, post-currentization validation, and final review are current may the exact PR head be frozen as the Development candidate and receive `READY_FOR_CI`.
+1. After the implementation loop is complete, freeze the exact PR head that will receive terminal Development validation/review.
+2. Re-read the authoritative development base and record its exact SHA as `Base SHA observed`.
+3. Do **not** mutate/currentize the branch merely because the authoritative base advanced. Base movement alone does not invalidate Development evidence for an unchanged candidate.
+4. If repository policy explicitly requires pre-Qualification branch synchronization, or an actual conflict/incompatibility prevents Development from producing a valid candidate, use only the repository-approved reconciliation method. Any head change creates a new candidate and requires fresh applicable Development validation plus final review.
+5. Otherwise preserve the frozen head. Qualification must combine or evaluate that candidate against the then-current authoritative base according to repository policy and fail closed if the effective/synthetic merge candidate cannot be constructed or qualified.
 
-If the candidate cannot be safely currentized with the available repository-approved Git surface, stop with `DEVELOPMENT_CURRENTIZATION_BLOCKED`. Do not spend Qualification capacity on a knowingly stale candidate.
-
-Base movement after the handoff does not authorize Qualification against stale identity. A selected Qualification surface must re-check current-base identity before starting expensive qualification and return to Development currentization when the repository profile is base-sensitive.
+A direct candidate/head change always invalidates `READY_FOR_CI`. A base-only change does not; Qualification re-resolves the current base and effective candidate. If Qualification finds a real conflict, merge-candidate construction failure, or an explicit repository synchronization requirement, it returns `DEVELOPMENT_RECONCILIATION_REQUIRED` with concrete evidence rather than forcing routine currentization.
 
 ## Durable READY_FOR_CI handoff
 
@@ -291,7 +330,7 @@ PR: <number>
 Branch: <branch>
 Candidate SHA: <exact current PR head>
 Base SHA studied: <exact authoritative base studied>
-Base SHA synchronized: <exact authoritative base reconciled into the candidate immediately before handoff>
+Base SHA observed: <exact authoritative base observed when the candidate was frozen>
 Implementation: COMPLETE
 Development validation: <fresh evidence for every applicable required development check, including remote run/gate + Development fingerprint when used>
 Environment change: YES | NO
@@ -301,7 +340,7 @@ Review Important: 0
 Next stage: Qualification
 ```
 
-Immediately before writing it, re-read the PR and prove `Candidate SHA == current PR head SHA`. Re-read the PR target and ensure it still matches the repository-authorized target for the active delivery context. Re-resolve the controlling work-item linkage and require that it is the same controlling work-item identity recorded in `Issue:`; Development must not hand Qualification a PR whose work-item identity is ambiguous or closing by side effect. The handoff is development evidence, not merge authority. Any later head change makes it stale; a target/context mismatch blocks the handoff until reconciled.
+Immediately before writing it, re-read the PR and prove `Candidate SHA == current PR head SHA`. Re-read the PR target and authoritative base and ensure the target still matches the repository-authorized delivery context. Record the current base as `Base SHA observed`; do not mutate the candidate solely because that base moved. Re-resolve the controlling work-item linkage and require that it is the same controlling work-item identity recorded in `Issue:`; Development must not hand Qualification a PR whose work-item identity is ambiguous or closing by side effect. The handoff is development evidence, not merge authority. Any later head change makes it stale; a target/context mismatch blocks the handoff until reconciled.
 
 ## Terminal report
 
@@ -316,8 +355,8 @@ PR = <number> / Draft
 Branch = <branch>
 Candidate SHA = <sha>
 Base SHA studied = <sha>
-Base SHA synchronized = <sha>
-Validation = <fresh evidence for every applicable required development check after currentization>
+Base SHA observed = <sha>
+Validation = <fresh evidence for every applicable required development check on the frozen candidate>
 Test impact = <reused/updated/consolidated/new summary>
 Heavy test impact = YES | NO
 Performance evidence = <repository-owned evidence | NOT DEFINED>

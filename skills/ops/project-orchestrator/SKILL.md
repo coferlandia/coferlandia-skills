@@ -14,7 +14,7 @@ metadata:
   version: "2.5"
   category: ops
   status: active
-  tested: "2026-10-26 - External specialist recommendation deduplication plus prior exact-candidate integration contracts covered across repository CI."
+  tested: "2026-11-29 - External specialist recommendation deduplication plus prior exact-candidate integration contracts covered across repository CI."
 ---
 
 ## Context

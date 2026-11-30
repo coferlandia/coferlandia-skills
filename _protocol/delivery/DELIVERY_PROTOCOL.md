@@ -9,6 +9,8 @@ chat-coder           ci (GITHUB_NATIVE)             merge
 READY_FOR_CI  ->          READY_FOR_MERGE      ->   COMPLETE
 ```
 
+Independent Review is an explicit orthogonal assessment surface over one exact pull-request or branch delta. `chat-reviewer` binds its verdict to exact head/base identity through `INDEPENDENT_REVIEW.md`; it does not create Qualification or Integration authority and is never inferred from another controller's internal review step.
+
 Aggregate release is a separate lifecycle over one exact release candidate. Repository policy may keep that candidate live-bound to the source ref or materialize/freeze it at initialization; in the latter mode, later normal source-ref advancement does not replace the active candidate:
 
 ```text
@@ -37,15 +39,25 @@ hotfix #issue | hotfix: <report>
           |
  repository-approved Development / Qualification / Integration
           |
- publication + reconciliation/verification when repository policy requires
+ formal publication when repository policy requires
+          |
+ coferlandia-deploy when production stabilization requires deployment
+          |
+ HOTFIX_STABILIZED
+          |
+ repository-defined post-deploy reconciliation/verification
           |
  HOTFIX_COMPLETE | HOTFIX_BLOCKED
 ```
 
-For `TEMPORARY_MITIGATION`, a distinct permanent-fix Issue is mandatory before the emergency candidate becomes `HOTFIX_READY`; the hotfix may complete with production stabilized while that structural follow-up remains open.
+For `TEMPORARY_MITIGATION`, a distinct permanent-fix Issue is mandatory before the emergency candidate becomes `HOTFIX_READY`; the hotfix may reach `HOTFIX_STABILIZED` and later complete while that structural follow-up remains open. `HOTFIX_STABILIZED` separates the MTTR-critical production-restoration boundary from repository-defined engineering closeout.
 
-Development, Qualification and Integration are separate responsibilities. Qualification strategy is explicitly selected; `LOCAL` and `GITHUB_NATIVE` are equal alternatives, not fallback paths. Release controllers preserve that same strategy distinction. `hotfix` is loaded only by explicit invocation and may orchestrate repository-approved owners without absorbing or weakening their contracts.
+Development, Qualification and Integration are separate responsibilities. Qualification strategy is explicitly selected; `LOCAL` and `GITHUB_NATIVE` are equal alternatives, not fallback paths. Release controllers preserve that same strategy distinction. Deployment is also a separate responsibility: `coferlandia-deploy` delegates an immutable release to a repository-declared authority and normalizes terminal evidence without reproducing provider mechanics. `hotfix` is loaded only by explicit invocation and may orchestrate repository-approved owners without absorbing or weakening their contracts.
 
 Durable state defaults to managed GitHub comments/records with exact candidate identity. Controllers re-read current repository/GitHub state on every invocation. Chat history, old local results and superseded checks are never authority.
 
 Ordinary controller composition is left-to-right and exact. A controller verifies its own precondition and stops if it is not satisfied. No controller inserts a missing stage. The explicitly invoked `hotfix` controller is a declared higher-level orchestration surface and therefore owns only the emergency lifecycle described by `_protocol/delivery/HOTFIX.md`.
+
+## Integration work-item closeout
+
+`READY_FOR_MERGE` preserves ordinary completed-work behavior by defaulting to `Work-item closeout: CLOSE` when the optional field is absent. An explicitly authorized partial delivery may instead use `KEEP_OPEN` plus a durable closeout-authority reference for the same controlling work item. Qualification may transport that authority but never infer it from repository metadata. Integration revalidates it before merge, verifies the selected post-merge issue state idempotently, and keeps Project Done projection consistent with the disposition when that surface is supported. A `KEEP_OPEN` delivery never uses close/reopen as its normal mechanism.

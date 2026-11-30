@@ -1,5 +1,14 @@
 # Changelog — local-ci
 
+## 1.3.0 — 2026-11-29
+
+### Changed
+
+- Qualifies the frozen Development head against the current repository-authorized effective/synthetic merge candidate instead of requiring routine source-branch currentization whenever the authoritative base moves.
+- Returns `DEVELOPMENT_RECONCILIATION_REQUIRED` only for a real conflict, candidate-construction failure, or explicit repository synchronization rule.
+- Accepts legacy schema-v1 `Base SHA synchronized` as a historical observed-base alias while new handoffs use `Base SHA observed`.
+
+
 ## 1.2.0 — 2026-09-25
 
 ### Changed

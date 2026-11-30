@@ -18,7 +18,7 @@ def module():
 class DeliveryContractTests(unittest.TestCase):
     def test_shared_handoffs_have_required_identity(self):
         ready_ci = (Path(__file__).parent / "READY_FOR_CI.md").read_text(encoding="utf-8")
-        for field in ("Issue:", "PR:", "Branch:", "Candidate SHA:", "Base SHA studied:", "Base SHA synchronized:", "Review Critical: 0", "Review Important: 0"):
+        for field in ("Issue:", "PR:", "Branch:", "Candidate SHA:", "Base SHA studied:", "Base SHA observed:", "Review Critical: 0", "Review Important: 0"):
             self.assertIn(field, ready_ci)
         ready_merge = (Path(__file__).parent / "READY_FOR_MERGE.md").read_text(encoding="utf-8")
         for field in ("Candidate SHA:", "Qualified base SHA:", "Effective candidate:", "Qualification strategy: LOCAL | GITHUB_NATIVE", "CI profile fingerprint:"):
@@ -59,6 +59,10 @@ class DeliveryContractTests(unittest.TestCase):
         self.assertIn("distinct open follow-up work item", hotfix)
         self.assertIn("`UNRESOLVED` is allowed only", hotfix)
         self.assertIn("must never advance to `HOTFIX_READY` or `HOTFIX_COMPLETE`", hotfix)
+        review = (Path(__file__).parent / "INDEPENDENT_REVIEW.md").read_text(encoding="utf-8")
+        for field in ("<!-- independent-review:v1 -->", "Target:", "Head reviewed:", "Base reviewed:", "Critical:", "Important:", "Completeness: COMPLETE | INCOMPLETE", "Ready: YES | NO"):
+            self.assertIn(field, review)
+        self.assertIn("head or base identity change makes the prior verdict stale", review)
 
     def test_development_and_merge_handoffs_preserve_controlling_work_item_identity(self):
         ready_ci = (Path(__file__).parent / "READY_FOR_CI.md").read_text(encoding="utf-8")
@@ -67,6 +71,28 @@ class DeliveryContractTests(unittest.TestCase):
         self.assertIn("before any repository-declared Qualification activation", ready_ci)
         self.assertIn("same controlling work-item identity", ready_merge)
 
+    def test_merge_closeout_supports_authorized_partial_delivery(self):
+        ready_merge = (Path(__file__).parent / "READY_FOR_MERGE.md").read_text(encoding="utf-8")
+        merge_prompt = (ROOT / "prompts" / "merge.md").read_text(encoding="utf-8")
+        ci_prompt = (ROOT / "prompts" / "ci.md").read_text(encoding="utf-8")
+        prompt_index = (ROOT / "prompts" / "INDEX.md").read_text(encoding="utf-8")
+
+        self.assertIn("Work-item closeout: CLOSE | KEEP_OPEN", ready_merge)
+        self.assertIn("Closeout authority:", ready_merge)
+        self.assertIn("absence", ready_merge.lower())
+        self.assertIn("KEEP_OPEN", merge_prompt)
+        self.assertIn("must remain open", merge_prompt)
+        self.assertIn("must not", merge_prompt)
+        self.assertIn("Project Done", merge_prompt)
+        self.assertIn("CLOSEOUT_POLICY_CONFLICT", merge_prompt)
+        self.assertIn("absence means `CLOSE`", merge_prompt)
+        self.assertIn("already closed", merge_prompt)
+        self.assertIn("already open", merge_prompt)
+        self.assertIn("must not infer", ci_prompt)
+        self.assertIn("Work-item closeout", ci_prompt)
+        self.assertIn("KEEP_OPEN", prompt_index)
+        self.assertIn("disposition", prompt_index.lower())
+
     def test_requalification_matrix_is_fail_closed(self):
         text = (Path(__file__).parent / "REQUALIFICATION.md").read_text(encoding="utf-8")
         self.assertIn("Development PR head changes", text)
@@ -74,9 +100,10 @@ class DeliveryContractTests(unittest.TestCase):
         self.assertIn("Frozen/materialized release source ref advances while candidate ref/SHA stays unchanged", text)
         self.assertIn("Frozen/materialized release candidate ref/SHA changes or is explicitly refreshed", text)
         self.assertIn("CI profile fingerprint changes", text)
-        self.assertIn("Authoritative development base changes", text)
-        self.assertIn("return to Development, currentize the candidate", text)
-        self.assertIn("stale for Qualification when the selected profile is base-sensitive", text)
+        self.assertIn("Authoritative development base changes while Development head is unchanged", text)
+        self.assertIn("READY_FOR_CI remains candidate-valid", text)
+        self.assertIn("Qualification re-resolves the current authoritative base and effective/synthetic candidate", text)
+        self.assertIn("DEVELOPMENT_RECONCILIATION_REQUIRED", text)
         self.assertIn("Release target/base changes", text)
         self.assertIn("Release manifest/included-work identity changes", text)
         self.assertIn("Old/cancelled/superseded remote run", text)
@@ -92,7 +119,7 @@ class DeliveryContractTests(unittest.TestCase):
         self.assertEqual(len(fp), 64)
         generic_controller_text = "\n".join(
             (ROOT / "prompts" / f"{name}.md").read_text(encoding="utf-8")
-            for name in ("chat-coder", "ci", "merge", "chat-release", "hotfix")
+            for name in ("chat-coder", "chat-reviewer", "ci", "merge", "chat-release", "hotfix")
         ) + (ROOT / "skills" / "engineering" / "local-ci" / "SKILL.md").read_text(encoding="utf-8")
         for project_specific in ("scripts/validate-all.sh", ".github/workflows/fast-ci.yml", "docs/development/hotfix-lane.md"):
             self.assertNotIn(project_specific, generic_controller_text)

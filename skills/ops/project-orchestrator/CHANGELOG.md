@@ -1,6 +1,6 @@
 # Changelog — project-orchestrator
 
-## 2.5 — 2026-10-26
+## 2.5 — 2026-11-29
 
 ### Changed
 

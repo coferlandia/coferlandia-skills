@@ -1,6 +1,6 @@
 # Changelog — coferlandia-project-manager
 
-## 0.10.0 — 2026-10-25
+## 0.10.0 — 2026-11-29
 
 ### Added
 
