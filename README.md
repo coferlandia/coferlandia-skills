@@ -166,7 +166,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.24.1 — 2026-11-29**
+**v2.24.2 — 2026-11-29**
+
+| Changed skill | Version | Main change |
+|---|---:|---|
+| coferlandia-release-publisher | 1.1.5 | Keeps the newly created draft authoritative through temporary tag-lookup visibility lag while preserving fail-closed identity and final verification. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
