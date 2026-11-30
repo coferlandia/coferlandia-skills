@@ -170,9 +170,9 @@ AGENTS.md        Entry point for agents
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| software-development | 4.9 | Closes completed development at verified Integration before any release/deploy and separates downstream operational acceptance. |
-| local-ci | 1.3.1 | Restricts KEEP_OPEN to genuinely unfinished development scope; operational lifecycle evidence cannot keep integrated development open. |
-| local-release | 1.1.1 | Preserves prior development closure and treats release evidence as annotation, never a prerequisite for development closeout. |
+| software-development | 4.9 | Close completed development at verified Integration before release/deploy and isolate downstream operational acceptance. |
+| local-ci | 1.3.1 | Restrict KEEP_OPEN to genuinely unfinished development; release/deploy/post-deploy evidence is never development closeout authority. |
+| local-release | 1.1.1 | Preserve prior development closure and annotate already-closed development with later release evidence. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
