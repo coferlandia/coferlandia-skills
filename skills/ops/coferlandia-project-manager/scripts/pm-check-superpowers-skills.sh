@@ -54,6 +54,10 @@ payload = {
     "optional_available": skills["optional_available"],
     "optional_missing": skills["optional_missing"],
     "repository_url": provider.get("repository_url"),
+    "presence": provider.get("presence"),
+    "locations": skills.get("locations", {}),
+    "unverified_name_matches": skills.get("unverified_name_matches", []),
+    "ambiguous_conflicting_names_present": skills.get("ambiguous_conflicting_names_present", []),
 }
 
 if json_output:
@@ -61,6 +65,9 @@ if json_output:
 else:
     print(f"status: {payload['status']}")
     print(f"repository: {payload['repository_url']}")
+    print(f"presence: {payload['presence']}")
+    if payload["ambiguous_conflicting_names_present"]:
+        print(f"ambiguous_conflicting_names_present: {', '.join(payload['ambiguous_conflicting_names_present'])}")
     print(f"required_available: {', '.join(payload['required_available']) if payload['required_available'] else 'none'}")
     print(f"required_missing: {', '.join(payload['required_missing']) if payload['required_missing'] else 'none'}")
     print(f"optional_available: {', '.join(payload['optional_available']) if payload['optional_available'] else 'none'}")

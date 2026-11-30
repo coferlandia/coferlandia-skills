@@ -41,42 +41,57 @@ def _dedupe_paths(paths: list[Path]) -> list[Path]:
     return result
 
 
-def default_skill_roots() -> list[Path]:
+def _runtime_config_root(runtime: str) -> Path:
     home = Path.home()
-    cwd = Path.cwd()
-    candidates = [
-        cwd / ".codex" / "skills",
-        cwd / ".agents" / "skills",
-        cwd / ".claude" / "skills",
-        home / ".codex" / "skills",
-        home / ".agents" / "skills",
-        home / ".claude" / "skills",
-        home / ".config" / "opencode" / "skills",
-    ]
-    return [path for path in _dedupe_paths(candidates) if path.is_dir()]
+    env_names = {
+        "codex": ("CODEX_HOME", home / ".codex"),
+        "claude": ("CLAUDE_CONFIG_DIR", home / ".claude"),
+        "gemini": ("GEMINI_CLI_HOME", home / ".gemini"),
+    }
+    env_name, fallback = env_names.get(runtime, ("", home / ".agents"))
+    raw = os.environ.get(env_name) if env_name else None
+    return Path(raw).expanduser() if raw else fallback
 
 
-def default_provider_roots() -> list[Path]:
-    """Roots that can contain provider/plugin manifests.
+def default_skill_roots(runtime: str) -> list[Path]:
+    """Return only roots owned by the selected runtime.
 
-    Codex installs cached plugins below ~/.codex/plugins/cache/<marketplace>/<plugin>/<version>/.
-    Repo/personal marketplaces may also point at arbitrary plugin folders, so callers can extend
-    discovery with --provider-root or COFERLANDIA_EXTERNAL_PROVIDER_ROOTS.
+    Explicit --skill-root / COFERLANDIA_EXTERNAL_SKILL_ROOTS overrides remain authoritative.
     """
-
-    home = Path.home()
     cwd = Path.cwd()
-    candidates = [
-        cwd / "plugins",
-        cwd / ".codex" / "plugins",
-        cwd / ".claude" / "plugins",
-        home / ".codex" / "plugins",
-        home / ".claude" / "plugins",
-    ]
+    home = Path.home()
+    runtime_root = _runtime_config_root(runtime)
+    if runtime == "codex":
+        candidates = [cwd / ".codex" / "skills", runtime_root / "skills"]
+    elif runtime == "claude":
+        candidates = [cwd / ".claude" / "skills", runtime_root / "skills"]
+    elif runtime == "gemini":
+        candidates = [cwd / ".gemini" / "skills", runtime_root / "skills"]
+    else:
+        candidates = [
+            cwd / ".agents" / "skills",
+            home / ".agents" / "skills",
+            home / ".config" / "opencode" / "skills",
+        ]
     return [path for path in _dedupe_paths(candidates) if path.is_dir()]
 
 
-def resolve_roots(
+def default_provider_roots(runtime: str) -> list[Path]:
+    """Return manifest roots for the selected runtime only."""
+    cwd = Path.cwd()
+    runtime_root = _runtime_config_root(runtime)
+    if runtime == "codex":
+        candidates = [cwd / ".codex" / "plugins", runtime_root / "plugins"]
+    elif runtime == "claude":
+        candidates = [cwd / ".claude" / "plugins", runtime_root / "plugins"]
+    elif runtime == "gemini":
+        candidates = [cwd / ".gemini" / "extensions", runtime_root / "extensions"]
+    else:
+        candidates = [cwd / "plugins"]
+    return [path for path in _dedupe_paths(candidates) if path.is_dir()]
+
+
+def resolve_roots(def resolve_roots(
     cli_roots: list[str] | None,
     env_name: str,
     defaults: list[Path],
@@ -244,29 +259,54 @@ def provider_matches_instance(provider: dict[str, Any], instance: dict[str, Any]
     return bool(names or repositories)
 
 
-def _version_tuple(value: str | None) -> tuple[int, ...] | None:
+def _version_parts(value: str | None) -> tuple[tuple[int, ...], str] | None:
     if not value:
         return None
-    match = re.match(r"^v?(\d+(?:\.\d+)*)", value.strip())
+    match = re.match(r"^v?(\d+(?:\.\d+)*)(.*)$", value.strip())
     if not match:
         return None
-    return tuple(int(part) for part in match.group(1).split("."))
+    numbers = tuple(int(part) for part in match.group(1).split("."))
+    return numbers, match.group(2).strip()
 
 
 def compatibility_relation(installed: str | None, tested: str | None) -> str:
-    left = _version_tuple(installed)
-    right = _version_tuple(tested)
+    left = _version_parts(installed)
+    right = _version_parts(tested)
     if left is None or right is None:
         return "unknown"
-    width = max(len(left), len(right))
-    left += (0,) * (width - len(left))
-    right += (0,) * (width - len(right))
-    if left == right:
+    left_numbers, left_suffix = left
+    right_numbers, right_suffix = right
+    width = max(len(left_numbers), len(right_numbers))
+    left_numbers += (0,) * (width - len(left_numbers))
+    right_numbers += (0,) * (width - len(right_numbers))
+    if left_numbers != right_numbers:
+        return "newer-than-tested" if left_numbers > right_numbers else "older-than-tested"
+    if left_suffix == right_suffix:
         return "same-as-tested"
-    return "newer-than-tested" if left > right else "older-than-tested"
+    if left_suffix and not right_suffix:
+        return "prerelease-of-tested"
+    return "different-from-tested"
 
 
-def detect_runtime(config: dict[str, Any], explicit: str) -> str:
+def revision_relation(installed: str | None, tested: str | None) -> str:
+    if not installed or not tested:
+        return "unknown"
+    return "same-as-tested" if installed == tested else "differs-from-tested"
+
+
+def instance_compatibility(
+    version: str | None,
+    revision: str | None,
+    tested: dict[str, Any],
+) -> str:
+    version_relation = compatibility_relation(version, tested.get("version"))
+    if version_relation == "same-as-tested" and revision and tested.get("revision"):
+        if revision != tested["revision"]:
+            return "same-version-different-revision"
+    return version_relation
+
+
+def detect_runtime(def detect_runtime(config: dict[str, Any], explicit: str) -> str:
     if explicit != "auto":
         return explicit
     configured = (
@@ -311,33 +351,73 @@ def recipe_for(provider: dict[str, Any], runtime: str) -> dict[str, Any] | None:
     return recipes.get(runtime) or recipes.get("generic")
 
 
+def provider_claimed_names(
+    provider: dict[str, Any],
+    policy: dict[str, list[str]],
+) -> set[str]:
+    names = set(provider.get("sentinel_skills", []))
+    for values in policy.values():
+        names.update(values)
+    return names
+
+
 def build_provider_result(
     provider: dict[str, Any],
-    config: dict[str, Any],
+    policy: dict[str, list[str]],
     runtime: str,
     flat_locations: dict[str, list[str]],
     instances: list[dict[str, Any]],
+    ambiguous_names: set[str],
 ) -> dict[str, Any]:
-    policy = provider_policy(provider, config)
-    matching_instances = [item for item in instances if provider_matches_instance(provider, item)]
-    verified_skills = {
-        skill
-        for instance in matching_instances
-        for skill in instance.get("skills", [])
-    }
+    tested = provider.get("tested", {})
+    matching_instances = [
+        dict(item) for item in instances if provider_matches_instance(provider, item)
+    ]
+    for item in matching_instances:
+        item["compatibility"] = instance_compatibility(
+            item.get("version"), item.get("revision"), tested
+        )
+        item["revision_compatibility"] = revision_relation(
+            item.get("revision"), tested.get("revision")
+        )
 
-    tracked: set[str] = set(provider.get("sentinel_skills", []))
-    for names in policy.values():
-        tracked.update(names)
-    flat_matches = sorted(tracked & set(flat_locations))
+    instance_skill_sets = [set(item.get("skills", [])) for item in matching_instances]
+    if len(instance_skill_sets) == 1:
+        verified_skills = set(instance_skill_sets[0])
+    elif instance_skill_sets:
+        verified_skills = set.intersection(*instance_skill_sets)
+    else:
+        verified_skills = set()
+    all_instance_skills = set().union(*instance_skill_sets) if instance_skill_sets else set()
+    ambiguous_instance_skills = all_instance_skills - verified_skills
 
-    presence = "verified" if matching_instances else "missing"
+    verified_locations: dict[str, list[str]] = {}
+    for instance in matching_instances:
+        skill_root = Path(instance["skill_root"])
+        for skill in verified_skills:
+            location = skill_root / skill
+            if location.is_dir():
+                verified_locations.setdefault(skill, []).append(str(location))
+
+    tracked = provider_claimed_names(provider, policy)
+    presence = (
+        "verified"
+        if len(matching_instances) == 1
+        else "ambiguous-multiple-instances"
+        if matching_instances
+        else "missing"
+    )
     available_skills = set(verified_skills)
 
     legacy_available: set[str] = set()
     if not matching_instances and provider.get("allow_legacy_flat_detection"):
-        legacy_names = set(policy["required"]) | set(policy["optional"]) | set(provider.get("sentinel_skills", []))
-        legacy_available = legacy_names & set(flat_locations)
+        legacy_names = (
+            set(policy["required"])
+            | set(policy["optional"])
+            | set(provider.get("sentinel_skills", []))
+        )
+        safe_legacy_names = legacy_names - ambiguous_names
+        legacy_available = safe_legacy_names & set(flat_locations)
         if legacy_available:
             presence = "legacy-flat-unverified"
             available_skills.update(legacy_available)
@@ -347,17 +427,25 @@ def build_provider_result(
         for instance in matching_instances
         if instance.get("skill_root")
     }
+    locations = {
+        name: sorted(set(values))
+        for name, values in verified_locations.items()
+        if name in available_skills
+    }
     if presence == "legacy-flat-unverified":
         for name in legacy_available:
-            for location in flat_locations.get(name, []):
+            locations[name] = sorted(set(flat_locations.get(name, [])))
+            for location in locations[name]:
                 discovery_roots.add(str(Path(location).parent))
 
-    unverified_matches = sorted((tracked & set(flat_locations)) - available_skills)
+    flat_tracked = tracked & set(flat_locations)
+    unverified_matches = sorted(flat_tracked - legacy_available)
+    ambiguous_flat = sorted((tracked & ambiguous_names) & set(flat_locations))
     required_missing = sorted(set(policy["required"]) - available_skills)
     recommended_missing = sorted(set(policy["recommended"]) - available_skills)
     optional_missing = sorted(set(policy["optional"]) - available_skills)
 
-    provider_present = presence != "missing"
+    provider_present = bool(matching_instances) or presence == "legacy-flat-unverified"
     if required_missing:
         status = "partial" if provider_present else "missing"
     elif policy["recommended"] and recommended_missing:
@@ -366,8 +454,17 @@ def build_provider_result(
         status = "ok" if provider_present or not policy["required"] else "missing"
 
     selected_recipe = recipe_for(provider, runtime)
+    installation_supported = bool(
+        selected_recipe and selected_recipe.get("supported", True)
+    )
+    installation_reason = None
+    if selected_recipe and not installation_supported:
+        installation_reason = selected_recipe.get("reason") or "unsupported verification path"
+    elif not selected_recipe:
+        installation_reason = "no reviewed installation recipe for this runtime"
+
     install_action: dict[str, Any] | None = None
-    if status != "ok" and selected_recipe:
+    if status != "ok" and selected_recipe and installation_supported:
         install_action = {
             "requires_user_approval": True,
             "scope": "provider",
@@ -383,10 +480,23 @@ def build_provider_result(
         if "steps" in selected_recipe:
             install_action["steps"] = selected_recipe["steps"]
 
-    primary = matching_instances[0] if matching_instances else None
-    tested = provider.get("tested", {})
+    primary = matching_instances[0] if len(matching_instances) == 1 else None
     installed_version = primary.get("version") if primary else None
     installed_revision = primary.get("revision") if primary else None
+    installed_compatibility = (
+        primary["compatibility"]
+        if primary
+        else "ambiguous-multiple-instances"
+        if matching_instances
+        else "unknown"
+    )
+    installed_revision_relation = (
+        primary["revision_compatibility"]
+        if primary
+        else "ambiguous-multiple-instances"
+        if matching_instances
+        else "unknown"
+    )
 
     return {
         "provider_id": provider["id"],
@@ -401,7 +511,8 @@ def build_provider_result(
         "installed": {
             "version": installed_version,
             "revision": installed_revision,
-            "compatibility": compatibility_relation(installed_version, tested.get("version")),
+            "compatibility": installed_compatibility,
+            "revision_compatibility": installed_revision_relation,
         },
         "instances": matching_instances,
         "roots": sorted(discovery_roots),
@@ -410,8 +521,8 @@ def build_provider_result(
         "skills": {
             "available": sorted(available_skills & tracked),
             "locations": {
-                name: flat_locations.get(name, [])
-                for name in sorted(available_skills & set(flat_locations))
+                name: locations.get(name, [])
+                for name in sorted(available_skills & tracked)
             },
             "required_available": sorted(set(policy["required"]) & available_skills),
             "required_missing": required_missing,
@@ -421,11 +532,21 @@ def build_provider_result(
             "optional_missing": optional_missing,
             "unverified_name_matches": unverified_matches,
             "ambiguous_conflicting_names_present": sorted(
-                set(policy["never_request"]) & set(flat_locations)
+                set(ambiguous_flat)
+                | (set(policy["never_request"]) & set(flat_locations))
             ),
+            "ambiguous_instance_skills": sorted(ambiguous_instance_skills & tracked),
+        },
+        "installation": {
+            "supported": installation_supported,
+            "reason": installation_reason,
         },
         "install_action": install_action,
-        "verification": selected_recipe.get("verification") if selected_recipe else None,
+        "verification": (
+            selected_recipe.get("verification")
+            if selected_recipe and installation_supported
+            else None
+        ),
         "verify_action": {
             "kind": "rerun-provider-resolution",
             "provider_id": provider["id"],
@@ -433,7 +554,7 @@ def build_provider_result(
     }
 
 
-def aggregate_counts(providers: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+def aggregate_counts(def aggregate_counts(providers: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     summary: dict[str, dict[str, int]] = {}
     for level in ("required", "recommended", "optional"):
         total = 0
@@ -462,17 +583,33 @@ def build_payload(
     skill_roots = resolve_roots(
         skill_roots_arg,
         "COFERLANDIA_EXTERNAL_SKILL_ROOTS",
-        default_skill_roots(),
+        default_skill_roots(runtime),
     )
     provider_roots = resolve_roots(
         provider_roots_arg,
         "COFERLANDIA_EXTERNAL_PROVIDER_ROOTS",
-        default_provider_roots(),
+        default_provider_roots(runtime),
     )
     flat_locations = discover_flat_skills(skill_roots)
     instances = discover_provider_instances(provider_roots)
+    policies = {
+        provider["id"]: provider_policy(provider, config)
+        for provider in registry["providers"]
+    }
+    claims: dict[str, int] = {}
+    for provider in registry["providers"]:
+        for name in provider_claimed_names(provider, policies[provider["id"]]):
+            claims[name] = claims.get(name, 0) + 1
+    ambiguous_names = {name for name, count in claims.items() if count > 1}
     providers = [
-        build_provider_result(provider, config, runtime, flat_locations, instances)
+        build_provider_result(
+            provider,
+            policies[provider["id"]],
+            runtime,
+            flat_locations,
+            instances,
+            ambiguous_names,
+        )
         for provider in registry["providers"]
     ]
     return {
@@ -501,11 +638,18 @@ def print_human(payload: dict[str, Any]) -> None:
     for provider in payload["providers"]:
         print(f"- {provider['display_name']}: {provider['status']} ({provider['presence']})")
         print(f"  repository: {provider['repository_url']}")
+        if provider.get("license"):
+            print(f"  license: {provider['license']}")
         installed = provider.get("installed", {})
         if installed.get("version"):
             print(
                 "  installed: "
                 f"{installed['version']} ({installed.get('compatibility', 'unknown')})"
+            )
+        if installed.get("revision"):
+            print(
+                "  revision: "
+                f"{installed['revision']} ({installed.get('revision_compatibility', 'unknown')})"
             )
         if provider["tested"]:
             tested = provider["tested"]
@@ -517,9 +661,17 @@ def print_human(payload: dict[str, Any]) -> None:
         unverified = provider["skills"]["unverified_name_matches"]
         if unverified:
             print(f"  unverified name matches: {', '.join(unverified)}")
+        required_missing = provider["skills"]["required_missing"]
+        if required_missing:
+            print(f"  required missing: {', '.join(required_missing)}")
         missing = provider["skills"]["recommended_missing"]
         if missing:
             print(f"  recommended missing: {', '.join(missing)}")
+        if provider.get("verification"):
+            print(f"  verification: {provider['verification']}")
+        installation = provider.get("installation", {})
+        if not installation.get("supported", True) and installation.get("reason"):
+            print(f"  install unsupported: {installation['reason']}")
         action = provider.get("install_action")
         if action:
             print("  install: explicit user approval required")

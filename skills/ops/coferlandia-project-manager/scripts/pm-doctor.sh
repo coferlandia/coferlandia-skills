@@ -91,16 +91,27 @@ else:
     for provider in external_skills["providers"]:
         print(f"  - {provider['display_name']}: {provider['status']}")
         print(f"    repository: {provider['repository_url']}")
+        print(f"    license: {provider.get('license', 'unknown')}")
         print(f"    presence: {provider.get('presence', 'unknown')}")
         installed = provider.get("installed", {})
         if installed.get("version"):
             print(f"    installed: {installed['version']} ({installed.get('compatibility', 'unknown')})")
+        if installed.get("revision"):
+            print(f"    revision: {installed['revision']} ({installed.get('revision_compatibility', 'unknown')})")
         unverified = provider["skills"].get("unverified_name_matches", [])
         if unverified:
             print(f"    unverified name matches: {', '.join(unverified)}")
+        required_missing = provider["skills"]["required_missing"]
+        if required_missing:
+            print(f"    required missing: {', '.join(required_missing)}")
         missing = provider["skills"]["recommended_missing"]
         if missing:
             print(f"    recommended missing: {', '.join(missing)}")
+        if provider.get("verification"):
+            print(f"    verification: {provider['verification']}")
+        installation = provider.get("installation", {})
+        if not installation.get("supported", True) and installation.get("reason"):
+            print(f"    install unsupported: {installation['reason']}")
         action = provider.get("install_action")
         if action:
             print("    install: explicit user approval required")

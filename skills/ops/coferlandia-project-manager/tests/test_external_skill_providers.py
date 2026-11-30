@@ -30,6 +30,7 @@ def make_plugin(
     version: str | None,
     skills: list[str],
     nested: str = "instance",
+    revision: str | None = None,
 ) -> Path:
     plugin = provider_root / nested
     manifest = plugin / ".codex-plugin" / "plugin.json"
@@ -44,6 +45,10 @@ def make_plugin(
     manifest.write_text(json.dumps(payload), encoding="utf-8")
     for name in skills:
         make_skill(plugin / "skills", name)
+    if revision is not None:
+        git_dir = plugin / ".git"
+        git_dir.mkdir(parents=True, exist_ok=True)
+        (git_dir / "HEAD").write_text(revision, encoding="utf-8")
     return plugin
 
 
@@ -54,12 +59,14 @@ class ExternalSkillProviderTests(unittest.TestCase):
         *,
         provider_root: Path | None = None,
         runtime: str = "codex",
+        config: Path = CONFIG,
+        env: dict[str, str] | None = None,
     ) -> dict:
         args = [
             sys.executable,
             str(CLI),
             "--config",
-            str(CONFIG),
+            str(config),
             "--runtime",
             runtime,
             "--skill-root",
@@ -68,7 +75,9 @@ class ExternalSkillProviderTests(unittest.TestCase):
         if provider_root is not None:
             args.extend(["--provider-root", str(provider_root)])
         args.append("--json")
-        result = subprocess.run(args, text=True, capture_output=True, check=False)
+        result = subprocess.run(
+            args, text=True, capture_output=True, check=False, env=env
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
@@ -183,6 +192,10 @@ class ExternalSkillProviderTests(unittest.TestCase):
         self.assertIn("source-driven-development", addy["skills"]["recommended_available"])
         self.assertIn("security-and-hardening", addy["skills"]["recommended_available"])
         self.assertEqual(Path(addy["instances"][0]["plugin_root"]), plugin)
+        self.assertEqual(
+            [Path(value) for value in addy["skills"]["locations"]["source-driven-development"]],
+            [plugin / "skills" / "source-driven-development"],
+        )
 
     def test_unverified_recommended_name_does_not_identify_addy_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -304,6 +317,176 @@ class ExternalSkillProviderTests(unittest.TestCase):
             self.assertIn(
                 "source-driven-development",
                 self.provider(after, "addy-agent-skills")["skills"]["recommended_available"],
+            )
+
+    def test_runtime_defaults_do_not_cross_provider_homes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skills = root / "skills"
+            make_skill(skills, "brainstorming")
+            make_skill(skills, "writing-plans")
+            codex_home = root / "codex-home"
+            claude_home = root / "claude-home"
+            make_plugin(
+                codex_home / "plugins",
+                plugin_name="agent-skills",
+                repository="https://github.com/addyosmani/agent-skills",
+                version="0.6.13",
+                skills=["source-driven-development"],
+                nested="cache/addy/agent-skills/0.6.13",
+            )
+            make_plugin(
+                claude_home / "plugins",
+                plugin_name="agent-skills",
+                repository="https://github.com/addyosmani/agent-skills",
+                version="9.9.9",
+                skills=["security-and-hardening"],
+            )
+            env = os.environ.copy()
+            env["CODEX_HOME"] = str(codex_home)
+            env["CLAUDE_CONFIG_DIR"] = str(claude_home)
+            payload = self.run_cli(skills, runtime="codex", env=env)
+        addy = self.provider(payload, "addy-agent-skills")
+        self.assertEqual(addy["installed"]["version"], "0.6.13")
+        self.assertTrue(all(str(claude_home) not in root for root in payload["provider_roots"]))
+        self.assertNotIn("security-and-hardening", addy["skills"]["recommended_available"])
+
+    def test_unverifiable_flat_install_recipe_is_not_offered(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skills = root / "skills"
+            make_skill(skills, "brainstorming")
+            make_skill(skills, "writing-plans")
+            payload = self.run_cli(
+                skills,
+                provider_root=root / "providers",
+                runtime="gemini",
+            )
+        addy = self.provider(payload, "addy-agent-skills")
+        self.assertIsNone(addy["install_action"])
+        self.assertFalse(addy["installation"]["supported"])
+        self.assertIn("cannot verify provider provenance", addy["installation"]["reason"])
+
+    def test_verified_locations_ignore_same_name_unowned_flat_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skills = root / "skills"
+            providers = root / "providers"
+            make_skill(skills, "brainstorming")
+            make_skill(skills, "writing-plans")
+            make_skill(skills, "source-driven-development")
+            plugin = make_plugin(
+                providers,
+                plugin_name="agent-skills",
+                repository="https://github.com/addyosmani/agent-skills",
+                version="0.6.13",
+                skills=["source-driven-development"],
+            )
+            payload = self.run_cli(skills, provider_root=providers)
+        addy = self.provider(payload, "addy-agent-skills")
+        locations = [Path(value) for value in addy["skills"]["locations"]["source-driven-development"]]
+        self.assertEqual(locations, [plugin / "skills" / "source-driven-development"])
+        self.assertNotIn(skills / "source-driven-development", locations)
+        self.assertIn("source-driven-development", addy["skills"]["unverified_name_matches"])
+
+    def test_ambiguous_flat_collision_cannot_satisfy_superpowers_requirement(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skills = root / "skills"
+            for name in ("brainstorming", "writing-plans", "test-driven-development"):
+                make_skill(skills, name)
+            config = json.loads(CONFIG.read_text(encoding="utf-8"))
+            config.setdefault("superpowers", {})["required_skills"] = [
+                "brainstorming",
+                "writing-plans",
+                "test-driven-development",
+            ]
+            config_path = root / "config.json"
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            payload = self.run_cli(
+                skills,
+                provider_root=root / "providers",
+                config=config_path,
+            )
+        superpowers = self.provider(payload, "superpowers")
+        self.assertIn("test-driven-development", superpowers["skills"]["required_missing"])
+        self.assertNotIn("test-driven-development", superpowers["skills"]["required_available"])
+        self.assertIn(
+            "test-driven-development",
+            superpowers["skills"]["ambiguous_conflicting_names_present"],
+        )
+
+    def test_multiple_provider_instances_do_not_union_capabilities(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skills = root / "skills"
+            providers = root / "providers"
+            make_skill(skills, "brainstorming")
+            make_skill(skills, "writing-plans")
+            make_plugin(
+                providers,
+                plugin_name="agent-skills",
+                repository="https://github.com/addyosmani/agent-skills",
+                version="0.6.12",
+                skills=["source-driven-development"],
+                nested="old",
+            )
+            make_plugin(
+                providers,
+                plugin_name="agent-skills",
+                repository="https://github.com/addyosmani/agent-skills",
+                version="0.6.14",
+                skills=["security-and-hardening"],
+                nested="new",
+            )
+            payload = self.run_cli(skills, provider_root=providers)
+        addy = self.provider(payload, "addy-agent-skills")
+        self.assertEqual(addy["presence"], "ambiguous-multiple-instances")
+        self.assertEqual(addy["installed"]["compatibility"], "ambiguous-multiple-instances")
+        self.assertNotIn("source-driven-development", addy["skills"]["recommended_available"])
+        self.assertNotIn("security-and-hardening", addy["skills"]["recommended_available"])
+        self.assertEqual(
+            set(addy["skills"]["ambiguous_instance_skills"]),
+            {"source-driven-development", "security-and-hardening"},
+        )
+
+    def test_prerelease_and_revision_mismatch_are_not_same_as_tested(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skills = root / "skills"
+            make_skill(skills, "brainstorming")
+            make_skill(skills, "writing-plans")
+            prerelease = root / "pre"
+            make_plugin(
+                prerelease,
+                plugin_name="agent-skills",
+                repository="https://github.com/addyosmani/agent-skills",
+                version="0.6.13-rc.1",
+                skills=["source-driven-development"],
+            )
+            pre_payload = self.run_cli(skills, provider_root=prerelease)
+            self.assertEqual(
+                self.provider(pre_payload, "addy-agent-skills")["installed"]["compatibility"],
+                "prerelease-of-tested",
+            )
+
+            revision_root = root / "revision"
+            make_plugin(
+                revision_root,
+                plugin_name="agent-skills",
+                repository="https://github.com/addyosmani/agent-skills",
+                version="0.6.13",
+                revision="deadbeef",
+                skills=["source-driven-development"],
+            )
+            rev_payload = self.run_cli(skills, provider_root=revision_root)
+            self.assertEqual(
+                self.provider(rev_payload, "addy-agent-skills")["installed"]["compatibility"],
+                "same-version-different-revision",
+            )
+            self.assertEqual(
+                self.provider(rev_payload, "addy-agent-skills")["installed"]["revision_compatibility"],
+                "differs-from-tested",
             )
 
     def test_cli_never_executes_install_actions_or_mutates_provider(self) -> None:

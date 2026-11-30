@@ -130,14 +130,18 @@
           "commands": [
             "gemini skills install https://github.com/addyosmani/agent-skills.git --path skills"
           ],
-          "verification": "Start a fresh Gemini CLI session and verify the requested Agent Skills are discoverable."
+          "verification": "Start a fresh Gemini CLI session and verify the requested Agent Skills are discoverable.",
+          "supported": false,
+          "reason": "Current resolver cannot verify provider provenance from this runtime's flat-skill installation layout."
         },
         "generic": {
           "execution": "shell",
           "commands": [
             "npx skills add addyosmani/agent-skills"
           ],
-          "verification": "Verify the runtime's skills directory contains the requested Agent Skills."
+          "verification": "Verify the runtime's skills directory contains the requested Agent Skills.",
+          "supported": false,
+          "reason": "Current resolver cannot verify provider provenance from this runtime's flat-skill installation layout."
         }
       },
       "manifest_identity": {
