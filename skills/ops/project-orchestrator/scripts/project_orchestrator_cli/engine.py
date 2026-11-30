@@ -133,12 +133,20 @@ def load_config(repo: Path, requested: str | None = None) -> tuple[Path, dict[st
 def validate_config(value: dict[str, Any]) -> None:
     if value.get("version") != 2:
         raise ValidationError("configuration version must be 2")
-    for key in ("git", "integration", "roles", "providers", "retry", "timeouts", "loops", "protocol"):
+    for key in ("git", "integration", "roles", "providers", "retry", "timeouts", "loops", "protocol", "validation"):
         if not isinstance(value.get(key), dict):
             raise ValidationError(f"configuration requires object: {key}")
     for role in ("orchestrator", "coding_agent", "completion_verifier", "code_reviewer", "fix_agent"):
         if role not in value["roles"]:
             raise ValidationError(f"configuration requires role: {role}")
+    commands = value["validation"].get("commands", [])
+    if not isinstance(commands, list):
+        raise ValidationError("validation.commands must be an array")
+    reason = value["validation"].get("not_applicable_reason")
+    if reason is not None and (not isinstance(reason, str) or not reason.strip()):
+        raise ValidationError("validation.not_applicable_reason must be a non-empty string")
+    if commands and reason:
+        raise ValidationError("validation commands and not_applicable_reason are mutually exclusive")
     validate_integration_config(value)
 
 
@@ -304,24 +312,107 @@ def normalize_provider_result(role: str, value: dict[str, Any]) -> dict[str, Any
     status = result.get("status")
     if role == "completion-verifier":
         result["status"] = {"pass": "completed", "passed": "completed", "success": "completed", "fail": "incomplete", "failed": "incomplete"}.get(status, status)
-        acceptance = result.get("acceptance", {})
-        result["requirement_completion"] = [{"criterion": key, "status": val} for key, val in acceptance.items()] if isinstance(acceptance, dict) else acceptance
+        if "requirement_completion" not in result and "acceptance" in result:
+            acceptance = result.get("acceptance")
+            result["requirement_completion"] = (
+                [{"criterion": key, "status": item_status} for key, item_status in acceptance.items()]
+                if isinstance(acceptance, dict)
+                else acceptance
+            )
         keys = ("protocol_version", "run_id", "phase_id", "attempt_id", "role", "worktree_path", "status", "requirement_completion", "remaining_work", "blockers", "scope_deviations", "tests", "external_skill_recommendations")
-        result = {key: result.get(key, [] if key in {"requirement_completion", "remaining_work", "blockers", "scope_deviations", "tests", "external_skill_recommendations"} else "") for key in keys}
+        result = {key: result[key] for key in keys if key in result}
     elif role == "code-reviewer":
         result["status"] = {"pass": "approved", "passed": "approved", "success": "approved", "fail": "changes-required", "failed": "changes-required"}.get(status, status)
         keys = ("protocol_version", "run_id", "phase_id", "attempt_id", "role", "worktree_path", "status", "candidate_commit", "base_commit", "findings", "tests", "scope_deviations", "external_skill_recommendations")
-        result = {key: result.get(key, [] if key in {"findings", "tests", "scope_deviations", "external_skill_recommendations"} else "") for key in keys}
+        result = {key: result[key] for key in keys if key in result}
     elif role == "fix-agent":
         result["status"] = {"pass": "completed", "passed": "completed", "success": "completed"}.get(status, status)
         keys = ("protocol_version", "run_id", "phase_id", "attempt_id", "role", "worktree_path", "status", "findings", "changed_files", "tests", "blockers", "external_skill_recommendations")
-        result = {key: result.get(key, [] if key in {"findings", "changed_files", "tests", "blockers", "external_skill_recommendations"} else "") for key in keys}
+        result = {key: result[key] for key in keys if key in result}
     elif role == "coding-agent":
         result["status"] = {"pass": "completed", "passed": "completed", "success": "completed"}.get(status, status)
         if "changed_files" not in result and isinstance(result.get("changes"), list):
             result["changed_files"] = result["changes"]
     return result
 
+
+def _blocking_finding(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return bool(value)
+    if value.get("resolved") is True or str(value.get("status", "")).lower() in {"resolved", "accepted", "closed"}:
+        return False
+    if value.get("blocking") is True:
+        return True
+    severity = str(value.get("severity", "")).strip().lower()
+    if severity in {"minor", "low", "info", "informational"}:
+        return False
+    return True
+
+
+def _material_scope_deviation(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return bool(value)
+    if value.get("resolved") is True or str(value.get("status", "")).lower() in {"resolved", "accepted", "approved", "closed"}:
+        return False
+    return value.get("material") is not False
+
+
+def _role_result_errors(
+    role: str,
+    result: dict[str, Any],
+    *,
+    candidate_commit: str | None = None,
+    base_commit: str | None = None,
+) -> list[str]:
+    errors: list[str] = []
+    status = str(result.get("status", "")).strip().lower()
+    successful = status == ("approved" if role == "code-reviewer" else "completed")
+    if not successful:
+        return errors
+
+    if role in {"coding-agent", "completion-verifier"}:
+        if result.get("remaining_work"):
+            errors.append("completed result contains remaining work")
+        if result.get("blockers"):
+            errors.append("completed result contains blockers")
+        if result.get("scope_deviations"):
+            errors.append("completed result contains unresolved scope deviations")
+    elif role == "fix-agent" and result.get("blockers"):
+        errors.append("completed result contains blockers")
+
+    failed_statuses = {
+        "fail", "failed", "failure", "incomplete", "blocked", "missing",
+        "unverified", "skipped", "timeout", "timed-out", "not-run", "not_run",
+        "cancelled", "canceled",
+    }
+    not_applicable_statuses = {"n/a", "na", "not-applicable", "not_applicable"}
+    if role == "completion-verifier":
+        for requirement in result.get("requirement_completion", []):
+            if not isinstance(requirement, dict):
+                continue
+            requirement_status = str(requirement.get("status", "")).strip().lower()
+            if requirement_status in failed_statuses:
+                errors.append("completed result reports an incomplete requirement")
+            if requirement_status in not_applicable_statuses and not str(requirement.get("reason", "")).strip():
+                errors.append("not-applicable requirement lacks justification")
+
+    for test in result.get("tests", []):
+        if not isinstance(test, dict):
+            continue
+        test_status = str(test.get("status") or test.get("conclusion") or test.get("result") or "").strip().lower()
+        if test_status in failed_statuses:
+            errors.append("successful result contains failed or unverified test evidence")
+
+    if role == "code-reviewer":
+        if candidate_commit is not None and result.get("candidate_commit") != candidate_commit:
+            errors.append("review candidate identity mismatch")
+        if base_commit is not None and result.get("base_commit") != base_commit:
+            errors.append("review base identity mismatch")
+        if any(_blocking_finding(item) for item in result.get("findings", [])):
+            errors.append("approved review contains blocking finding")
+        if any(_material_scope_deviation(item) for item in result.get("scope_deviations", [])):
+            errors.append("approved review contains unresolved material scope deviation")
+    return errors
 
 def _attempt_dir(store: RunStore, work_item_id: str, role: str, number: int) -> Path:
     path = store.root / "work-items" / work_item_id / "attempts" / f"{role}-{number:03d}"
