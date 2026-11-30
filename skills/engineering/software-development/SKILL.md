@@ -11,7 +11,7 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.9"
+  version: "4.10"
   category: engineering
   status: active
   tested: "2026-11-29 - KISS two-gate/one-loop lifecycle plus external specialist routing and authority boundaries covered by contract tests."
@@ -26,6 +26,10 @@ Development roles finish reviewed work without Git integration by default. Only 
 instruction from the human supervisor can authorize a standalone reviewer to commit and/or merge.
 In orchestrated mode, `project-orchestrator` owns Git, worktrees, commits, integration, external
 operational tracking, one-time contract-store initialization, and cleanup. Development roles never push.
+
+### Immutable development closure rule
+
+Follow the canonical `_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule` when defining work contracts and handing off completed development. Close at verified Integration after required review and validation; never wait for release, deployment or post-deployment checks. Track operational acceptance separately and create a new bug issue for a later defect. Preserve Git/integration authority boundaries.
 
 ## Role Routing
 

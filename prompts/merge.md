@@ -1,7 +1,7 @@
 ---
 name: merge
 description: "Generic Chat Integration controller that consumes current READY_FOR_MERGE evidence, integrates through repository-approved GitHub policy into the PR's authoritative target ref, verifies delivery, applies the explicit work-item closeout disposition, and returns COMPLETE."
-version: "1.1.2"
+version: "1.1.3"
 stage: integration
 status: active
 ---
@@ -58,7 +58,8 @@ Resolve closeout from the durable `READY_FOR_MERGE` record:
 
 - `CLOSE` is the ordinary completed-work-item disposition.
 - For backward compatibility, absence means `CLOSE`.
-- `KEEP_OPEN` is valid only when `Closeout authority` names durable current evidence that explicitly requires the same controlling work item to remain open across this partial delivery.
+- `KEEP_OPEN` is valid only when `Closeout authority` names durable current evidence of genuinely unfinished development scope for the same controlling work item across this partial delivery.
+- Apply the [Immutable development closure rule](../_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule): release/deploy/post-deploy validation is never valid `KEEP_OPEN` authority. Reject such a disposition as `CLOSEOUT_POLICY_CONFLICT`, reconcile to `CLOSE`, and track operational obligations independently before integration. Never delay verified development closeout to await those obligations.
 
 Do not infer `KEEP_OPEN` from issue labels, title words such as epic/umbrella/parent, milestones, branch names, PR naming, project hierarchy, or incomplete-looking acceptance criteria. The closeout decision is control authority, not classification.
 

@@ -72,7 +72,9 @@ When repository policy declares production deployment as part of emergency stabi
 
 Deployment-provider transient states such as PREPARING, DEPLOYING or CHECKING remain provider-owned and are not HOTFIX protocol states.
 
-`HOTFIX_STABILIZED` is intentionally distinct from engineering closeout. Repository-declared post-deploy reconciliation, broad validation or administrative verification may remain pending without invalidating already-proven production stabilization. They may still be required before `HOTFIX_COMPLETE`.
+Development issue closeout follows the [Immutable development closure rule](DELIVERY_PROTOCOL.md#immutable-development-closure-rule): integrated development closes before release/deploy, including the primary development issue for a temporary mitigation. The distinct permanent-fix issue remains open for its own unfinished development scope. HOTFIX workflow completion may still require operational evidence, but that evidence is never authority to keep completed development open.
+
+`HOTFIX_STABILIZED` is intentionally distinct from completion of the operational HOTFIX lifecycle. Repository-declared post-deploy reconciliation, broad validation or administrative verification may remain pending without invalidating already-proven production stabilization. They may still be required before `HOTFIX_COMPLETE`.
 
 When repository policy does not require deployment, it may define its existing publication/integration evidence as the stabilization boundary without inventing deployment evidence.
 

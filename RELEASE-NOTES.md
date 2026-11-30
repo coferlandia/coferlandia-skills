@@ -9,7 +9,7 @@
 | Skill | Previous | Current | Summary |
 |---|---:|---:|---|
 | coferlandia-project-manager | 0.9.0 | 0.10.0 | Adds provenance-aware external Agent Skill discovery, doctor diagnostics, canonical upstream links, installed-version compatibility evidence, and explicit-approval installation handoffs. |
-| software-development | 4.8 | 4.9 | Adds context-driven external specialist routing without transferring Coferlandia scope, Git, review, or delivery authority. |
+| software-development | 4.9 | 4.10 | Adds context-driven external specialist routing without transferring Coferlandia scope, Git, review, or delivery authority. |
 | the-architect | 1.0.0 | 1.1.0 | Adds subordinate specialist review/evidence disciplines for material architecture work without changing Architecture Gate ownership. |
 | project-orchestrator | 2.4 | 2.5 | Deduplicates missing external specialist recommendations durably at the controller boundary so workers cannot spam the same provider/skill warning across one run. |
 
@@ -27,12 +27,43 @@
 - Existing Superpowers config and the public `pm-detect-superpowers.sh` / `pm-check-superpowers-skills.sh` entry points remain available and are routed through the generic resolver.
 - Missing recommended Addy skills do not block development; required dependencies continue to fail only at their dependent capability boundary when no authorized fallback exists.
 - Coferlandia does not vendor, fork, patch, pin, or automatically update third-party skills.
-- The v2.23.0 KISS Development/Qualification lifecycle remains authoritative; external skills add expertise only and do not recreate lifecycle phases or approval gates.
+- The v2.23.1 immutable development-closeout rule and the v2.23.0 KISS Development/Qualification lifecycle remain authoritative; external skills add expertise only and do not recreate lifecycle phases or approval gates.
 
 ### Plugin and packaging
 
-- Bumps the repository/plugin from v2.23.0 to v2.24.0 for the additive external-provider capability and cross-role specialist routing.
+- Bumps the repository/plugin from v2.23.1 to v2.24.0 for the additive external-provider capability and cross-role specialist routing.
 
+
+## v2.23.1 (2026-11-29)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.8 | 4.9 | Close completed development at verified Integration before release/deploy and isolate downstream operational acceptance. |
+| local-ci | 1.3.0 | 1.3.1 | Restrict KEEP_OPEN to genuinely unfinished development; release/deploy/post-deploy evidence is never development closeout authority. |
+| local-release | 1.1.0 | 1.1.1 | Preserve prior development closure and annotate already-closed development with later release evidence. |
+
+### Chat prompts
+
+- `chat-coder` 1.11.0 -> 1.11.1 and `ci` 1.6.0 -> 1.6.1 carry the immutable development-closeout rule through Development and Qualification.
+- `merge` 1.1.2 -> 1.1.3 rejects KEEP_OPEN authority based only on release, deployment or post-deployment validation.
+- `chat-release` 1.3.2 -> 1.3.3 and `hotfix` 1.1.0 -> 1.1.1 keep release/HOTFIX operational completion separate from development issue closure.
+
+### Repository and protocol
+
+- Establishes one canonical immutable rule: completed development closes at verified Integration and never waits for release, deployment or post-deployment validation.
+- Preserves authorized partial delivery only when development scope is genuinely unfinished; operational obligations remain separately traceable.
+- Adds deterministic contract coverage spanning protocol, Integration, Development and HOTFIX surfaces.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.23.0 to v2.23.1 for the compatible delivery-lifecycle correction.
+
+### Migration or compatibility
+
+- Existing READY_FOR_MERGE schema remains unchanged. Reconcile any KEEP_OPEN authority whose only purpose is downstream operational evidence.
+- Consumers should refresh the affected protocol, prompts and skills together.
 
 ## v2.23.0 (2026-11-29)
 

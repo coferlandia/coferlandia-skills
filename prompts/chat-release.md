@@ -1,7 +1,7 @@
 ---
 name: chat-release
 description: "Generic Chat GITHUB_NATIVE release controller that initializes or reuses one release candidate, reviews and qualifies it, integrates it through repository policy, and publishes the resulting exact commit through coferlandia-release-publisher."
-version: "1.3.2"
+version: "1.3.3"
 stage: release
 status: active
 ---
@@ -40,6 +40,8 @@ This is a Chat prompt controller, not an Agent Skill. Load it only when the cont
 Invoking `chat-release` selects release Qualification strategy `GITHUB_NATIVE`. Do not ask a second strategy-selection question and do not switch to LOCAL because GitHub-native qualification is blocked or RED.
 
 A release is not inferred merely because development work is merged, a branch exists, CI is green, or a commit has not yet been tagged.
+
+Under the [Immutable development closure rule](../_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule), included completed development work items already closed during Integration. Release metadata may annotate them; never defer or reopen development for publication, deployment or operational acceptance.
 
 Unless the user explicitly requests a dry-run/planning-only release, an explicit `chat-release` invocation authorizes this controller's release-side effects: initialization/reuse of the repository-approved release work surface, repository-approved release integration, and publication through `coferlandia-release-publisher`. It never grants deployment authority.
 
