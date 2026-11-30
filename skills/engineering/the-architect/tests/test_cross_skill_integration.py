@@ -71,6 +71,7 @@ class CrossSkillIntegrationTests(unittest.TestCase):
             "skills/engineering/software-development/SKILL.md": 'version: "4.10"',
             "skills/ops/project-orchestrator/SKILL.md": 'version: "2.5"',
             "skills/content/project-documentation-archivist/SKILL.md": 'version: "3.1.0"',
+            "skills/engineering/the-architect/SKILL.md": 'version: "1.2.0"',
         }
         for path, version in versions.items():
             self.assertIn(version, self.text(path), path)
