@@ -166,14 +166,7 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.24.0 — 2026-11-29**
-
-| Changed skill | Version | Main change |
-|---|---:|---|
-| coferlandia-project-manager | 0.10.0 | Adds provenance-aware external Agent Skill discovery, doctor diagnostics, canonical upstream links, installed-version compatibility evidence, and explicit-approval installation handoffs. |
-| software-development | 4.10 | Adds context-driven external specialist routing without transferring Coferlandia scope, Git, review, or delivery authority. |
-| the-architect | 1.1.0 | Adds subordinate specialist review/evidence disciplines for material architecture work without changing Architecture Gate ownership. |
-| project-orchestrator | 2.5 | Deduplicates missing external specialist recommendations durably at the controller boundary so workers cannot spam the same provider/skill warning across one run. |
+**v2.24.1 — 2026-11-29**
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
