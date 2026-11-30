@@ -7,6 +7,17 @@ same operation; `null` maximum cycles means continue until cancellation. Compare
 diff hashes, requirements, findings, test results, changed files, and commit hashes to
 detect no progress; exhaust configured providers before `BLOCKED_BY_NO_PROGRESS`.
 
+Completion verification follows the same provider-recovery rule. A provider execution failure or
+temporary unavailability persists `WAITING_FOR_PROVIDER` with
+`resume_state=COMPLETION_VERIFYING`; resume retries that verification operation and does not
+restart coding. A provider process that exits unsuccessfully cannot be accepted merely because it
+printed JSON.
+
+Structurally malformed or incomplete semantic result documents are distinct from provider
+unavailability. They consume the bounded `max_malformed_result_cycles` budget and fail visibly
+when the budget is exhausted. Legitimate semantic incompleteness remains a normal incomplete result
+and follows the existing coding/no-progress loop.
+
 ## Integration-check recovery
 
 Queued, requested, waiting, pending, and in-progress integration checks are recoverable asynchronous states. Persist `WAITING_FOR_INTEGRATION_CHECKS` and retry by re-reading the current PR/candidate; never reuse an older green SHA. A terminal required-gate failure persists `INTEGRATION_CHECKS_FAILED`; fix or legitimately rerun the failing gate, then re-evaluate the newest authoritative observation.
