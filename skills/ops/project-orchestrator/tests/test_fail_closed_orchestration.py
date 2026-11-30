@@ -527,5 +527,42 @@ print(json.dumps({key: result[key] for key in keys}))
         self.assertEqual(before_commit, after_commit)
 
 
+    def test_review_identity_is_required_even_when_changes_are_requested(self) -> None:
+        from project_orchestrator_cli.engine import _role_result_errors
+
+        errors = _role_result_errors(
+            "code-reviewer",
+            {
+                "status": "changes-required",
+                "candidate_commit": "wrong-candidate",
+                "base_commit": "wrong-base",
+                "findings": [{"severity": "important", "reason": "real finding"}],
+                "scope_deviations": [],
+            },
+            candidate_commit="expected-candidate",
+            base_commit="expected-base",
+        )
+
+        self.assertTrue(any("candidate" in item for item in errors))
+        self.assertTrue(any("base" in item for item in errors))
+
+    def test_legacy_empty_validation_success_is_not_current_evidence(self) -> None:
+        from project_orchestrator_cli.engine import _validation_evidence_current
+        from project_orchestrator_cli.git_service import GitService
+
+        repo = self.make_repo()
+        base = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        state = {
+            "resources": {"epic_base_commit": base},
+            "test_evidence": {
+                "passed": True,
+                "checks": [],
+                "diff_hash": GitService(repo).diff_hash(base),
+            },
+        }
+
+        self.assertFalse(_validation_evidence_current(state, repo))
+
+
 if __name__ == "__main__":
     unittest.main()
