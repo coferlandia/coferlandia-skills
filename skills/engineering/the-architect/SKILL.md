@@ -15,10 +15,10 @@ compatibility: >
   not commit, push, merge, reset, or rewrite Git history without direct current authorization.
 metadata:
   author: coferlandia
-  version: "1.1.0"
+  version: "1.2.0"
   category: engineering
   status: active
-  tested: "2026-11-29 - External architecture-specialist routing and authority boundaries covered by project-manager cross-role contract tests."
+  tested: "2026-11-29 - External specialist boundaries plus risk-proportionate security preflight/assessment contracts covered by repository CI tests."
 ---
 
 ## Context
@@ -100,6 +100,15 @@ reusable portfolio knowledge, an explicit decision, or a component recommendatio
 Pattern purity, fashion, speculative scale, harmless stable duplication, and style preferences do
 not pass the gate.
 
+### Risk-proportionate security
+
+For material security/privacy/trust-boundary work, read
+`references/security-proportionality.md` before recommending controls. Use the existing
+Materiality/Architecture Gate and treatments; compare the simplest sufficient control with any
+additional complexity using concrete risk, evidence, full lifecycle economics and new failure modes.
+Preserve mandatory guarantees and consumer-specific policy. Do not create a parallel security
+lifecycle, scoring system or compliance engine.
+
 ### Evidence and economics
 
 Recommendations state evidence, impact, likelihood, confidence, trend, remediation effort,
@@ -148,6 +157,8 @@ Read `references/architecture-gate.md` and `references/workflow.md` before start
 4. Select only the quality attributes that materially constrain this initiative.
 5. Identify reusable components, known adaptations/results, and contraindications.
 6. Identify required decisions, compatibility/migration constraints, material risks, and validation.
+   For material security/trust-boundary decisions, apply `references/security-proportionality.md`
+   and carry the approved proportional scope into the Architect Addendum.
 7. Apply the Materiality Gate.
 8. Update canonical architecture-home records only for genuinely new durable knowledge.
 9. Write a concise managed Architect Addendum inside the plan; do not create `ARCHITECTURE.md`.
@@ -165,7 +176,8 @@ Read `references/assessment-method.md`, `references/architecture-survey.md`, and
 3. Define or reuse measurable quality scenarios.
 4. Inspect architecture decisions and implementation/operational evidence.
 5. Identify sensitivity points, trade-off points, risks, and themes.
-6. Record likelihood/impact/confidence/trend and economic remediation context.
+6. Record likelihood/impact/confidence/trend and economic remediation context. For material
+   security/trust-boundary findings, apply `references/security-proportionality.md`.
 7. Apply the Materiality Gate and classify: `act-now`, `plan-soon`, `monitor`, `accept`, `no-action`.
 8. Update the concise current project record and only the necessary canonical findings/ADRs/applications.
 9. Create one immutable delta engagement only when a material change exists.
@@ -304,6 +316,7 @@ architecture database inside target projects and does not duplicate GitHub opera
 
 - Read `references/workflow.md` for preflight, closeout, and memory-update sequencing.
 - Read `references/architecture-gate.md` when creating or validating a gate/addendum.
+- Read `references/security-proportionality.md` for material security/privacy/trust-boundary decisions.
 - Read `references/architecture-survey.md` for initial/project follow-up survey dimensions.
 - Read `references/assessment-method.md` for quality scenarios, ATAM-lite analysis, risk, and economics.
 - Read `references/concise-reporting.md` before producing any visible report.

@@ -1,5 +1,16 @@
 # Changelog — the-architect
 
+## 1.2.0 — 2026-11-29
+
+### Added
+
+- Adds risk-proportionate security decision guidance to existing Architecture Preflight and Assessment: concrete risk/evidence, simplest sufficient controls, lifecycle economics, new failure modes, explicit residual-risk ownership, and Before → After → Removed.
+- Preserves existing Architecture Gate states, Materiality Gate, treatments, CLI and architecture-home model; no parallel security gate, scoring system or compliance engine is introduced.
+
+### Compatibility
+
+- Consumer-specific security requirements remain repository-owned. Existing mandatory authorization, isolation, privacy, integrity, recoverability, fail-closed and delivery guarantees remain authoritative.
+
 ## 1.1.0 — 2026-11-29
 
 ### Changed

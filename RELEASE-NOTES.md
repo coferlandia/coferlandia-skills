@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## v2.25.0 (2026-11-29)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| the-architect | 1.1.0 | 1.2.0 | Adds risk-proportionate security decisions to existing Architect preflight/assessment without creating a parallel security lifecycle. |
+
+### Architecture and security
+
+- Generalizes the validated SecretarIA proportional-security pilot into one technology-agnostic Architect reference.
+- Material security decisions now require concrete risk/evidence, the simplest sufficient control, incremental protection versus full lifecycle cost/new failure modes, Before → After → Removed, and explicit residual-risk ownership/review triggers where applicable.
+- Reuses the existing Architecture Gate, Materiality Gate, treatments and Architect Addendum. No new gate, scoring system, compliance engine, scanner, scheduler or security database is introduced.
+- Mandatory authorization, isolation, least privilege, privacy, integrity, recoverability, fail-closed and applicable legal/provider/delivery guarantees remain non-negotiable.
+- Consumer-specific controls and thresholds remain consumer-owned; downstream adoption is separately authorized.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.24.2 to v2.25.0 for the additive generic architecture policy.
+
+### Migration or compatibility
+
+- Existing Architecture Gate states and consumers remain compatible. The new policy activates only when security/privacy/trust-boundary considerations are material to existing Architect work.
+
 ## v2.24.2 (2026-11-29)
 
 ### Skills
