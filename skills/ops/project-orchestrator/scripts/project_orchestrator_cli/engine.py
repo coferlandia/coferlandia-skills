@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .contracts import DependencyError, ValidationError, validate_json_schema
+from .contracts import DependencyError, OrchestratorError, ValidationError, validate_json_schema
 from .external_recommendations import dedupe_external_recommendations
 from .git_service import GitService
 from .integration_gates import validate_integration_config
