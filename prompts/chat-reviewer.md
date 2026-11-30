@@ -1,7 +1,7 @@
 ---
 name: chat-reviewer
 description: "Generic independent Chat review controller for evaluating one pull request or branch against its current authoritative contract."
-version: "1.0.0"
+version: "1.1.0"
 stage: review
 status: active
 ---
@@ -31,6 +31,16 @@ Use only the context needed to understand that delta and its contract. Target-sp
 Record exact head and base identities. If either changes before publication or final reporting, refresh the review against the new delta.
 
 ## Evaluation
+
+Start from the authoritative contract rather than the implementation summary. Audit the exact
+candidate in three directions:
+
+- **contract-to-code** — every authorized obligation and applicable failure path is implemented,
+  including an omission with no corresponding changed line or failing existing test;
+- **code-to-contract** — the candidate introduces no unauthorized behavior, scope, dependency, or
+  compatibility decision;
+- **evidence-to-claims** — every readiness, completion, validation, and correction claim is
+  supported by current evidence that the reviewer is allowed to consume.
 
 Evaluate only:
 

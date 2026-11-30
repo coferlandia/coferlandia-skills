@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## v2.26.0 (2026-11-29)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.10 | 4.11 | Adds canonical execution integrity for contract fidelity, persistence, evidence truthfulness, blocker transparency, and omission-aware review without new lifecycle gates. |
+| project-orchestrator | 2.5 | 2.6 | Delivers the same execution-integrity obligations to effective orchestrated worker prompts without changing result/state semantics. |
+
+### Chat prompts
+
+- `chat-coder` 1.11.2 -> 1.12.0 applies execution integrity inside the existing implementation loop: authorized feasible work continues without redundant approval, while interruptions, unresolved blockers, and missing/failed required checks remain explicitly incomplete.
+- `chat-reviewer` 1.0.0 -> 1.1.0 starts from the authoritative contract and audits contract-to-code, code-to-contract, and evidence-to-claims, including omissions, while remaining read-only and creating no validation evidence.
+
+### Repository and protocol
+
+- Adds focused pressure/contract coverage for persistence, truthful incomplete handoff, omission-aware review, and the runtime prompt produced by `project-orchestrator`.
+- Preserves the KISS two-gate/one-loop lifecycle, Retouch Mode, frozen-candidate semantics, external specialist recommendations, Git/stage authority, and immutable Development closeout.
+- Coordinates the shared `engine.py` surface with #117 by limiting this change to `_contract_prompt`; fail-closed result normalization, verification recovery, and controller state transitions remain #117 scope.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.25.0 to v2.26.0 for the compatible execution-integrity capability across public Development surfaces.
+
+### Migration or compatibility
+
+- Existing work contracts, role names, prompt aliases, stage composition, result schemas, and lifecycle gates remain compatible. Consumers vendoring skills/prompts should refresh `software-development`, `project-orchestrator`, `chat-coder`, and `chat-reviewer` together.
+
+
 ## v2.25.0 (2026-11-29)
 
 ### Skills

@@ -1,5 +1,11 @@
 # Changelog — project-orchestrator
 
+## 2.6 — 2026-11-29
+
+### Changed
+
+- Delivers the canonical execution-integrity obligations to effective coding, verification, review, and fix worker prompts while preserving controller-owned Git/state semantics and external specialist recommendations.
+
 ## 2.5 — 2026-11-29
 
 ### Changed
