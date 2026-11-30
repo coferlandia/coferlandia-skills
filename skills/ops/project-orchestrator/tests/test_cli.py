@@ -37,11 +37,12 @@ class CliTests(unittest.TestCase):
         fake = repo / "fake-provider.py"
         fake.write_text(
             """#!/usr/bin/env python3
-import json, pathlib, re, sys
+import json, pathlib, re, subprocess, sys
 prompt = sys.stdin.read()
 role = 'code-reviewer' if 'code-reviewer' in prompt else ('completion-verifier' if 'completion-verifier' in prompt else ('fix-agent' if 'fix-agent' in prompt else 'coding-agent'))
 candidate = re.search(r'Candidate: ([0-9a-f]+)', prompt)
-result = {'protocol_version':'1.0','role':role,'status':'approved' if role == 'code-reviewer' else 'completed','remaining_work':[],'requirement_completion':[],'findings':[],'candidate_commit':candidate.group(1) if candidate else '','base_commit':'base','changed_files':[],'tests':[],'blockers':[],'scope_deviations':[]}
+base = subprocess.check_output(['git', 'merge-base', 'HEAD', 'main'], text=True).strip()
+result = {'protocol_version':'1.0','role':role,'status':'approved' if role == 'code-reviewer' else 'completed','remaining_work':[],'requirement_completion':[],'findings':[],'candidate_commit':candidate.group(1) if candidate else '','base_commit':base,'changed_files':[],'tests':[],'blockers':[],'scope_deviations':[]}
 readme = pathlib.Path('README.md')
 if role == 'coding-agent':
     readme.write_text(readme.read_text() + 'coding:' + re.search(r'Assigned work item: ([^ ]+)', prompt).group(1) + '\\n')
@@ -84,7 +85,7 @@ print(json.dumps(result))
             "timeouts": {"coding_seconds": 5, "completion_verification_seconds": 5, "review_seconds": 5, "fix_seconds": 5, "process_termination_grace_seconds": 1, "test_seconds": 5},
             "loops": {"max_no_progress_cycles": 3},
             "protocol": {},
-            "validation": {"commands": []},
+            "validation": {"commands": [], "not_applicable_reason": "No deterministic command applies to this isolated CLI fixture."},
         }
         directory = repo / ".project-orchestrator"
         directory.mkdir(exist_ok=True)
