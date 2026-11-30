@@ -177,7 +177,7 @@ if 'login' in sys.argv and 'status' in sys.argv:
 prompt = sys.stdin.read()
 role = 'code-reviewer' if 'code-reviewer' in prompt else ('completion-verifier' if 'completion-verifier' in prompt else ('fix-agent' if 'fix-agent' in prompt else 'coding-agent'))
 candidate = re.search(r'Candidate: ([0-9a-f]+)', prompt)
-base = subprocess.check_output(['git', 'rev-list', '--max-parents=0', 'HEAD'], text=True).splitlines()[0]
+base = subprocess.check_output(['git', 'merge-base', 'HEAD', 'main'], text=True).strip()
 result = {
     'protocol_version': '1.0',
     'role': role,
@@ -231,7 +231,7 @@ print(json.dumps(result))
                 for role in ("orchestrator", "coding_agent", "completion_verifier", "code_reviewer", "fix_agent")
             },
             "providers": {"codex": {"command": str(fake), "enabled": True}, "opencode": {"enabled": False}},
-            "retry": {"provider_wait_seconds": 0},
+            "retry": {"provider_wait_seconds": 0, "transient_attempts_per_provider": 1},
             "timeouts": {
                 "coding_seconds": 5,
                 "completion_verification_seconds": 5,
@@ -268,6 +268,248 @@ print(json.dumps(result))
         second_state = json.loads(second.stdout)["result"]
         self.assertEqual(second_state["state"], "EPIC_READY_FOR_INTEGRATION")
         self.assertEqual((worktree / "README.md").read_text().count("coding:DIRECT-PLAN"), 1)
+
+
+    def test_missing_completion_semantics_are_bounded_invalid_results(self) -> None:
+        repo = self.make_repo()
+        fake = repo / "fake-provider.py"
+        fake.write_text(
+            """#!/usr/bin/env python3
+import json, pathlib, re, subprocess, sys
+
+if '--version' in sys.argv:
+    print('fake-provider 1.0')
+    raise SystemExit(0)
+if 'login' in sys.argv and 'status' in sys.argv:
+    print('Logged in')
+    raise SystemExit(0)
+
+prompt = sys.stdin.read()
+role = 'code-reviewer' if 'code-reviewer' in prompt else ('completion-verifier' if 'completion-verifier' in prompt else ('fix-agent' if 'fix-agent' in prompt else 'coding-agent'))
+candidate = re.search(r'Candidate: ([0-9a-f]+)', prompt)
+base = subprocess.check_output(['git', 'merge-base', 'HEAD', 'main'], text=True).strip()
+result = {
+    'protocol_version': '1.0',
+    'role': role,
+    'status': 'approved' if role == 'code-reviewer' else 'completed',
+    'remaining_work': [],
+    'findings': [],
+    'candidate_commit': candidate.group(1) if candidate else '',
+    'base_commit': base,
+    'changed_files': [],
+    'tests': [],
+    'blockers': [],
+    'scope_deviations': [],
+}
+readme = pathlib.Path('README.md')
+if role == 'coding-agent':
+    readme.write_text(readme.read_text() + 'coding:DIRECT-PLAN\\n')
+    result['changed_files'] = ['README.md']
+
+keys = {
+    'coding-agent': ('protocol_version','role','status','remaining_work','changed_files','tests','blockers','scope_deviations'),
+    'completion-verifier': ('protocol_version','role','status','remaining_work','blockers','scope_deviations','tests'),
+    'fix-agent': ('protocol_version','role','status','findings','changed_files','tests','blockers'),
+    'code-reviewer': ('protocol_version','role','status','candidate_commit','base_commit','findings','tests','scope_deviations'),
+}[role]
+print(json.dumps({key: result[key] for key in keys}))
+""",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        config = {
+            "version": 2,
+            "git": {
+                "base_branch": "main",
+                "branch_prefix": "orchestrator",
+                "worktree_root": "../.worktrees",
+                "require_clean_base_worktree": True,
+                "remove_review_worktree_after_review": True,
+                "remove_implementation_worktree_after_integration": True,
+                "delete_epic_branch_after_integration": True,
+            },
+            "roles": {
+                role: {"primary": {"client": "codex", "model": "fake"}}
+                for role in ("orchestrator", "coding_agent", "completion_verifier", "code_reviewer", "fix_agent")
+            },
+            "providers": {"codex": {"command": str(fake), "enabled": True}, "opencode": {"enabled": False}},
+            "retry": {"provider_wait_seconds": 0, "transient_attempts_per_provider": 1},
+            "timeouts": {
+                "coding_seconds": 5,
+                "completion_verification_seconds": 5,
+                "review_seconds": 5,
+                "fix_seconds": 5,
+                "process_termination_grace_seconds": 1,
+                "test_seconds": 5,
+            },
+            "loops": {"max_no_progress_cycles": 3, "max_malformed_result_cycles": 2},
+            "protocol": {},
+            "validation": {
+                "commands": [],
+                "not_applicable_reason": "No deterministic command applies to this isolated fixture.",
+            },
+        }
+        config_dir = repo / ".project-orchestrator"
+        config_dir.mkdir()
+        (config_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        spec = repo / "plan.md"
+        spec.write_text("Implement the fixture.\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-m", "fixture"], check=True, capture_output=True)
+
+        result = run_cli(repo, "run", "--spec", str(spec), "--run-id", "malformed-completion", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        state = json.loads(result.stdout)["result"]
+        self.assertEqual(state["state"], "TERMINAL_FAILURE")
+        completion_attempts = [
+            item for item in state["provider_attempts"]
+            if item["role"] == "completion-verifier"
+        ]
+        self.assertEqual(len(completion_attempts), 2)
+
+    def test_post_fix_candidate_reruns_deterministic_validation(self) -> None:
+        repo = self.make_repo()
+        validation_counter = repo / "validation-count.txt"
+        validation_script = repo / "validate.py"
+        validation_script.write_text(
+            "from pathlib import Path\\n"
+            "import sys\\n"
+            "path = Path(sys.argv[1])\\n"
+            "count = int(path.read_text()) if path.exists() else 0\\n"
+            "path.write_text(str(count + 1))\\n",
+            encoding="utf-8",
+        )
+        fake = repo / "fake-provider.py"
+        fake.write_text(
+            """#!/usr/bin/env python3
+import json, pathlib, re, subprocess, sys
+
+if '--version' in sys.argv:
+    print('fake-provider 1.0')
+    raise SystemExit(0)
+if 'login' in sys.argv and 'status' in sys.argv:
+    print('Logged in')
+    raise SystemExit(0)
+
+prompt = sys.stdin.read()
+role = 'code-reviewer' if 'code-reviewer' in prompt else ('completion-verifier' if 'completion-verifier' in prompt else ('fix-agent' if 'fix-agent' in prompt else 'coding-agent'))
+candidate = re.search(r'Candidate: ([0-9a-f]+)', prompt)
+base = subprocess.check_output(['git', 'merge-base', 'HEAD', 'main'], text=True).strip()
+result = {
+    'protocol_version': '1.0',
+    'role': role,
+    'status': 'approved' if role == 'code-reviewer' else 'completed',
+    'remaining_work': [],
+    'requirement_completion': [{'criterion': 'fixture', 'status': 'completed'}],
+    'findings': [],
+    'candidate_commit': candidate.group(1) if candidate else '',
+    'base_commit': base,
+    'changed_files': [],
+    'tests': [],
+    'blockers': [],
+    'scope_deviations': [],
+}
+readme = pathlib.Path('README.md')
+if role == 'coding-agent':
+    readme.write_text(readme.read_text() + 'coding:DIRECT-PLAN\\n')
+    result['changed_files'] = ['README.md']
+if role == 'code-reviewer' and 'Holistic Epic review: no' in prompt and not pathlib.Path('.fix-applied').exists():
+    result['status'] = 'changes-required'
+    result['findings'] = [{'severity': 'important', 'reason': 'fixture requests one fix'}]
+if role == 'fix-agent':
+    readme.write_text(readme.read_text() + 'review-fix\\n')
+    pathlib.Path('.fix-applied').write_text('yes')
+    result['changed_files'] = ['README.md', '.fix-applied']
+
+keys = {
+    'coding-agent': ('protocol_version','role','status','remaining_work','changed_files','tests','blockers','scope_deviations'),
+    'completion-verifier': ('protocol_version','role','status','requirement_completion','remaining_work','blockers','scope_deviations','tests'),
+    'fix-agent': ('protocol_version','role','status','findings','changed_files','tests','blockers'),
+    'code-reviewer': ('protocol_version','role','status','candidate_commit','base_commit','findings','tests','scope_deviations'),
+}[role]
+print(json.dumps({key: result[key] for key in keys}))
+""",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        config = {
+            "version": 2,
+            "git": {
+                "base_branch": "main",
+                "branch_prefix": "orchestrator",
+                "worktree_root": "../.worktrees",
+                "require_clean_base_worktree": True,
+                "remove_review_worktree_after_review": True,
+                "remove_implementation_worktree_after_integration": True,
+                "delete_epic_branch_after_integration": True,
+            },
+            "roles": {
+                role: {"primary": {"client": "codex", "model": "fake"}}
+                for role in ("orchestrator", "coding_agent", "completion_verifier", "code_reviewer", "fix_agent")
+            },
+            "providers": {"codex": {"command": str(fake), "enabled": True}, "opencode": {"enabled": False}},
+            "retry": {"provider_wait_seconds": 0, "transient_attempts_per_provider": 1},
+            "timeouts": {
+                "coding_seconds": 5,
+                "completion_verification_seconds": 5,
+                "review_seconds": 5,
+                "fix_seconds": 5,
+                "process_termination_grace_seconds": 1,
+                "test_seconds": 5,
+            },
+            "loops": {"max_no_progress_cycles": 3, "max_malformed_result_cycles": 2},
+            "protocol": {},
+            "validation": {
+                "commands": [[sys.executable, str(validation_script), str(validation_counter)]],
+            },
+        }
+        config_dir = repo / ".project-orchestrator"
+        config_dir.mkdir()
+        (config_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        spec = repo / "plan.md"
+        spec.write_text("Implement the fixture.\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-m", "fixture"], check=True, capture_output=True)
+
+        result = run_cli(repo, "run", "--spec", str(spec), "--run-id", "post-fix-validation", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        state = json.loads(result.stdout)["result"]
+        self.assertEqual(state["state"], "EPIC_READY_FOR_INTEGRATION", result.stdout)
+        self.assertGreaterEqual(int(validation_counter.read_text()), 2)
+
+    def test_failed_and_timed_out_validation_commands_are_not_success(self) -> None:
+        from project_orchestrator_cli.engine import deterministic_checks
+
+        repo = self.make_repo()
+        base = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+        failed = deterministic_checks(
+            repo,
+            repo,
+            {
+                "validation": {"commands": [[sys.executable, "-c", "raise SystemExit(7)"]]},
+                "timeouts": {"test_seconds": 1},
+            },
+            base,
+        )
+        timed_out = deterministic_checks(
+            repo,
+            repo,
+            {
+                "validation": {
+                    "commands": [[sys.executable, "-c", "import time; time.sleep(1)"]],
+                },
+                "timeouts": {"test_seconds": 0.01},
+            },
+            base,
+        )
+
+        self.assertFalse(failed["passed"])
+        self.assertEqual(failed["status"], "FAILED")
+        self.assertEqual(failed["checks"][0]["returncode"], 7)
+        self.assertFalse(timed_out["passed"])
+        self.assertEqual(timed_out["status"], "FAILED")
+        self.assertEqual(timed_out["checks"][0]["failure"], "TIMEOUT")
 
 
 if __name__ == "__main__":
