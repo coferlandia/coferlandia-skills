@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.5"
+  version: "2.6"
   category: ops
   status: active
-  tested: "2026-11-29 - External specialist recommendation deduplication plus prior exact-candidate integration contracts covered across repository CI."
+  tested: "2026-11-29 - Effective worker execution-integrity prompt delivery plus external recommendation and exact-candidate contracts covered across repository CI."
 ---
 
 ## Context
