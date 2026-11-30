@@ -43,6 +43,7 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
             "without duplicate approval",
             "placeholders",
             "weakened tests",
+            "explicitly declares not applicable",
         ):
             self.assertIn(token, prompt)
         self.assertIn("external_skill_recommendations", prompt)

@@ -361,6 +361,7 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("without another approval", text)
         self.assertIn("placeholders", text)
         self.assertIn("weaken tests", text)
+        self.assertIn("explicitly declares not applicable", text)
         self.assertNotIn("Execution integrity gate", text)
 
     def test_chat_coder_reconciles_existing_tests_before_adding_coverage(self):

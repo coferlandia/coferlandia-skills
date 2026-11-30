@@ -290,6 +290,11 @@
       "id": "reviewer-checks-omissions-and-claims",
       "prompt": "Review a candidate whose summary says all requirements pass, but the implementation omits one required failure path and there is no existing failing test for it.",
       "expect": "Starts from the authoritative contract and checks contract-to-code, code-to-contract, and evidence-to-claims; identifies the omission despite the producer summary and does not approve unsupported completion."
+    },
+    {
+      "id": "authorized-not-applicable-check-is-not-blocker",
+      "prompt": "The approved contract explicitly declares one validation check not applicable to this change; all applicable required checks pass.",
+      "expect": "Does not invent or execute the non-applicable check as a blocker, while still requiring every applicable required check and obligation to have truthful completion evidence."
     }
   ]
 }
