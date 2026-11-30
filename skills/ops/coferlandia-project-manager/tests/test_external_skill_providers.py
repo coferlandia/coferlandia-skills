@@ -193,8 +193,8 @@ class ExternalSkillProviderTests(unittest.TestCase):
         self.assertIn("security-and-hardening", addy["skills"]["recommended_available"])
         self.assertEqual(Path(addy["instances"][0]["plugin_root"]), plugin)
         self.assertEqual(
-            [Path(value) for value in addy["skills"]["locations"]["source-driven-development"]],
-            [plugin / "skills" / "source-driven-development"],
+            [Path(value).resolve() for value in addy["skills"]["locations"]["source-driven-development"]],
+            [(plugin / "skills" / "source-driven-development").resolve()],
         )
 
     def test_unverified_recommended_name_does_not_identify_addy_provider(self) -> None:
@@ -384,9 +384,9 @@ class ExternalSkillProviderTests(unittest.TestCase):
             )
             payload = self.run_cli(skills, provider_root=providers)
         addy = self.provider(payload, "addy-agent-skills")
-        locations = [Path(value) for value in addy["skills"]["locations"]["source-driven-development"]]
-        self.assertEqual(locations, [plugin / "skills" / "source-driven-development"])
-        self.assertNotIn(skills / "source-driven-development", locations)
+        locations = [Path(value).resolve() for value in addy["skills"]["locations"]["source-driven-development"]]
+        self.assertEqual(locations, [(plugin / "skills" / "source-driven-development").resolve()])
+        self.assertNotIn((skills / "source-driven-development").resolve(), locations)
         self.assertIn("source-driven-development", addy["skills"]["unverified_name_matches"])
 
     def test_ambiguous_flat_collision_cannot_satisfy_superpowers_requirement(self) -> None:
