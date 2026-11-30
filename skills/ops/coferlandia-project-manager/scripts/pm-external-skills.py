@@ -61,18 +61,15 @@ def default_skill_roots(runtime: str) -> list[Path]:
     cwd = Path.cwd()
     home = Path.home()
     runtime_root = _runtime_config_root(runtime)
+    shared = [cwd / ".agents" / "skills", home / ".agents" / "skills"]
     if runtime == "codex":
-        candidates = [cwd / ".codex" / "skills", runtime_root / "skills"]
+        candidates = [cwd / ".codex" / "skills", runtime_root / "skills", *shared]
     elif runtime == "claude":
-        candidates = [cwd / ".claude" / "skills", runtime_root / "skills"]
+        candidates = [cwd / ".claude" / "skills", runtime_root / "skills", *shared]
     elif runtime == "gemini":
-        candidates = [cwd / ".gemini" / "skills", runtime_root / "skills"]
+        candidates = [cwd / ".gemini" / "skills", runtime_root / "skills", *shared]
     else:
-        candidates = [
-            cwd / ".agents" / "skills",
-            home / ".agents" / "skills",
-            home / ".config" / "opencode" / "skills",
-        ]
+        candidates = [*shared, home / ".config" / "opencode" / "skills"]
     return [path for path in _dedupe_paths(candidates) if path.is_dir()]
 
 
