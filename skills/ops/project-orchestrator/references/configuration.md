@@ -52,6 +52,22 @@ Never put credentials in config. Use native provider/GitHub authentication or en
 variables. Providers are probed/resolved at run time; an unavailable provider is a fallback/retry
 condition, never a success signal.
 
+## Deterministic validation
+
+`validation.commands` is the repository-specific deterministic validation policy. Every configured
+command is required: success means the command actually ran and exited zero; a missing command,
+empty command, timeout, execution error, or non-zero exit never counts as success.
+
+When no deterministic command legitimately applies, declare that explicitly with a non-empty
+`validation.not_applicable_reason` and leave `validation.commands` empty. The two forms are
+mutually exclusive. An empty command list without that justification is accepted as configuration
+input but is runtime evidence `MISSING`, so completion fails closed instead of relying on
+`all([])`.
+
+The controller stores the validation diff hash with the evidence. Any review/fix correction changes
+that identity and requires fresh deterministic validation before the corrected candidate can be
+approved.
+
 ## GitHub integration gates
 
 GitHub-backed integration may configure required gates independently of GitHub branch-protection availability:

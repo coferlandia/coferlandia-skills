@@ -63,7 +63,13 @@ Review changes use `FIXES_REQUIRED -> FIXING -> FIX_COMMIT_PREPARING -> CANDIDAT
 create a fresh detached review worktree. Holistic findings use the corresponding
 `HOLISTIC_FIX*` path. Fixes are additive commits; no v2 state implies `git commit --amend`.
 
-Provider waits are durable and return to the recorded semantic state. Blocked/cancelled states
+Provider waits are durable and return to the recorded semantic state, including
+`COMPLETION_VERIFYING`; provider recovery never synthesizes completion evidence or re-enters
+`CODING_RUNNING` unless semantic completion actually reports incomplete work. Deterministic
+validation with no configured commands and no explicit not-applicable justification transitions to
+`BLOCKED_BY_CONFIGURATION`.
+
+Blocked/cancelled states
 preserve the Epic implementation worktree/evidence by default. Important blockers include invalid
 specification/config/authentication, invalid contract identity/linkage during initialization,
 claim conflicts, Git/base movement, merge conflicts, and no semantic progress. Later contract-body

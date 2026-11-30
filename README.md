@@ -166,12 +166,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.26.0 — 2026-11-29**
+**v2.26.1 — 2026-11-29**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| software-development | 4.11 | Adds canonical execution integrity for contract fidelity, persistence, evidence truthfulness, blocker transparency, and omission-aware review without new lifecycle gates. |
-| project-orchestrator | 2.6 | Delivers the same execution-integrity obligations to effective orchestrated worker prompts without changing result/state semantics. |
+| project-orchestrator | 2.7 | Fails closed on missing, malformed, contradictory, stale, or wrong-identity orchestration evidence and makes deterministic validation/recovery explicit. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

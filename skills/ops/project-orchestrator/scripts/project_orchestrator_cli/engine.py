@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .contracts import DependencyError, ValidationError, validate_json_schema
+from .contracts import DependencyError, OrchestratorError, ValidationError, validate_json_schema
 from .external_recommendations import dedupe_external_recommendations
 from .git_service import GitService
 from .integration_gates import validate_integration_config
@@ -133,12 +133,20 @@ def load_config(repo: Path, requested: str | None = None) -> tuple[Path, dict[st
 def validate_config(value: dict[str, Any]) -> None:
     if value.get("version") != 2:
         raise ValidationError("configuration version must be 2")
-    for key in ("git", "integration", "roles", "providers", "retry", "timeouts", "loops", "protocol"):
+    for key in ("git", "integration", "roles", "providers", "retry", "timeouts", "loops", "protocol", "validation"):
         if not isinstance(value.get(key), dict):
             raise ValidationError(f"configuration requires object: {key}")
     for role in ("orchestrator", "coding_agent", "completion_verifier", "code_reviewer", "fix_agent"):
         if role not in value["roles"]:
             raise ValidationError(f"configuration requires role: {role}")
+    commands = value["validation"].get("commands", [])
+    if not isinstance(commands, list):
+        raise ValidationError("validation.commands must be an array")
+    reason = value["validation"].get("not_applicable_reason")
+    if reason is not None and (not isinstance(reason, str) or not reason.strip()):
+        raise ValidationError("validation.not_applicable_reason must be a non-empty string")
+    if commands and reason:
+        raise ValidationError("validation commands and not_applicable_reason are mutually exclusive")
     validate_integration_config(value)
 
 
@@ -304,24 +312,108 @@ def normalize_provider_result(role: str, value: dict[str, Any]) -> dict[str, Any
     status = result.get("status")
     if role == "completion-verifier":
         result["status"] = {"pass": "completed", "passed": "completed", "success": "completed", "fail": "incomplete", "failed": "incomplete"}.get(status, status)
-        acceptance = result.get("acceptance", {})
-        result["requirement_completion"] = [{"criterion": key, "status": val} for key, val in acceptance.items()] if isinstance(acceptance, dict) else acceptance
+        if "requirement_completion" not in result and "acceptance" in result:
+            acceptance = result.get("acceptance")
+            result["requirement_completion"] = (
+                [{"criterion": key, "status": item_status} for key, item_status in acceptance.items()]
+                if isinstance(acceptance, dict)
+                else acceptance
+            )
         keys = ("protocol_version", "run_id", "phase_id", "attempt_id", "role", "worktree_path", "status", "requirement_completion", "remaining_work", "blockers", "scope_deviations", "tests", "external_skill_recommendations")
-        result = {key: result.get(key, [] if key in {"requirement_completion", "remaining_work", "blockers", "scope_deviations", "tests", "external_skill_recommendations"} else "") for key in keys}
+        result = {key: result[key] for key in keys if key in result}
     elif role == "code-reviewer":
         result["status"] = {"pass": "approved", "passed": "approved", "success": "approved", "fail": "changes-required", "failed": "changes-required"}.get(status, status)
         keys = ("protocol_version", "run_id", "phase_id", "attempt_id", "role", "worktree_path", "status", "candidate_commit", "base_commit", "findings", "tests", "scope_deviations", "external_skill_recommendations")
-        result = {key: result.get(key, [] if key in {"findings", "tests", "scope_deviations", "external_skill_recommendations"} else "") for key in keys}
+        result = {key: result[key] for key in keys if key in result}
     elif role == "fix-agent":
         result["status"] = {"pass": "completed", "passed": "completed", "success": "completed"}.get(status, status)
         keys = ("protocol_version", "run_id", "phase_id", "attempt_id", "role", "worktree_path", "status", "findings", "changed_files", "tests", "blockers", "external_skill_recommendations")
-        result = {key: result.get(key, [] if key in {"findings", "changed_files", "tests", "blockers", "external_skill_recommendations"} else "") for key in keys}
+        result = {key: result[key] for key in keys if key in result}
     elif role == "coding-agent":
         result["status"] = {"pass": "completed", "passed": "completed", "success": "completed"}.get(status, status)
         if "changed_files" not in result and isinstance(result.get("changes"), list):
             result["changed_files"] = result["changes"]
     return result
 
+
+def _blocking_finding(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return bool(value)
+    if value.get("resolved") is True or str(value.get("status", "")).lower() in {"resolved", "accepted", "closed"}:
+        return False
+    if value.get("blocking") is True:
+        return True
+    severity = str(value.get("severity", "")).strip().lower()
+    if severity in {"minor", "low", "info", "informational"}:
+        return False
+    return True
+
+
+def _material_scope_deviation(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return bool(value)
+    if value.get("resolved") is True or str(value.get("status", "")).lower() in {"resolved", "accepted", "approved", "closed"}:
+        return False
+    return value.get("material") is not False
+
+
+def _role_result_errors(
+    role: str,
+    result: dict[str, Any],
+    *,
+    candidate_commit: str | None = None,
+    base_commit: str | None = None,
+) -> list[str]:
+    errors: list[str] = []
+    status = str(result.get("status", "")).strip().lower()
+
+    if role == "code-reviewer":
+        if candidate_commit is not None and result.get("candidate_commit") != candidate_commit:
+            errors.append("review candidate identity mismatch")
+        if base_commit is not None and result.get("base_commit") != base_commit:
+            errors.append("review base identity mismatch")
+
+    successful = status == ("approved" if role == "code-reviewer" else "completed")
+    if not successful:
+        return errors
+
+    if role in {"coding-agent", "completion-verifier"}:
+        if result.get("remaining_work"):
+            errors.append("completed result contains remaining work")
+        if result.get("blockers"):
+            errors.append("completed result contains blockers")
+    elif role == "fix-agent" and result.get("blockers"):
+        errors.append("completed result contains blockers")
+
+    failed_statuses = {
+        "fail", "failed", "failure", "incomplete", "blocked", "missing",
+        "unverified", "skipped", "timeout", "timed-out", "not-run", "not_run",
+        "cancelled", "canceled",
+    }
+    not_applicable_statuses = {"n/a", "na", "not-applicable", "not_applicable"}
+    if role == "completion-verifier":
+        for requirement in result.get("requirement_completion", []):
+            if not isinstance(requirement, dict):
+                continue
+            requirement_status = str(requirement.get("status", "")).strip().lower()
+            if requirement_status in failed_statuses:
+                errors.append("completed result reports an incomplete requirement")
+            if requirement_status in not_applicable_statuses and not str(requirement.get("reason", "")).strip():
+                errors.append("not-applicable requirement lacks justification")
+
+    for test in result.get("tests", []):
+        if not isinstance(test, dict):
+            continue
+        test_status = str(test.get("status") or test.get("conclusion") or test.get("result") or "").strip().lower()
+        if test_status in failed_statuses:
+            errors.append("successful result contains failed or unverified test evidence")
+
+    if role == "code-reviewer":
+        if any(_blocking_finding(item) for item in result.get("findings", [])):
+            errors.append("approved review contains blocking finding")
+        if any(_material_scope_deviation(item) for item in result.get("scope_deviations", [])):
+            errors.append("approved review contains unresolved material scope deviation")
+    return errors
 
 def _attempt_dir(store: RunStore, work_item_id: str, role: str, number: int) -> Path:
     path = store.root / "work-items" / work_item_id / "attempts" / f"{role}-{number:03d}"
@@ -354,105 +446,129 @@ def _write_attempt(attempt: Path, request: dict[str, Any], result: dict[str, Any
 def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work_item: dict[str, Any], role: str, worktree: Path, prompt: str, candidate: str | None = None) -> dict[str, Any]:
     attempts = state.setdefault("provider_attempts", [])
     work_item_id = work_item["id"]
-    number = len(attempts) + 1
-    attempt = _attempt_dir(store, work_item_id, role, number)
-    prompt_file = attempt / "instructions.md"
-    prompt_file.write_text(prompt, encoding="utf-8")
     schema_name = {"coding-agent": "coding-result.schema.json", "completion-verifier": "completion-result.schema.json", "code-reviewer": "review-result.schema.json", "fix-agent": "fix-result.schema.json"}[role]
     schema = Path(__file__).resolve().parents[2] / "schemas" / schema_name
-    last_error: Exception | None = None
+    last_dependency_error: Exception | None = None
+    last_validation_error: ValidationError | None = None
+    transient_limit = max(1, int(config.get("retry", {}).get("transient_attempts_per_provider", 1) or 1))
+    malformed_limit = max(1, int(config.get("loops", {}).get("max_malformed_result_cycles", 1) or 1))
+
     for choice in _role_candidates(config, role, state.get("requested_provider"), state.get("requested_model")):
         client = choice.get("client")
         try:
             adapter = provider(client, config)
             health = adapter.probe()
         except Exception as exc:
-            last_error = exc
+            last_dependency_error = DependencyError(f"provider probe failed for {client}: {exc}")
             continue
         if not health.available:
-            last_error = DependencyError(f"provider executable unavailable: {client}")
+            last_dependency_error = DependencyError(f"provider executable unavailable: {client}")
             continue
+
         model = adapter.resolve_model(choice.get("model"))
-        session = state.get("sessions", {}).get(role)
-        command = adapter.build_command(
-            worktree=worktree,
-            model=model,
-            prompt_file=prompt_file,
-            role=role,
-            reasoning=choice.get("reasoning") or choice.get("variant"),
-            session_id=session,
-            output_schema=schema,
-        )
-        timeout_key = {"coding-agent": "coding_seconds", "completion-verifier": "completion_verification_seconds", "code-reviewer": "review_seconds", "fix-agent": "fix_seconds"}[role]
-        execution = adapter.execute(ProcessRequest(
-            command=command,
-            cwd=worktree,
-            stdin=prompt,
-            timeout=config["timeouts"][timeout_key],
-            termination_grace=config["timeouts"].get("process_termination_grace_seconds", 30),
-            pid_path=attempt / "process.pid",
-        ))
-        classification = adapter.classify_failure(execution)
-        attempts.append({"attempt": number, "role": role, "provider": client, "model": model, "classification": classification, "session_id": execution.session_id, "at": now()})
-        if execution.session_id:
-            state.setdefault("sessions", {})[role] = execution.session_id
-        atomic_json(store.state_file, state)
-        last_message_path = prompt_file.with_suffix(".last.md")
-        last_message = last_message_path.read_text(encoding="utf-8") if last_message_path.exists() else None
-        result = normalize_provider_result(role, extract_agent_result(execution.events, last_message))
-        result["protocol_version"] = "1.0"
-        result["run_id"] = state["run_id"]
-        result["phase_id"] = work_item_id  # compatibility field; semantically work_item_id in v2
-        result["attempt_id"] = attempt.name
-        result["role"] = role
-        result["worktree_path"] = str(worktree)
-        required_defaults = {
-            "coding-agent": {"remaining_work", "changed_files", "tests", "blockers", "scope_deviations"},
-            "completion-verifier": {"requirement_completion", "remaining_work", "blockers", "scope_deviations", "tests"},
-            "code-reviewer": {"findings", "tests", "scope_deviations"},
-            "fix-agent": {"findings", "changed_files", "tests", "blockers"},
-        }[role]
-        for key in required_defaults:
-            result.setdefault(key, [])
-        if role == "code-reviewer":
-            result.setdefault("candidate_commit", candidate or git_head_safe(worktree))
-            result.setdefault("base_commit", state["resources"].get("epic_base_commit", ""))
-        result.setdefault("external_skill_recommendations", [])
-        try:
-            validate_json_schema(result, schema)
-        except ValidationError as exc:
-            last_error = exc
-            continue
-        result["external_skill_recommendations"] = dedupe_external_recommendations(
-            state,
-            result.get("external_skill_recommendations"),
-            work_item_id=work_item_id,
-            role=role,
-        )
-        atomic_json(store.state_file, state)
-        result.setdefault("candidate_commit", candidate)
-        result.setdefault("provider", client)
-        result.setdefault("model", model)
-        _write_attempt(
-            attempt,
-            {"role": role, "work_item_id": work_item_id, "worktree_path": str(worktree), "candidate_commit": candidate},
-            result,
-            f"# {role}\n\nStatus: `{result.get('status')}`\n\nProvider: `{client}`\n",
-            execution.__dict__,
-            execution.events,
-        )
-        return result
-    if last_error:
-        raise last_error
+        process_failures = 0
+        malformed_failures = 0
+        while process_failures < transient_limit and malformed_failures < malformed_limit:
+            number = len(attempts) + 1
+            attempt = _attempt_dir(store, work_item_id, role, number)
+            prompt_file = attempt / "instructions.md"
+            prompt_file.write_text(prompt, encoding="utf-8")
+            session = state.get("sessions", {}).get(role)
+            command = adapter.build_command(
+                worktree=worktree,
+                model=model,
+                prompt_file=prompt_file,
+                role=role,
+                reasoning=choice.get("reasoning") or choice.get("variant"),
+                session_id=session,
+                output_schema=schema,
+            )
+            timeout_key = {"coding-agent": "coding_seconds", "completion-verifier": "completion_verification_seconds", "code-reviewer": "review_seconds", "fix-agent": "fix_seconds"}[role]
+            execution = adapter.execute(ProcessRequest(
+                command=command,
+                cwd=worktree,
+                stdin=prompt,
+                timeout=config["timeouts"][timeout_key],
+                termination_grace=config["timeouts"].get("process_termination_grace_seconds", 30),
+                pid_path=attempt / "process.pid",
+            ))
+            classification = adapter.classify_failure(execution)
+            attempts.append({"attempt": number, "role": role, "provider": client, "model": model, "classification": classification, "session_id": execution.session_id, "at": now()})
+            if execution.session_id:
+                state.setdefault("sessions", {})[role] = execution.session_id
+            atomic_json(store.state_file, state)
+            request = {"role": role, "work_item_id": work_item_id, "worktree_path": str(worktree), "candidate_commit": candidate}
+
+            if classification != "SUCCESS":
+                process_failures += 1
+                last_dependency_error = DependencyError(f"{role} provider {client} execution failed: {classification}")
+                _write_attempt(
+                    attempt,
+                    request,
+                    {"status": "provider-failure", "classification": classification},
+                    f"# {role}\n\nProvider execution failed: {classification}\n",
+                    execution.__dict__,
+                    execution.events,
+                )
+                continue
+
+            last_message_path = prompt_file.with_suffix(".last.md")
+            last_message = last_message_path.read_text(encoding="utf-8") if last_message_path.exists() else None
+            try:
+                result = normalize_provider_result(role, extract_agent_result(execution.events, last_message))
+                result["protocol_version"] = "1.0"
+                result["run_id"] = state["run_id"]
+                result["phase_id"] = work_item_id
+                result["attempt_id"] = attempt.name
+                result["role"] = role
+                result["worktree_path"] = str(worktree)
+                result.setdefault("external_skill_recommendations", [])
+                validate_json_schema(result, schema)
+                semantic_errors = _role_result_errors(
+                    role,
+                    result,
+                    candidate_commit=candidate if role == "code-reviewer" else None,
+                    base_commit=state["resources"].get("epic_base_commit") if role == "code-reviewer" else None,
+                )
+                if semantic_errors:
+                    raise ValidationError("; ".join(semantic_errors))
+            except ValidationError as exc:
+                malformed_failures += 1
+                last_validation_error = exc
+                _write_attempt(
+                    attempt,
+                    request,
+                    {"status": "invalid-result", "error": str(exc)},
+                    f"# {role}\n\nInvalid provider result: {exc}\n",
+                    execution.__dict__,
+                    execution.events,
+                )
+                continue
+
+            result["external_skill_recommendations"] = dedupe_external_recommendations(
+                state,
+                result.get("external_skill_recommendations"),
+                work_item_id=work_item_id,
+                role=role,
+            )
+            atomic_json(store.state_file, state)
+            result.setdefault("provider", client)
+            result.setdefault("model", model)
+            _write_attempt(
+                attempt,
+                request,
+                result,
+                f"# {role}\n\nStatus: {result.get('status')}\n\nProvider: {client}\n",
+                execution.__dict__,
+                execution.events,
+            )
+            return result
+
+    if last_validation_error is not None:
+        raise last_validation_error
+    if last_dependency_error is not None:
+        raise last_dependency_error
     raise DependencyError(f"no provider available for {role}")
-
-
-def git_head_safe(worktree: Path) -> str:
-    try:
-        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=worktree, text=True).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return ""
-
 
 def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str, worktree: Path, candidate: str | None = None, findings: list[Any] | None = None, *, holistic: bool = False) -> str:
     manifest = state["manifest"]
@@ -484,18 +600,91 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
 
 
 def deterministic_checks(repo: Path, worktree: Path, config: dict[str, Any], base: str) -> dict[str, Any]:
+    validation = config.get("validation", {})
+    commands = list(validation.get("commands", []))
+    reason = str(validation.get("not_applicable_reason") or "").strip()
+    diff_hash = GitService(worktree).diff_hash(base, worktree)
+
+    if not commands:
+        if reason:
+            return {
+                "passed": True,
+                "status": "NOT_APPLICABLE",
+                "reason": reason,
+                "checks": [],
+                "diff_hash": diff_hash,
+            }
+        return {
+            "passed": False,
+            "status": "MISSING",
+            "reason": "no deterministic validation commands or explicit not-applicable justification",
+            "checks": [],
+            "diff_hash": diff_hash,
+        }
+
     checks: list[dict[str, Any]] = []
-    for command in list(config.get("validation", {}).get("commands", [])):
-        argv = command if isinstance(command, list) else str(command).split()
+    for command in commands:
+        argv = [str(item) for item in command] if isinstance(command, list) else str(command).split()
         if not argv:
+            checks.append({"command": [], "returncode": -1, "failure": "SKIPPED_REQUIRED"})
             continue
         try:
-            result = subprocess.run(argv, cwd=worktree, text=True, capture_output=True, timeout=config["timeouts"].get("test_seconds", 3600), check=False)
-            checks.append({"command": argv, "returncode": result.returncode, "stdout": result.stdout[-4000:], "stderr": result.stderr[-4000:]})
+            result = subprocess.run(
+                argv,
+                cwd=worktree,
+                text=True,
+                capture_output=True,
+                timeout=config["timeouts"].get("test_seconds", 3600),
+                check=False,
+            )
+            item = {
+                "command": argv,
+                "returncode": result.returncode,
+                "stdout": result.stdout[-4000:],
+                "stderr": result.stderr[-4000:],
+            }
+            if result.returncode != 0:
+                item["failure"] = "NONZERO_EXIT"
+            checks.append(item)
         except subprocess.TimeoutExpired:
             checks.append({"command": argv, "returncode": -1, "failure": "TIMEOUT"})
-    return {"passed": all(item.get("returncode", 0) == 0 for item in checks), "checks": checks, "diff_hash": GitService(worktree).diff_hash(base, worktree)}
+        except OSError as exc:
+            checks.append({"command": argv, "returncode": -1, "failure": "EXECUTION_ERROR", "error": str(exc)})
 
+    passed = bool(checks) and all(item.get("returncode") == 0 and not item.get("failure") for item in checks)
+    return {
+        "passed": passed,
+        "status": "PASSED" if passed else "FAILED",
+        "checks": checks,
+        "diff_hash": diff_hash,
+    }
+
+
+def _validation_evidence_current(state: dict[str, Any], worktree: Path) -> bool:
+    evidence = state.get("test_evidence")
+    base = state.get("resources", {}).get("epic_base_commit")
+    if not isinstance(evidence, dict) or evidence.get("passed") is not True or not base:
+        return False
+
+    status = evidence.get("status")
+    if status == "PASSED":
+        checks = evidence.get("checks")
+        if not isinstance(checks, list) or not checks:
+            return False
+        if any(item.get("returncode") != 0 or item.get("failure") for item in checks if isinstance(item, dict)):
+            return False
+        if any(not isinstance(item, dict) for item in checks):
+            return False
+    elif status == "NOT_APPLICABLE":
+        if not str(evidence.get("reason") or "").strip():
+            return False
+    else:
+        return False
+
+    try:
+        return evidence.get("diff_hash") == GitService(worktree).diff_hash(base, worktree)
+    except (OSError, OrchestratorError):
+        return False
 
 def _commit_message(manifest: dict[str, Any], task: dict[str, Any], *, kind: str, review_round: int | None = None) -> str:
     title = re.sub(r"\s+", " ", str(task.get("title") or task["id"])).strip()
@@ -580,6 +769,9 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 except DependencyError as exc:
                     state = _wait_for_provider(store, state, config, "CODING_RUNNING", exc)
                     break
+                except ValidationError as exc:
+                    state = store.transition("TERMINAL_FAILURE", {"reason": "invalid coding-agent result", "error": str(exc)})
+                    break
                 state = store.transition("CODING_REPORTED", result)
                 if result.get("status") != "completed":
                     state = _retry_coding(store, state, config, result)
@@ -595,8 +787,12 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 worktree = Path(state["resources"]["implementation_worktree"])
                 try:
                     result = _invoke(store, state, config, task, "completion-verifier", worktree, _contract_prompt(state, task, "completion-verifier", worktree))
-                except DependencyError:
-                    result = {"status": "completed", "requirement_completion": []}
+                except DependencyError as exc:
+                    state = _wait_for_provider(store, state, config, "COMPLETION_VERIFYING", exc)
+                    break
+                except ValidationError as exc:
+                    state = store.transition("TERMINAL_FAILURE", {"reason": "invalid completion-verifier result", "error": str(exc)})
+                    break
                 if result.get("status") != "completed":
                     state = _retry_coding(store, state, config, result)
                     if state["state"] in TERMINAL:
@@ -605,6 +801,9 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 evidence = deterministic_checks(repo, worktree, config, state["resources"]["epic_base_commit"])
                 state["test_evidence"] = evidence
                 atomic_json(store.state_file, state)
+                if evidence["status"] == "MISSING":
+                    state = store.transition("BLOCKED_BY_CONFIGURATION", {"reason": evidence["reason"], "test_evidence": evidence})
+                    break
                 if not evidence["passed"]:
                     state = _retry_coding(store, state, config, {"blockers": ["deterministic validation failed"], "test_evidence": evidence})
                     if state["state"] in TERMINAL:
@@ -660,9 +859,22 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 except DependencyError as exc:
                     state = _wait_for_provider(store, state, config, "REVIEW_RUNNING", exc)
                     break
-                if result.get("candidate_commit") != sha:
-                    result["status"] = "invalid-result"
-                    result.setdefault("findings", []).append({"reason": "reviewed candidate does not equal Epic branch candidate"})
+                except ValidationError as exc:
+                    state = store.transition("TERMINAL_FAILURE", {"reason": "invalid code-reviewer result", "error": str(exc)})
+                    break
+                if result.get("status") == "approved":
+                    implementation = Path(state["resources"]["implementation_worktree"])
+                    if not _validation_evidence_current(state, implementation):
+                        result = dict(result)
+                        result["status"] = "invalid-result"
+                        result["findings"] = [
+                            *result.get("findings", []),
+                            {
+                                "severity": "important",
+                                "reason": "approved review has stale or missing deterministic validation evidence",
+                                "source": "controller",
+                            },
+                        ]
                 state.setdefault("task_reviews", {}).setdefault(task["id"], []).append(result)
                 _remove_review(git, state, config)
                 atomic_json(store.state_file, state)
@@ -678,6 +890,9 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 except DependencyError as exc:
                     state = _wait_for_provider(store, state, config, "FIXING", exc)
                     break
+                except ValidationError as exc:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "invalid fix-agent result", "error": str(exc)})
+                    break
                 if result.get("status") != "completed":
                     state = store.transition("BLOCKED_BY_NO_PROGRESS", result)
                     break
@@ -685,9 +900,17 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 signature = progress_signature(result)
                 state["no_progress_cycles"] = state.get("no_progress_cycles", 0) + 1 if signatures and signatures[-1] == signature else 0
                 signatures.append(signature)
+                evidence = deterministic_checks(repo, worktree, config, state["resources"]["epic_base_commit"])
+                state["test_evidence"] = evidence
                 atomic_json(store.state_file, state)
                 if state["no_progress_cycles"] >= config["loops"].get("max_no_progress_cycles", 3):
                     state = store.transition("BLOCKED_BY_NO_PROGRESS", {"signature": signature})
+                    break
+                if evidence["status"] == "MISSING":
+                    state = store.transition("BLOCKED_BY_CONFIGURATION", {"reason": evidence["reason"], "test_evidence": evidence})
+                    break
+                if not evidence["passed"]:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "post-fix deterministic validation failed", "test_evidence": evidence})
                     break
                 state = store.transition("FIX_COMMIT_PREPARING")
 
@@ -724,9 +947,22 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 except DependencyError as exc:
                     state = _wait_for_provider(store, state, config, "HOLISTIC_REVIEW_RUNNING", exc)
                     break
-                if result.get("candidate_commit") != sha:
-                    result["status"] = "invalid-result"
-                    result.setdefault("findings", []).append({"reason": "holistic review candidate does not equal Epic branch HEAD"})
+                except ValidationError as exc:
+                    state = store.transition("TERMINAL_FAILURE", {"reason": "invalid holistic code-reviewer result", "error": str(exc)})
+                    break
+                if result.get("status") == "approved":
+                    implementation = Path(state["resources"]["implementation_worktree"])
+                    if not _validation_evidence_current(state, implementation):
+                        result = dict(result)
+                        result["status"] = "invalid-result"
+                        result["findings"] = [
+                            *result.get("findings", []),
+                            {
+                                "severity": "important",
+                                "reason": "approved holistic review has stale or missing deterministic validation evidence",
+                                "source": "controller",
+                            },
+                        ]
                 state.setdefault("holistic_reviews", []).append(result)
                 _remove_review(git, state, config)
                 atomic_json(store.state_file, state)
@@ -752,8 +988,20 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 except DependencyError as exc:
                     state = _wait_for_provider(store, state, config, "HOLISTIC_FIXING", exc)
                     break
+                except ValidationError as exc:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "invalid holistic fix-agent result", "error": str(exc)})
+                    break
                 if result.get("status") != "completed":
                     state = store.transition("BLOCKED_BY_NO_PROGRESS", result)
+                    break
+                evidence = deterministic_checks(repo, worktree, config, state["resources"]["epic_base_commit"])
+                state["test_evidence"] = evidence
+                atomic_json(store.state_file, state)
+                if evidence["status"] == "MISSING":
+                    state = store.transition("BLOCKED_BY_CONFIGURATION", {"reason": evidence["reason"], "test_evidence": evidence})
+                    break
+                if not evidence["passed"]:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "post-holistic-fix deterministic validation failed", "test_evidence": evidence})
                     break
                 state["holistic_fix_pending"] = True
                 state["current_task_id"] = None

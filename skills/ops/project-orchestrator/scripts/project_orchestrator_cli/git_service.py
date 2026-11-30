@@ -86,8 +86,25 @@ class GitService:
         return self.run("status", "--porcelain", cwd=cwd)
 
     def diff_hash(self, base: str, cwd: Path | None = None) -> str:
-        diff = self.run("diff", "--binary", base, cwd=cwd)
-        return hashlib.sha256(diff.encode()).hexdigest()
+        root = (cwd or self.repo).resolve()
+        tracked = self.run("diff", "--name-only", "--no-renames", base, cwd=root).splitlines()
+        untracked = self.run("ls-files", "--others", "--exclude-standard", cwd=root).splitlines()
+        digest = hashlib.sha256()
+        for relative in sorted({*tracked, *untracked}):
+            path = root / relative
+            digest.update(relative.encode())
+            digest.update(b"\0")
+            if path.is_symlink():
+                digest.update(b"SYMLINK\0")
+                digest.update(os.readlink(path).encode())
+            elif path.exists():
+                executable = bool(path.stat().st_mode & 0o111)
+                digest.update(b"FILE-X\0" if executable else b"FILE\0")
+                digest.update(path.read_bytes())
+            else:
+                digest.update(b"DELETED\0")
+            digest.update(b"\0")
+        return digest.hexdigest()
 
     def changed_paths(self, cwd: Path) -> list[str]:
         """Return changed file paths without parsing whitespace-sensitive porcelain columns."""

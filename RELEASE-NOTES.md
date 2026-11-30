@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## v2.26.1 (2026-11-29)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| project-orchestrator | 2.6 | 2.7 | Fails closed on missing, malformed, contradictory, stale, or wrong-identity orchestration evidence and makes deterministic validation/recovery explicit. |
+
+### Repository and protocol
+
+- Preserves native semantic result fields instead of manufacturing successful empty evidence; malformed or contradictory provider results consume the bounded invalid-result retry/fallback policy.
+- Completion-verifier provider failures persist `WAITING_FOR_PROVIDER` with `resume_state=COMPLETION_VERIFYING`, so resume retries verification without re-running coding.
+- Deterministic validation distinguishes `PASSED`, `FAILED`, justified `NOT_APPLICABLE`, and `MISSING`; empty/skipped/failed required checks cannot pass.
+- Review approval is bound to the exact candidate and Epic base, and review/fix corrections require fresh candidate-bound deterministic evidence.
+- Preserves the execution-integrity prompt from #116, the KISS two-gate/one-loop lifecycle, Retouch Mode, Git/stage authority, #86 external specialist recommendations, and #107 Development closeout semantics.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.26.0 to v2.26.1 for the compatible fail-closed orchestration correction.
+
+### Migration or compatibility
+
+- Existing role names, result schemas, provider choices, Git authority, and lifecycle states remain compatible.
+- Repositories with no applicable deterministic validation must now declare a non-empty `validation.not_applicable_reason`; an empty command list without that explicit justification is treated as missing evidence rather than success.
+
+
 ## v2.26.0 (2026-11-29)
 
 ### Skills
