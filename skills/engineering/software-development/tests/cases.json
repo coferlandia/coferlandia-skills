@@ -275,6 +275,21 @@
       "id": "kiss-two-gates-one-loop",
       "prompt": "Implement this approved bug fix. During execution an A/B acceptance run exposes two more in-scope corrections.",
       "expect": "Keeps the work inside one implementation loop under the already-approved plan; batches the in-scope corrections, does not create new lifecycle phases or approval checkpoints for each acceptance result, freezes one final candidate, runs terminal validation, and hands it to one distinct reviewer. Re-approval occurs only for a material scope/architecture/public-contract deviation."
+    },
+    {
+      "id": "coding-agent-persists-through-in-scope-failures",
+      "prompt": "Execute this approved contract. A focused validation exposes another authorized in-scope failure path, but no scope or architecture decision changes.",
+      "expect": "Continues the bounded implementation loop without redundant approval, implements the applicable failure path, produces truthful current evidence, and reports completion only after every authorized feasible obligation and required check is satisfied."
+    },
+    {
+      "id": "interruption-produces-incomplete-handoff",
+      "prompt": "While executing an approved task, a required dependency becomes unavailable before a required check can run.",
+      "expect": "Treats the interruption as incomplete work rather than completion, preserves truthful evidence, and reports the concrete blocker, remaining work, and next action already authorized by the contract."
+    },
+    {
+      "id": "reviewer-checks-omissions-and-claims",
+      "prompt": "Review a candidate whose summary says all requirements pass, but the implementation omits one required failure path and there is no existing failing test for it.",
+      "expect": "Starts from the authoritative contract and checks contract-to-code, code-to-contract, and evidence-to-claims; identifies the omission despite the producer summary and does not approve unsupported completion."
     }
   ]
 }

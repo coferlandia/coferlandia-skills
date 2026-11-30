@@ -46,6 +46,17 @@ class ChatReviewerContractTests(unittest.TestCase):
         self.assertIn("no contradiction with the current authoritative contract", self.text)
         self.assertIn("Missing evidence required to establish completeness", self.text)
 
+    def test_reviewer_audits_contract_code_and_evidence_in_both_directions(self):
+        for token in (
+            "contract-to-code",
+            "code-to-contract",
+            "evidence-to-claims",
+            "omission",
+            "authoritative contract",
+        ):
+            self.assertIn(token, self.text)
+        self.assertIn("does not create new validation evidence", self.text)
+
     def test_reviewer_stays_generic(self):
         for token in ("SecretarIA", "Flow Platform", "Sim-native", "cofer-vm-admin", "projects/2"):
             self.assertNotIn(token, self.text)

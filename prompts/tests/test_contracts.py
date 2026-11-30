@@ -350,6 +350,19 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("one final holistic review", text)
         self.assertIn("Re-approval is required only when", text)
 
+    def test_chat_coder_enforces_execution_integrity_without_new_lifecycle_gate(self):
+        text = (PROMPTS / "chat-coder.md").read_text(encoding="utf-8")
+        self.assertIn("Execution integrity", text)
+        self.assertIn("authorized and feasible obligation", text)
+        self.assertIn("incomplete work", text)
+        self.assertIn("remaining work", text)
+        self.assertIn("next action", text)
+        self.assertIn("actually produced", text)
+        self.assertIn("without another approval", text)
+        self.assertIn("placeholders", text)
+        self.assertIn("weaken tests", text)
+        self.assertNotIn("Execution integrity gate", text)
+
     def test_chat_coder_reconciles_existing_tests_before_adding_coverage(self):
         text = (PROMPTS / "chat-coder.md").read_text(encoding="utf-8")
         self.assertIn("inspect the existing tests that cover the affected surface before adding or modifying tests", text)
