@@ -445,98 +445,121 @@ def _write_attempt(attempt: Path, request: dict[str, Any], result: dict[str, Any
 def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work_item: dict[str, Any], role: str, worktree: Path, prompt: str, candidate: str | None = None) -> dict[str, Any]:
     attempts = state.setdefault("provider_attempts", [])
     work_item_id = work_item["id"]
-    number = len(attempts) + 1
-    attempt = _attempt_dir(store, work_item_id, role, number)
-    prompt_file = attempt / "instructions.md"
-    prompt_file.write_text(prompt, encoding="utf-8")
     schema_name = {"coding-agent": "coding-result.schema.json", "completion-verifier": "completion-result.schema.json", "code-reviewer": "review-result.schema.json", "fix-agent": "fix-result.schema.json"}[role]
     schema = Path(__file__).resolve().parents[2] / "schemas" / schema_name
-    last_error: Exception | None = None
+    last_dependency_error: Exception | None = None
+    last_validation_error: ValidationError | None = None
+    transient_limit = max(1, int(config.get("retry", {}).get("transient_attempts_per_provider", 1) or 1))
+    malformed_limit = max(1, int(config.get("loops", {}).get("max_malformed_result_cycles", 1) or 1))
+
     for choice in _role_candidates(config, role, state.get("requested_provider"), state.get("requested_model")):
         client = choice.get("client")
         try:
             adapter = provider(client, config)
             health = adapter.probe()
         except Exception as exc:
-            last_error = exc
+            last_dependency_error = DependencyError(f"provider probe failed for {client}: {exc}")
             continue
         if not health.available:
-            last_error = DependencyError(f"provider executable unavailable: {client}")
+            last_dependency_error = DependencyError(f"provider executable unavailable: {client}")
             continue
-        model = adapter.resolve_model(choice.get("model"))
-        session = state.get("sessions", {}).get(role)
-        command = adapter.build_command(
-            worktree=worktree,
-            model=model,
-            prompt_file=prompt_file,
-            role=role,
-            reasoning=choice.get("reasoning") or choice.get("variant"),
-            session_id=session,
-            output_schema=schema,
-        )
-        timeout_key = {"coding-agent": "coding_seconds", "completion-verifier": "completion_verification_seconds", "code-reviewer": "review_seconds", "fix-agent": "fix_seconds"}[role]
-        execution = adapter.execute(ProcessRequest(
-            command=command,
-            cwd=worktree,
-            stdin=prompt,
-            timeout=config["timeouts"][timeout_key],
-            termination_grace=config["timeouts"].get("process_termination_grace_seconds", 30),
-            pid_path=attempt / "process.pid",
-        ))
-        classification = adapter.classify_failure(execution)
-        attempts.append({"attempt": number, "role": role, "provider": client, "model": model, "classification": classification, "session_id": execution.session_id, "at": now()})
-        if execution.session_id:
-            state.setdefault("sessions", {})[role] = execution.session_id
-        atomic_json(store.state_file, state)
-        last_message_path = prompt_file.with_suffix(".last.md")
-        last_message = last_message_path.read_text(encoding="utf-8") if last_message_path.exists() else None
-        result = normalize_provider_result(role, extract_agent_result(execution.events, last_message))
-        result["protocol_version"] = "1.0"
-        result["run_id"] = state["run_id"]
-        result["phase_id"] = work_item_id  # compatibility field; semantically work_item_id in v2
-        result["attempt_id"] = attempt.name
-        result["role"] = role
-        result["worktree_path"] = str(worktree)
-        required_defaults = {
-            "coding-agent": {"remaining_work", "changed_files", "tests", "blockers", "scope_deviations"},
-            "completion-verifier": {"requirement_completion", "remaining_work", "blockers", "scope_deviations", "tests"},
-            "code-reviewer": {"findings", "tests", "scope_deviations"},
-            "fix-agent": {"findings", "changed_files", "tests", "blockers"},
-        }[role]
-        for key in required_defaults:
-            result.setdefault(key, [])
-        if role == "code-reviewer":
-            result.setdefault("candidate_commit", candidate or git_head_safe(worktree))
-            result.setdefault("base_commit", state["resources"].get("epic_base_commit", ""))
-        result.setdefault("external_skill_recommendations", [])
-        try:
-            validate_json_schema(result, schema)
-        except ValidationError as exc:
-            last_error = exc
-            continue
-        result["external_skill_recommendations"] = dedupe_external_recommendations(
-            state,
-            result.get("external_skill_recommendations"),
-            work_item_id=work_item_id,
-            role=role,
-        )
-        atomic_json(store.state_file, state)
-        result.setdefault("candidate_commit", candidate)
-        result.setdefault("provider", client)
-        result.setdefault("model", model)
-        _write_attempt(
-            attempt,
-            {"role": role, "work_item_id": work_item_id, "worktree_path": str(worktree), "candidate_commit": candidate},
-            result,
-            f"# {role}\n\nStatus: `{result.get('status')}`\n\nProvider: `{client}`\n",
-            execution.__dict__,
-            execution.events,
-        )
-        return result
-    if last_error:
-        raise last_error
-    raise DependencyError(f"no provider available for {role}")
 
+        model = adapter.resolve_model(choice.get("model"))
+        process_failures = 0
+        malformed_failures = 0
+        while process_failures < transient_limit and malformed_failures < malformed_limit:
+            number = len(attempts) + 1
+            attempt = _attempt_dir(store, work_item_id, role, number)
+            prompt_file = attempt / "instructions.md"
+            prompt_file.write_text(prompt, encoding="utf-8")
+            session = state.get("sessions", {}).get(role)
+            command = adapter.build_command(
+                worktree=worktree,
+                model=model,
+                prompt_file=prompt_file,
+                role=role,
+                reasoning=choice.get("reasoning") or choice.get("variant"),
+                session_id=session,
+                output_schema=schema,
+            )
+            timeout_key = {"coding-agent": "coding_seconds", "completion-verifier": "completion_verification_seconds", "code-reviewer": "review_seconds", "fix-agent": "fix_seconds"}[role]
+            execution = adapter.execute(ProcessRequest(
+                command=command,
+                cwd=worktree,
+                stdin=prompt,
+                timeout=config["timeouts"][timeout_key],
+                termination_grace=config["timeouts"].get("process_termination_grace_seconds", 30),
+                pid_path=attempt / "process.pid",
+            ))
+            classification = adapter.classify_failure(execution)
+            attempts.append({"attempt": number, "role": role, "provider": client, "model": model, "classification": classification, "session_id": execution.session_id, "at": now()})
+            if execution.session_id:
+                state.setdefault("sessions", {})[role] = execution.session_id
+            atomic_json(store.state_file, state)
+            request = {"role": role, "work_item_id": work_item_id, "worktree_path": str(worktree), "candidate_commit": candidate}
+
+            if classification != "SUCCESS":
+                process_failures += 1
+                last_dependency_error = DependencyError(f"{role} provider {client} execution failed: {classification}")
+                _write_attempt(
+                    attempt,
+                    request,
+                    {"status": "provider-failure", "classification": classification},
+                    f"# {role}\n\nProvider execution failed: {classification}\n",
+                    execution.__dict__,
+                    execution.events,
+                )
+                continue
+
+            last_message_path = prompt_file.with_suffix(".last.md")
+            last_message = last_message_path.read_text(encoding="utf-8") if last_message_path.exists() else None
+            try:
+                result = normalize_provider_result(role, extract_agent_result(execution.events, last_message))
+                result["protocol_version"] = "1.0"
+                result["run_id"] = state["run_id"]
+                result["phase_id"] = work_item_id
+                result["attempt_id"] = attempt.name
+                result["role"] = role
+                result["worktree_path"] = str(worktree)
+                result.setdefault("external_skill_recommendations", [])
+                validate_json_schema(result, schema)
+            except ValidationError as exc:
+                malformed_failures += 1
+                last_validation_error = exc
+                _write_attempt(
+                    attempt,
+                    request,
+                    {"status": "invalid-result", "error": str(exc)},
+                    f"# {role}\n\nInvalid provider result: {exc}\n",
+                    execution.__dict__,
+                    execution.events,
+                )
+                continue
+
+            result["external_skill_recommendations"] = dedupe_external_recommendations(
+                state,
+                result.get("external_skill_recommendations"),
+                work_item_id=work_item_id,
+                role=role,
+            )
+            atomic_json(store.state_file, state)
+            result.setdefault("provider", client)
+            result.setdefault("model", model)
+            _write_attempt(
+                attempt,
+                request,
+                result,
+                f"# {role}\n\nStatus: {result.get('status')}\n\nProvider: {client}\n",
+                execution.__dict__,
+                execution.events,
+            )
+            return result
+
+    if last_validation_error is not None:
+        raise last_validation_error
+    if last_dependency_error is not None:
+        raise last_dependency_error
+    raise DependencyError(f"no provider available for {role}")
 
 def git_head_safe(worktree: Path) -> str:
     try:
