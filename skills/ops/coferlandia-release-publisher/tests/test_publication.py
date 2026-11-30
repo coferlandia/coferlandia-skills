@@ -105,6 +105,19 @@ class StatefulGitHub:
         return self.contents[asset_id]
 
 
+class DelayedDraftVisibilityGitHub(StatefulGitHub):
+    def __init__(self) -> None:
+        super().__init__()
+        self.hidden_draft_lookups = 1
+
+    def release_by_tag(self, repository, tag):
+        release = super().release_by_tag(repository, tag)
+        if release and release.get("draft") and self.hidden_draft_lookups:
+            self.hidden_draft_lookups -= 1
+            return None
+        return release
+
+
 class PublicationLifecycleTests(unittest.TestCase):
     def _plan(self, root: Path, git: StatefulGit, github: StatefulGitHub, *, provenance: str = "optional"):
         policy = copy.deepcopy(DEFAULT_POLICY)
@@ -136,6 +149,20 @@ class PublicationLifecycleTests(unittest.TestCase):
             self.assertEqual(git.pushed, 1)
             self.assertEqual(github.drafts_created, 1)
             self.assertEqual(github.published, 1)
+
+    def test_new_draft_remains_authoritative_while_tag_lookup_is_temporarily_stale(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            git, github = StatefulGit(), DelayedDraftVisibilityGitHub()
+            plan = self._plan(root, git, github, provenance="disabled")
+
+            result = publish_release(root, plan, git=git, github=github)
+
+            self.assertEqual(result["status"], "published")
+            self.assertEqual(result["release"]["consistency"], "pass")
+            self.assertEqual(github.drafts_created, 1)
+            self.assertEqual(github.published, 1)
+            self.assertEqual(github.hidden_draft_lookups, 1)
 
     def test_conflicting_tag_fails_before_creating_release(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
