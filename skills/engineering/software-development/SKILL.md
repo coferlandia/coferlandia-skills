@@ -332,23 +332,11 @@ Tests, acceptance criteria, A/B runs, migrations, benchmarks, external proofs, a
 
 ### Execution integrity
 
-The assigned work contract is the source of authorized scope. Read it completely and use bounded
-context: read only the repository and dependency context needed to execute or review it correctly.
-Complete every authorized and feasible obligation before reporting completion.
+The assigned work contract is the source of authorized scope. Read it completely, use only the bounded repository/dependency context needed to execute or review it correctly, and complete every authorized and feasible obligation before reporting completion.
 
-An interruption, unavailable dependency, unmet acceptance criterion, unresolved blocker, material
-deviation, or applicable required check that was not run or did not pass is incomplete work, not
-completion evidence. Optional checks and checks the contract explicitly declares not applicable do
-not become blockers. Preserve evidence integrity: never report a check, fix, or behavior as verified unless the
-evidence was actually produced. When work cannot continue, report the concrete blocker, remaining
-work, and the next action already authorized by the contract.
+An interruption, unavailable dependency, unmet acceptance criterion, unresolved blocker, material deviation, or applicable required check that was not run or did not pass is incomplete work, not completion evidence. Optional checks and checks the contract explicitly declares not applicable do not become blockers. Never report a check, fix, or behavior as verified unless the evidence was actually produced; when work cannot continue, report the concrete blocker, remaining work, and next action already authorized by the contract.
 
-Correct in-scope defects and applicable failure paths inside the current implementation loop without
-another approval. Escalate only reserved decisions that would materially change scope, architecture,
-public/shared contracts, compatibility, destructive behavior, dependencies, or another
-control-authority decision. Match effort to risk and use the simplest sufficient correctness
-evidence; never substitute placeholders, weaken tests, or skip applicable failure paths to
-manufacture readiness.
+Correct in-scope defects and applicable failure paths inside the current implementation loop without another approval. Escalate only reserved decisions that materially change scope, architecture, public/shared contracts, compatibility, destructive behavior, dependencies, or another control-authority decision. Match effort to risk, use the simplest sufficient correctness evidence, and never substitute placeholders, weaken tests, or skip applicable failure paths to manufacture readiness.
 
 ## Role: developer
 
