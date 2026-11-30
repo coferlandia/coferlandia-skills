@@ -58,6 +58,14 @@ Durable state defaults to managed GitHub comments/records with exact candidate i
 
 Ordinary controller composition is left-to-right and exact. A controller verifies its own precondition and stops if it is not satisfied. No controller inserts a missing stage. The explicitly invoked `hotfix` controller is a declared higher-level orchestration surface and therefore owns only the emergency lifecycle described by `_protocol/delivery/HOTFIX.md`.
 
+## Immutable development closure rule
+
+**Completed development work items close at verified Integration, before release or deployment. Never wait for release, deployment, or post-deployment validation to close a completed development issue or development Epic.** Required Development, review, Qualification and Integration evidence still applies.
+
+`KEEP_OPEN` remains valid only for genuinely unfinished development scope in an explicitly authorized partial delivery. Release, deploy, post-deploy, operational acceptance, rollout observation, or later production verification are not development closeout authority. Track those obligations in independent operational work items. A later defect creates a new bug issue rather than reopening completed development solely to await or record operational evidence.
+
+A work item whose own scope is operational closes when its own operational acceptance is complete; it is not a prerequisite for closing integrated development. Release/deployment evidence may annotate an already closed development issue without reopening it. Never claim unexecuted live evidence as PASS.
+
 ## Integration work-item closeout
 
 `READY_FOR_MERGE` preserves ordinary completed-work behavior by defaulting to `Work-item closeout: CLOSE` when the optional field is absent. An explicitly authorized partial delivery may instead use `KEEP_OPEN` plus a durable closeout-authority reference for the same controlling work item. Qualification may transport that authority but never infer it from repository metadata. Integration revalidates it before merge, verifies the selected post-merge issue state idempotently, and keeps Project Done projection consistent with the disposition when that surface is supported. A `KEEP_OPEN` delivery never uses close/reopen as its normal mechanism.

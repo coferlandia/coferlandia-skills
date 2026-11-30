@@ -1,7 +1,7 @@
 ---
 name: hotfix
 description: "Generic explicit emergency-remediation Chat controller that turns an existing Issue or free-form bug report into a repository-approved hotfix flow with durable permanent-fix follow-up when mitigation is temporary."
-version: "1.1.0"
+version: "1.1.1"
 stage: hotfix
 status: active
 ---
@@ -146,6 +146,8 @@ Current queued/pending work is not GREEN. Old-SHA, superseded, cancelled or unre
 
 After qualification succeeds, integrate only through repository-approved safeguards. Do not force-push, bypass required controls or weaken tests/checks to make the emergency path pass.
 
+Apply the [Immutable development closure rule](../_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule): verify and close the primary development issue at Integration, before release or deployment. A later stabilization or reconciliation obligation belongs to the operational HOTFIX lifecycle and cannot hold integrated development open. For temporary mitigation, the distinct permanent-fix development issue remains open until its own development scope is integrated.
+
 ## Release, deployment, reconciliation and verification
 
 When repository policy requires a formal release for a hotfix, pass the exact integrated commit to `coferlandia-release-publisher`; do not duplicate its SemVer/tag/GitHub Release logic. The repository decides whether the emergency release must be PATCH-compatible or follows another declared version policy.
@@ -154,7 +156,7 @@ When repository policy requires production stabilization through deployment, do 
 
 Production is `HOTFIX_STABILIZED` only when durable deployment evidence proves that the exact release resolved to the expected SHA and the declared deployment authority returned `HEALTHY`. A release/SHA mismatch, conflicting active deployment or unavailable authority remains fail-closed and resumable rather than permission to invent an emergency deployment path.
 
-Treat stabilization and engineering closeout as distinct milestones. Perform repository-declared post-deploy reconciliation and verification after stabilization when policy classifies them as closeout guarantees. Examples may include reconciling the production line back into a development line or running asynchronous broad validation, but this prompt must not assume concrete branch names or workflows. Repository-declared post-deploy work **must not block production stabilization**.
+Treat stabilization and completion of the operational HOTFIX lifecycle as distinct milestones. Perform repository-declared post-deploy reconciliation and verification after stabilization when policy classifies them as closeout guarantees. Examples may include reconciling the production line back into a development line or running asynchronous broad validation, but this prompt must not assume concrete branch names or workflows. Repository-declared post-deploy work **must not block production stabilization**.
 
 When a release or deployment identity becomes known, update the primary Issue and, for temporary mitigation, the permanent-fix Issue with the durable release/PR/deployment references required by repository policy.
 

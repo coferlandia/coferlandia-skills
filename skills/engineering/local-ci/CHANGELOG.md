@@ -1,5 +1,11 @@
 # Changelog — local-ci
 
+## 1.3.1 — 2026-11-29
+
+### Changed
+
+- Restrict KEEP_OPEN to unfinished development; downstream operational evidence never authorizes keeping completed development open.
+
 ## 1.3.0 — 2026-11-29
 
 ### Changed

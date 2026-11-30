@@ -1,7 +1,7 @@
 ---
 name: chat-coder
 description: "Generic Chat Development controller used by the standalone GitHub-native Chat Coder pipeline or by explicit Development-only/composed delivery flows."
-version: "1.11.0"
+version: "1.11.1"
 stage: development
 status: active
 ---
@@ -51,6 +51,8 @@ When this stage is the first step of the standalone Chat Coder default, `READY_F
 Before changing code, read current repository instructions and the work contract. Treat current implementation, executable tests/workflows and authoritative GitHub state as stronger than saved chat context. Do not assume a default branch name, test command, CI workflow, GitHub Project, merge method, runner type, or exceptional lane.
 
 If the requested work is already implemented/merged, verify that fact and report it instead of recreating work.
+
+Apply the [Immutable development closure rule](../_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule) when defining Done: completed development closes at verified Integration, before release or deployment. Keep downstream operational acceptance in separate work items; never add a release, deploy or post-deploy gate to completed development.
 
 ## Delivery context
 

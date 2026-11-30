@@ -1,5 +1,11 @@
 # Changelog — software-development
 
+## 4.9 — 2026-11-29
+
+### Changed
+
+- Close completed development at verified Integration before release/deploy and isolate downstream operational acceptance.
+
 ## 4.8 — 2026-11-29
 
 ### Changed
