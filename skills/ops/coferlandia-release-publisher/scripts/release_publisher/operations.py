@@ -417,9 +417,8 @@ def publish_release(root: Path, plan: ReleasePlan, *, git: GitService | None = N
             raise ReleaseError("GitHub did not create the expected draft release")
         state = "DRAFT_CORRECT"
     if state == "DRAFT_CORRECT":
-        release = github.release_by_tag(plan.repository, plan.tag)
-        if not release:
-            raise ReleaseError("draft release disappeared during publication")
+        if not release or not release.get("draft"):
+            raise ReleaseError("authoritative draft release identity is unavailable during publication")
         drift = _release_plan_errors(github, plan, release, require_artifacts=False, require_manifest=False)
         if drift:
             raise ReleaseError("draft release disagrees with reviewed plan: " + "; ".join(drift))

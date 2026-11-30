@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## v2.24.2 (2026-11-29)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| coferlandia-release-publisher | 1.1.4 | 1.1.5 | Keeps the newly created draft authoritative through temporary tag-lookup visibility lag while preserving fail-closed identity and final verification. |
+
+### Repository and protocol
+
+- Upstreams the consumer-proven delayed-draft-visibility recovery from SecretarIA without changing Commit -> Release authority or release identity semantics.
+- Adds the delayed-visibility regression to the canonical publisher suite.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.24.1 to v2.24.2 for the compatible publisher correction.
+
+### Migration or compatibility
+
+- Existing complete and partial release state remains compatible. Consumers carrying this publisher overlay can return to canonical upstream content through normal vendoring after this integration.
+
 ## v2.24.1 (2026-11-29)
 
 ### Chat prompts

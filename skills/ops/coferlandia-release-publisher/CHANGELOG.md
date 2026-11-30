@@ -1,5 +1,16 @@
 # Changelog — coferlandia-release-publisher
 
+## 1.1.5 — 2026-11-29
+
+### Fixed
+
+- Keeps the authoritative draft object returned by GitHub Release creation when an immediate release-by-tag lookup is temporarily stale or hides the new draft.
+- Preserves fail-closed draft identity/plan verification, artifact/provenance verification, publication, and final release consistency checks.
+
+### Compatibility
+
+- Existing retry/idempotency behavior is unchanged. The correction removes only the unnecessary immediate post-create tag lookup that could reject a successfully created draft.
+
 ## 1.1.4 — 2026-09-13
 
 ### Fixed
