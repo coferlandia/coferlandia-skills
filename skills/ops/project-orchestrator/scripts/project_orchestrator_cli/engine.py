@@ -743,6 +743,14 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 except DependencyError as exc:
                     state = _wait_for_provider(store, state, config, "CODING_RUNNING", exc)
                     break
+                except ValidationError as exc:
+                    state = store.transition("TERMINAL_FAILURE", {"reason": "invalid coding-agent result", "error": str(exc)})
+                    break
+                errors = _role_result_errors("coding-agent", result)
+                if errors:
+                    result = dict(result)
+                    result["status"] = "incomplete"
+                    result["blockers"] = [*result.get("blockers", []), *errors]
                 state = store.transition("CODING_REPORTED", result)
                 if result.get("status") != "completed":
                     state = _retry_coding(store, state, config, result)
@@ -758,8 +766,17 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 worktree = Path(state["resources"]["implementation_worktree"])
                 try:
                     result = _invoke(store, state, config, task, "completion-verifier", worktree, _contract_prompt(state, task, "completion-verifier", worktree))
-                except DependencyError:
-                    result = {"status": "completed", "requirement_completion": []}
+                except DependencyError as exc:
+                    state = _wait_for_provider(store, state, config, "COMPLETION_VERIFYING", exc)
+                    break
+                except ValidationError as exc:
+                    state = store.transition("TERMINAL_FAILURE", {"reason": "invalid completion-verifier result", "error": str(exc)})
+                    break
+                errors = _role_result_errors("completion-verifier", result)
+                if errors:
+                    result = dict(result)
+                    result["status"] = "incomplete"
+                    result["blockers"] = [*result.get("blockers", []), *errors]
                 if result.get("status") != "completed":
                     state = _retry_coding(store, state, config, result)
                     if state["state"] in TERMINAL:
@@ -768,6 +785,9 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 evidence = deterministic_checks(repo, worktree, config, state["resources"]["epic_base_commit"])
                 state["test_evidence"] = evidence
                 atomic_json(store.state_file, state)
+                if evidence["status"] == "MISSING":
+                    state = store.transition("BLOCKED_BY_CONFIGURATION", {"reason": evidence["reason"], "test_evidence": evidence})
+                    break
                 if not evidence["passed"]:
                     state = _retry_coding(store, state, config, {"blockers": ["deterministic validation failed"], "test_evidence": evidence})
                     if state["state"] in TERMINAL:
@@ -823,9 +843,26 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 except DependencyError as exc:
                     state = _wait_for_provider(store, state, config, "REVIEW_RUNNING", exc)
                     break
-                if result.get("candidate_commit") != sha:
+                except ValidationError as exc:
+                    state = store.transition("TERMINAL_FAILURE", {"reason": "invalid code-reviewer result", "error": str(exc)})
+                    break
+                errors = _role_result_errors(
+                    "code-reviewer",
+                    result,
+                    candidate_commit=sha,
+                    base_commit=state["resources"]["epic_base_commit"],
+                )
+                if result.get("status") == "approved":
+                    implementation = Path(state["resources"]["implementation_worktree"])
+                    if not _validation_evidence_current(state, implementation):
+                        errors.append("approved review has stale or missing deterministic validation evidence")
+                if errors:
+                    result = dict(result)
                     result["status"] = "invalid-result"
-                    result.setdefault("findings", []).append({"reason": "reviewed candidate does not equal Epic branch candidate"})
+                    result["findings"] = [
+                        *result.get("findings", []),
+                        *({"severity": "important", "reason": item, "source": "controller"} for item in errors),
+                    ]
                 state.setdefault("task_reviews", {}).setdefault(task["id"], []).append(result)
                 _remove_review(git, state, config)
                 atomic_json(store.state_file, state)
@@ -841,6 +878,13 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 except DependencyError as exc:
                     state = _wait_for_provider(store, state, config, "FIXING", exc)
                     break
+                except ValidationError as exc:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "invalid fix-agent result", "error": str(exc)})
+                    break
+                errors = _role_result_errors("fix-agent", result)
+                if errors:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "contradictory fix-agent result", "errors": errors, "result": result})
+                    break
                 if result.get("status") != "completed":
                     state = store.transition("BLOCKED_BY_NO_PROGRESS", result)
                     break
@@ -848,9 +892,17 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 signature = progress_signature(result)
                 state["no_progress_cycles"] = state.get("no_progress_cycles", 0) + 1 if signatures and signatures[-1] == signature else 0
                 signatures.append(signature)
+                evidence = deterministic_checks(repo, worktree, config, state["resources"]["epic_base_commit"])
+                state["test_evidence"] = evidence
                 atomic_json(store.state_file, state)
                 if state["no_progress_cycles"] >= config["loops"].get("max_no_progress_cycles", 3):
                     state = store.transition("BLOCKED_BY_NO_PROGRESS", {"signature": signature})
+                    break
+                if evidence["status"] == "MISSING":
+                    state = store.transition("BLOCKED_BY_CONFIGURATION", {"reason": evidence["reason"], "test_evidence": evidence})
+                    break
+                if not evidence["passed"]:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "post-fix deterministic validation failed", "test_evidence": evidence})
                     break
                 state = store.transition("FIX_COMMIT_PREPARING")
 
@@ -887,9 +939,26 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 except DependencyError as exc:
                     state = _wait_for_provider(store, state, config, "HOLISTIC_REVIEW_RUNNING", exc)
                     break
-                if result.get("candidate_commit") != sha:
+                except ValidationError as exc:
+                    state = store.transition("TERMINAL_FAILURE", {"reason": "invalid holistic code-reviewer result", "error": str(exc)})
+                    break
+                errors = _role_result_errors(
+                    "code-reviewer",
+                    result,
+                    candidate_commit=sha,
+                    base_commit=state["resources"]["epic_base_commit"],
+                )
+                if result.get("status") == "approved":
+                    implementation = Path(state["resources"]["implementation_worktree"])
+                    if not _validation_evidence_current(state, implementation):
+                        errors.append("approved holistic review has stale or missing deterministic validation evidence")
+                if errors:
+                    result = dict(result)
                     result["status"] = "invalid-result"
-                    result.setdefault("findings", []).append({"reason": "holistic review candidate does not equal Epic branch HEAD"})
+                    result["findings"] = [
+                        *result.get("findings", []),
+                        *({"severity": "important", "reason": item, "source": "controller"} for item in errors),
+                    ]
                 state.setdefault("holistic_reviews", []).append(result)
                 _remove_review(git, state, config)
                 atomic_json(store.state_file, state)
@@ -915,8 +984,24 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 except DependencyError as exc:
                     state = _wait_for_provider(store, state, config, "HOLISTIC_FIXING", exc)
                     break
+                except ValidationError as exc:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "invalid holistic fix-agent result", "error": str(exc)})
+                    break
+                errors = _role_result_errors("fix-agent", result)
+                if errors:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "contradictory holistic fix-agent result", "errors": errors, "result": result})
+                    break
                 if result.get("status") != "completed":
                     state = store.transition("BLOCKED_BY_NO_PROGRESS", result)
+                    break
+                evidence = deterministic_checks(repo, worktree, config, state["resources"]["epic_base_commit"])
+                state["test_evidence"] = evidence
+                atomic_json(store.state_file, state)
+                if evidence["status"] == "MISSING":
+                    state = store.transition("BLOCKED_BY_CONFIGURATION", {"reason": evidence["reason"], "test_evidence": evidence})
+                    break
+                if not evidence["passed"]:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "post-holistic-fix deterministic validation failed", "test_evidence": evidence})
                     break
                 state["holistic_fix_pending"] = True
                 state["current_task_id"] = None
