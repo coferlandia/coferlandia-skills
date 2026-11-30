@@ -148,7 +148,9 @@ Use:
 <!-- coferlandia-ready-for-merge:v1 -->
 ```
 
-Minimum payload. The shared protocol is authoritative; this example must remain field-complete with its canonical required-field block:
+Minimum payload:
+
+The shared protocol is authoritative; this example must remain field-complete with its canonical required-field block.
 
 ```text
 State: READY_FOR_MERGE
