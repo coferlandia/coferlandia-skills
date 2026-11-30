@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## v2.23.1 (2026-11-29)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.8 | 4.9 | Close completed development at verified Integration before release/deploy and isolate downstream operational acceptance. |
+| local-ci | 1.3.0 | 1.3.1 | Restrict KEEP_OPEN to genuinely unfinished development; release/deploy/post-deploy evidence is never development closeout authority. |
+| local-release | 1.1.0 | 1.1.1 | Preserve prior development closure and annotate already-closed development with later release evidence. |
+
+### Chat prompts
+
+- `chat-coder` 1.11.0 -> 1.11.1 and `ci` 1.6.0 -> 1.6.1 carry the immutable development-closeout rule through Development and Qualification.
+- `merge` 1.1.2 -> 1.1.3 rejects KEEP_OPEN authority based only on release, deployment or post-deployment validation.
+- `chat-release` 1.3.2 -> 1.3.3 and `hotfix` 1.1.0 -> 1.1.1 keep release/HOTFIX operational completion separate from development issue closure.
+
+### Repository and protocol
+
+- Establishes one canonical immutable rule: completed development closes at verified Integration and never waits for release, deployment or post-deployment validation.
+- Preserves authorized partial delivery only when development scope is genuinely unfinished; operational obligations remain separately traceable.
+- Adds deterministic contract coverage spanning protocol, Integration, Development and HOTFIX surfaces.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.23.0 to v2.23.1 for the compatible delivery-lifecycle correction.
+
+### Migration or compatibility
+
+- Existing READY_FOR_MERGE schema remains unchanged. Reconcile any KEEP_OPEN authority whose only purpose is downstream operational evidence.
+- Consumers should refresh the affected protocol, prompts and skills together.
+
 ## v2.23.0 (2026-11-29)
 
 ### Skills

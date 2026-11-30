@@ -166,12 +166,13 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.23.0 — 2026-11-29**
+**v2.23.1 — 2026-11-29**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| software-development | 4.8 | Recasts standard implementation as one approved plan, one implementation loop, and one frozen-candidate validation/review handoff; in-scope acceptance evidence no longer creates procedural phases or repeated approvals. |
-| local-ci | 1.3.0 | Qualifies the frozen Development head against the current effective/synthetic merge candidate and requests Development reconciliation only for real conflicts, candidate-construction failures, or explicit repository policy. |
+| software-development | 4.9 | Closes completed development at verified Integration before any release/deploy and separates downstream operational acceptance. |
+| local-ci | 1.3.1 | Restricts KEEP_OPEN to genuinely unfinished development scope; operational lifecycle evidence cannot keep integrated development open. |
+| local-release | 1.1.1 | Preserves prior development closure and treats release evidence as annotation, never a prerequisite for development closeout. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
