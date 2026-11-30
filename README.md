@@ -171,7 +171,7 @@ AGENTS.md        Entry point for agents
 | Changed skill | Version | Main change |
 |---|---:|---|
 | software-development | 4.11 | Adds canonical execution integrity for contract fidelity, persistence, evidence truthfulness, blocker transparency, and omission-aware review without new lifecycle gates. |
-| project-orchestrator | 2.6 | Delivers execution-integrity obligations to effective orchestrated worker prompts without changing result/state semantics. |
+| project-orchestrator | 2.6 | Delivers the same execution-integrity obligations to effective orchestrated worker prompts without changing result/state semantics. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
