@@ -372,11 +372,11 @@ print(json.dumps({key: result[key] for key in keys}))
         validation_counter = repo / "validation-count.txt"
         validation_script = repo / "validate.py"
         validation_script.write_text(
-            "from pathlib import Path\\n"
-            "import sys\\n"
-            "path = Path(sys.argv[1])\\n"
-            "count = int(path.read_text()) if path.exists() else 0\\n"
-            "path.write_text(str(count + 1))\\n",
+            "from pathlib import Path\n"
+            "import sys\n"
+            "path = Path(sys.argv[1])\n"
+            "count = int(path.read_text()) if path.exists() else 0\n"
+            "path.write_text(str(count + 1))\n",
             encoding="utf-8",
         )
         fake = repo / "fake-provider.py"
