@@ -1,5 +1,12 @@
 # Changelog — software-development
 
+## 4.10 — 2026-11-29
+
+### Changed
+
+- Adds context-driven use of independently installed specialist Agent Skills for API/interface design, official-source grounding, security, UI/browser work, performance, observability, migration, simplification, and context quality while keeping the v4.9 immutable development-closeout rule, v4.8 KISS lifecycle, and canonical Superpowers responsibilities authoritative.
+
+
 ## 4.9 — 2026-11-29
 
 ### Changed

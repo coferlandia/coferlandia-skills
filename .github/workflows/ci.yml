@@ -44,6 +44,9 @@ jobs:
       - name: Project Manager workflow contract tests
         run: python skills/ops/coferlandia-project-manager/tests/test_workflow_contract.py
 
+      - name: Project Manager external skill provider tests
+        run: python -m unittest skills.ops.coferlandia-project-manager.tests.test_external_skill_providers
+
       - name: The Architect activation, contract, and CLI tests
         run: python -m unittest discover -s skills/engineering/the-architect/tests -p "test_*.py"
 

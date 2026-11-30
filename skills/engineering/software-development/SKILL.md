@@ -11,10 +11,10 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.9"
+  version: "4.10"
   category: engineering
   status: active
-  tested: "2026-11-29 - KISS two-gate/one-loop development lifecycle, material-deviation reapproval, and terminal-review semantics covered by contract tests."
+  tested: "2026-11-29 - KISS two-gate/one-loop lifecycle plus external specialist routing and authority boundaries covered by contract tests."
 ---
 
 ## Context
@@ -79,6 +79,18 @@ Without this section and an opted-in Product Knowledge profile, existing develop
 - Code Reviewer checks the exact impact reference and required dispositions; release notes or capability-name presence alone never proves coverage.
 - Requirement, ownership, or semantic conflicts return to the control authority and `product-knowledge-sync`; development roles do not invent product truth or release gates.
 Read `references/product-knowledge-impact.md` whenever this section/reference is present.
+
+## External specialist skills
+
+External providers are independently installed dependencies. When a task may benefit from one, keep
+the selected Coferlandia role/work contract authoritative: an external skill adds expertise and never
+increases scope, Git authority, approval authority, or delivery ownership.
+
+Read `references/external-specialists.md` whenever work involves public APIs, framework/library
+behavior, security/trust boundaries, UI/browser runtime, performance, observability, migration,
+behavior-preserving simplification, or materially degraded context. It owns the Addy specialist map,
+missing-skill notification rule, and never-request lifecycle conflicts. Canonical Superpowers TDD
+and systematic-debugging requirements in this skill remain unchanged.
 
 ## Retouch Mode
 
