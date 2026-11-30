@@ -11,7 +11,7 @@ compatibility: >
   repository-approved release work-surface, integration, and publication mechanisms.
 metadata:
   author: coferlandia
-  version: "1.1.0"
+  version: "1.1.1"
   category: engineering
   status: active
   tested: "2026-09-21 - LOCAL release candidate initialization, optional frozen/materialized candidate identity, source-drift independence, aggregate review, READY_FOR_RELEASE, qualification boundaries, and publisher composition covered by contract tests."
@@ -39,7 +39,7 @@ Invoking this skill selects `LOCAL` for release Qualification. It **never falls 
 
 The target repository owns its release topology, source/target refs, release manifest, local qualification commands, integration method, publication requirements, reconciliation and deployment policy. This skill must not hardcode project branch names, workflow names, test commands, version numbers, runners or production topology.
 
-This skill **must not deploy**. Deployment remains a separate repository-owned authority.
+This skill **must not deploy**. Deployment remains a separate repository-owned authority. Apply `_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule`: included completed development closes at Integration before this release; later release evidence only annotates already-closed development.
 
 ## Activation boundary
 

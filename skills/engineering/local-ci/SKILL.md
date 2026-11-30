@@ -10,7 +10,7 @@ compatibility: >
   and every runtime/service required by the target repository's .coferlandia/ci/profile.json.
 metadata:
   author: coferlandia
-  version: "1.3.0"
+  version: "1.3.1"
   category: engineering
   status: active
   tested: "2026-11-29 - invocation ownership, no-fallback, effective-candidate qualification without routine base currentization, and READY_FOR_MERGE semantics covered by contract tests."
@@ -77,7 +77,7 @@ CI profile fingerprint: <sha256>
 Qualification evidence: <ordered command/result evidence for exact candidate>
 ```
 
-The envelope must match the Chat CI strategy's candidate/base/profile fields. Only the strategy-specific evidence differs.
+The envelope must match the Chat CI strategy's candidate/base/profile fields. Only the strategy-specific evidence differs. Apply `_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-development-closure-rule`: `KEEP_OPEN` requires unfinished development scope and cannot be used for release, deployment or post-deployment acceptance.
 
 ## Requalification
 
