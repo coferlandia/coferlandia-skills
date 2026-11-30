@@ -170,7 +170,7 @@ AGENTS.md        Entry point for agents
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| project-orchestrator | 2.7 | Fails closed on missing or contradictory orchestration evidence, resumes verification safely, and requires explicit candidate-bound deterministic validation. |
+| project-orchestrator | 2.7 | Fails closed on missing, malformed, contradictory, stale, or wrong-identity orchestration evidence and makes deterministic validation/recovery explicit. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
