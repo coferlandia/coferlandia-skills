@@ -512,5 +512,20 @@ print(json.dumps({key: result[key] for key in keys}))
         self.assertEqual(timed_out["checks"][0]["failure"], "TIMEOUT")
 
 
+    def test_evidence_identity_is_stable_when_untracked_change_is_committed(self) -> None:
+        from project_orchestrator_cli.git_service import GitService
+
+        repo = self.make_repo()
+        base = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        (repo / "new-evidence.txt").write_text("evidence\n", encoding="utf-8")
+        before_commit = GitService(repo).diff_hash(base)
+
+        subprocess.run(["git", "-C", str(repo), "add", "new-evidence.txt"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-m", "track evidence"], check=True, capture_output=True)
+        after_commit = GitService(repo).diff_hash(base)
+
+        self.assertEqual(before_commit, after_commit)
+
+
 if __name__ == "__main__":
     unittest.main()
