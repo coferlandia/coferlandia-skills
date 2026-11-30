@@ -185,8 +185,9 @@ Record the result in the Test Impact plan under the affected invariant and expec
 
 Apply the canonical `software-development` Execution integrity rule throughout Development.
 Complete every authorized and feasible obligation before reporting completion. An interruption,
-unavailable dependency, unmet criterion, unresolved blocker, material deviation, or required check
-that was not run or did not pass is incomplete work. Continue authorized in-scope corrections
+unavailable dependency, unmet criterion, unresolved blocker, material deviation, or applicable required check
+that was not run or did not pass is incomplete work. Optional checks and checks the contract
+explicitly declares not applicable do not become blockers. Continue authorized in-scope corrections
 without another approval; when work cannot continue, report the concrete blocker, remaining work,
 and next action already authorized by the contract. Claims must match evidence actually produced.
 Do not use placeholders, weaken tests, or skip applicable failure paths to manufacture readiness.

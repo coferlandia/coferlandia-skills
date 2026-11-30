@@ -337,8 +337,9 @@ context: read only the repository and dependency context needed to execute or re
 Complete every authorized and feasible obligation before reporting completion.
 
 An interruption, unavailable dependency, unmet acceptance criterion, unresolved blocker, material
-deviation, or required check that was not run or did not pass is incomplete work, not completion
-evidence. Preserve evidence integrity: never report a check, fix, or behavior as verified unless the
+deviation, or applicable required check that was not run or did not pass is incomplete work, not
+completion evidence. Optional checks and checks the contract explicitly declares not applicable do
+not become blockers. Preserve evidence integrity: never report a check, fix, or behavior as verified unless the
 evidence was actually produced. When work cannot continue, report the concrete blocker, remaining
 work, and the next action already authorized by the contract.
 
