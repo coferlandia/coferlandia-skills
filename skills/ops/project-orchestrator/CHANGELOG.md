@@ -1,5 +1,13 @@
 # Changelog — project-orchestrator
 
+## 2.7 — 2026-11-29
+
+### Changed
+
+- Fails closed when required provider/result evidence is missing, malformed, contradictory, stale, or bound to the wrong review candidate/base; completion-verifier outages now persist and resume the same verification operation.
+- Makes deterministic validation explicit as PASSED, FAILED, justified NOT_APPLICABLE, or MISSING, rejects empty/skipped/failed required checks, and reruns validation after review fixes before approval.
+
+
 ## 2.6 — 2026-11-29
 
 ### Changed
