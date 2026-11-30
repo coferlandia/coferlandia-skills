@@ -323,6 +323,8 @@ Create or update one idempotent managed PR comment using the shared contract in 
 <!-- coferlandia-ready-for-ci:v1 -->
 ```
 
+It must bind at least:
+
 The shared protocol is authoritative; this executable example must remain field-complete with its canonical required-field block.
 
 ```text
