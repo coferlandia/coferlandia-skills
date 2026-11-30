@@ -11,6 +11,45 @@ VALIDATOR = ROOT / "_protocol" / "scripts" / "validate_prompt.py"
 
 
 class PromptContractTests(unittest.TestCase):
+    @staticmethod
+    def _handoff_fields(text: str, anchor: str) -> list[str]:
+        section = text.split(anchor, 1)[1]
+        block = section.split("```text", 1)[1].split("```", 1)[0]
+        return [
+            line.split(":", 1)[0].strip()
+            for line in block.splitlines()
+            if ":" in line
+        ]
+
+    def assert_handoff_example_covers_protocol(
+        self,
+        protocol_name: str,
+        prompt_name: str,
+        prompt_anchor: str,
+    ) -> None:
+        protocol = (
+            ROOT / "_protocol" / "delivery" / protocol_name
+        ).read_text(encoding="utf-8")
+        prompt = (PROMPTS / prompt_name).read_text(encoding="utf-8")
+        required = self._handoff_fields(protocol, "Required fields:")
+        emitted = self._handoff_fields(prompt, prompt_anchor)
+        missing = [field for field in required if field not in emitted]
+        self.assertEqual(
+            missing,
+            [],
+            f"{prompt_name} omits canonical {protocol_name} fields: {missing}",
+        )
+        self.assertEqual(emitted.count("Schema"), 1)
+        schema_line = next(
+            line.strip()
+            for line in prompt.split(prompt_anchor, 1)[1]
+            .split("```text", 1)[1]
+            .split("```", 1)[0]
+            .splitlines()
+            if line.strip().startswith("Schema:")
+        )
+        self.assertEqual(schema_line, "Schema: 1")
+
     def run_resolve(self, expression: str, root: Path = ROOT) -> dict:
         result = subprocess.run(
             [
@@ -203,6 +242,20 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("Refs #N", text)
         self.assertIn("must not use `Closes`, `Fixes`, or `Resolves`", text)
         self.assertIn("same controlling work-item identity", text)
+
+    def test_versioned_handoff_examples_cover_canonical_required_fields(self):
+        cases = (
+            ("READY_FOR_CI.md", "chat-coder.md", "It must bind at least:"),
+            ("READY_FOR_MERGE.md", "ci.md", "Minimum payload:"),
+            ("READY_FOR_RELEASE.md", "chat-release.md", "Record:"),
+        )
+        for protocol_name, prompt_name, prompt_anchor in cases:
+            with self.subTest(protocol=protocol_name, prompt=prompt_name):
+                self.assert_handoff_example_covers_protocol(
+                    protocol_name,
+                    prompt_name,
+                    prompt_anchor,
+                )
 
     def test_ci_validates_ready_for_ci_before_repository_activation(self):
         text = (PROMPTS / "ci.md").read_text(encoding="utf-8")
