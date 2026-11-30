@@ -91,7 +91,7 @@ def default_provider_roots(runtime: str) -> list[Path]:
     return [path for path in _dedupe_paths(candidates) if path.is_dir()]
 
 
-def resolve_roots(def resolve_roots(
+def resolve_roots(
     cli_roots: list[str] | None,
     env_name: str,
     defaults: list[Path],
@@ -306,7 +306,7 @@ def instance_compatibility(
     return version_relation
 
 
-def detect_runtime(def detect_runtime(config: dict[str, Any], explicit: str) -> str:
+def detect_runtime(config: dict[str, Any], explicit: str) -> str:
     if explicit != "auto":
         return explicit
     configured = (
@@ -554,7 +554,7 @@ def build_provider_result(
     }
 
 
-def aggregate_counts(def aggregate_counts(providers: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+def aggregate_counts(providers: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     summary: dict[str, dict[str, int]] = {}
     for level in ("required", "recommended", "optional"):
         total = 0
