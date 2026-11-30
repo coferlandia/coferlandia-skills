@@ -1,7 +1,7 @@
 ---
 name: ci
 description: "Generic Chat GitHub-native Qualification controller resolved directly, by explicit composition, or by the declared standalone Chat Coder default pipeline."
-version: "1.6.1"
+version: "1.6.2"
 stage: qualification
 status: active
 ---
@@ -150,8 +150,11 @@ Use:
 
 Minimum payload:
 
+The shared protocol is authoritative; this example must remain field-complete with its canonical required-field block.
+
 ```text
 State: READY_FOR_MERGE
+Schema: 1
 Issue: <identity>
 PR: <number>
 Candidate SHA: <current PR head>

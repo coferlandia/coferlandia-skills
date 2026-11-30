@@ -1,7 +1,7 @@
 ---
 name: chat-coder
 description: "Generic Chat Development controller used by the standalone GitHub-native Chat Coder pipeline or by explicit Development-only/composed delivery flows."
-version: "1.11.1"
+version: "1.11.2"
 stage: development
 status: active
 ---
@@ -325,8 +325,11 @@ Create or update one idempotent managed PR comment using the shared contract in 
 
 It must bind at least:
 
+The shared protocol is authoritative; this executable example must remain field-complete with its canonical required-field block.
+
 ```text
 State: READY_FOR_CI
+Schema: 1
 Issue: <identity>
 PR: <number>
 Branch: <branch>
@@ -335,6 +338,7 @@ Base SHA studied: <exact authoritative base studied>
 Base SHA observed: <exact authoritative base observed when the candidate was frozen>
 Implementation: COMPLETE
 Development validation: <fresh evidence for every applicable required development check, including remote run/gate + Development fingerprint when used>
+Development evidence: <concise proof containing candidate:<exact current PR head SHA>>
 Environment change: YES | NO
 Environment evidence: <NONE or concise candidate-bound evidence including affected inputs and deployment actions>
 Review Critical: 0

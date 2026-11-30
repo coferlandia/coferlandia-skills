@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## v2.24.1 (2026-11-29)
+
+### Chat prompts
+
+- `chat-coder` 1.11.1 -> 1.11.2 emits the complete canonical `READY_FOR_CI` v1 envelope, including `Schema: 1` and candidate-bound `Development evidence`.
+- `ci` 1.6.1 -> 1.6.2 emits `Schema: 1` in the canonical `READY_FOR_MERGE` v1 envelope.
+
+### Repository and protocol
+
+- Adds a deterministic cross-contract test that derives required fields directly from `READY_FOR_CI.md`, `READY_FOR_MERGE.md`, and `READY_FOR_RELEASE.md` and fails when their operational prompt examples drift.
+- Keeps the canonical v1 protocols strict and unchanged; the correction is in the emitters rather than tolerance in consumers.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.24.0 to v2.24.1 for the compatible handoff-contract correction.
+
+### Migration or compatibility
+
+- Existing complete schema-v1 handoffs remain valid. Consumers vendoring the prompt catalog should refresh `chat-coder.md` and `ci.md` through the normal distribution mechanism.
+
 ## v2.24.0 (2026-11-29)
 
 ### Skills
