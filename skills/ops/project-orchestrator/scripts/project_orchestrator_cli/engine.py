@@ -590,18 +590,75 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
 
 
 def deterministic_checks(repo: Path, worktree: Path, config: dict[str, Any], base: str) -> dict[str, Any]:
+    validation = config.get("validation", {})
+    commands = list(validation.get("commands", []))
+    reason = str(validation.get("not_applicable_reason") or "").strip()
+    diff_hash = GitService(worktree).diff_hash(base, worktree)
+
+    if not commands:
+        if reason:
+            return {
+                "passed": True,
+                "status": "NOT_APPLICABLE",
+                "reason": reason,
+                "checks": [],
+                "diff_hash": diff_hash,
+            }
+        return {
+            "passed": False,
+            "status": "MISSING",
+            "reason": "no deterministic validation commands or explicit not-applicable justification",
+            "checks": [],
+            "diff_hash": diff_hash,
+        }
+
     checks: list[dict[str, Any]] = []
-    for command in list(config.get("validation", {}).get("commands", [])):
-        argv = command if isinstance(command, list) else str(command).split()
+    for command in commands:
+        argv = [str(item) for item in command] if isinstance(command, list) else str(command).split()
         if not argv:
+            checks.append({"command": [], "returncode": -1, "failure": "SKIPPED_REQUIRED"})
             continue
         try:
-            result = subprocess.run(argv, cwd=worktree, text=True, capture_output=True, timeout=config["timeouts"].get("test_seconds", 3600), check=False)
-            checks.append({"command": argv, "returncode": result.returncode, "stdout": result.stdout[-4000:], "stderr": result.stderr[-4000:]})
+            result = subprocess.run(
+                argv,
+                cwd=worktree,
+                text=True,
+                capture_output=True,
+                timeout=config["timeouts"].get("test_seconds", 3600),
+                check=False,
+            )
+            item = {
+                "command": argv,
+                "returncode": result.returncode,
+                "stdout": result.stdout[-4000:],
+                "stderr": result.stderr[-4000:],
+            }
+            if result.returncode != 0:
+                item["failure"] = "NONZERO_EXIT"
+            checks.append(item)
         except subprocess.TimeoutExpired:
             checks.append({"command": argv, "returncode": -1, "failure": "TIMEOUT"})
-    return {"passed": all(item.get("returncode", 0) == 0 for item in checks), "checks": checks, "diff_hash": GitService(worktree).diff_hash(base, worktree)}
+        except OSError as exc:
+            checks.append({"command": argv, "returncode": -1, "failure": "EXECUTION_ERROR", "error": str(exc)})
 
+    passed = bool(checks) and all(item.get("returncode") == 0 and not item.get("failure") for item in checks)
+    return {
+        "passed": passed,
+        "status": "PASSED" if passed else "FAILED",
+        "checks": checks,
+        "diff_hash": diff_hash,
+    }
+
+
+def _validation_evidence_current(state: dict[str, Any], worktree: Path) -> bool:
+    evidence = state.get("test_evidence")
+    base = state.get("resources", {}).get("epic_base_commit")
+    if not isinstance(evidence, dict) or not evidence.get("passed") or not base:
+        return False
+    try:
+        return evidence.get("diff_hash") == GitService(worktree).diff_hash(base, worktree)
+    except (OSError, OrchestratorError):
+        return False
 
 def _commit_message(manifest: dict[str, Any], task: dict[str, Any], *, kind: str, review_round: int | None = None) -> str:
     title = re.sub(r"\s+", " ", str(task.get("title") or task["id"])).strip()
