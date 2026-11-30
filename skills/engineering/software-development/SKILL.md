@@ -11,10 +11,10 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.10"
+  version: "4.11"
   category: engineering
   status: active
-  tested: "2026-11-29 - KISS two-gate/one-loop lifecycle plus external specialist routing and authority boundaries covered by contract tests."
+  tested: "2026-11-29 - KISS lifecycle, execution-integrity pressure cases, reviewer boundaries, and external specialist routing covered by contract tests."
 ---
 
 ## Context
@@ -330,6 +330,25 @@ Study + Test Impact + approved/executable plan
 
 Tests, acceptance criteria, A/B runs, migrations, benchmarks, external proofs, and discovered in-scope regressions are evidence inside the implementation loop, not lifecycle phases or approval checkpoints. The approved plan/work contract authorizes bounded corrections; re-approval is required only for material changes to scope, architecture, public/shared contracts, compatibility, destructive behavior, dependencies, or another reserved decision. Durable status records are for blockers, authority decisions, and terminal handoffs, not internal iterations.
 
+### Execution integrity
+
+The assigned work contract is the source of authorized scope. Read it completely and use bounded
+context: read only the repository and dependency context needed to execute or review it correctly.
+Complete every authorized and feasible obligation before reporting completion.
+
+An interruption, unavailable dependency, unmet acceptance criterion, unresolved blocker, material
+deviation, or required check that was not run or did not pass is incomplete work, not completion
+evidence. Preserve evidence integrity: never report a check, fix, or behavior as verified unless the
+evidence was actually produced. When work cannot continue, report the concrete blocker, remaining
+work, and the next action already authorized by the contract.
+
+Correct in-scope defects and applicable failure paths inside the current implementation loop without
+another approval. Escalate only reserved decisions that would materially change scope, architecture,
+public/shared contracts, compatibility, destructive behavior, dependencies, or another
+control-authority decision. Match effort to risk and use the simplest sufficient correctness
+evidence; never substitute placeholders, weaken tests, or skip applicable failure paths to
+manufacture readiness.
+
 ## Role: developer
 
 Use `developer` for a feature, functional improvement, new implementation, or approved refactor that is not already a detailed executable work contract.
@@ -378,9 +397,12 @@ reviewer must be distinct from the implementation agent.
 
 1. Standalone: reuse the implementation location. Orchestrated: review only the exact immutable
    candidate SHA in the assigned detached review worktree.
-2. Compare every work-contract requirement/acceptance criterion with implementation. Review missing
-   requirements, regressions, security, error handling, concurrency/persistence, edge cases, tests,
-   docs, and out-of-scope changes; classify findings by severity.
+2. Start from the authoritative work contract and apply Execution integrity in three directions:
+   contract-to-code (every obligation and applicable failure path exists), code-to-contract (the
+   candidate adds no unauthorized scope), and evidence-to-claims (current evidence supports every
+   readiness/completion claim). Review omissions as well as changed code, plus regressions, security,
+   error handling, concurrency/persistence, edge cases, tests, docs, and out-of-scope changes;
+   classify findings by severity.
 3. Standalone reviewers may correct valid in-scope defects directly. Orchestrated reviewers are
    read-only and return findings to `fix-agent`.
 4. Escalate requirement/scope/architecture/dependency changes rather than implementing them.

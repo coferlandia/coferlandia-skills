@@ -1,7 +1,7 @@
 ---
 name: chat-coder
 description: "Generic Chat Development controller used by the standalone GitHub-native Chat Coder pipeline or by explicit Development-only/composed delivery flows."
-version: "1.11.2"
+version: "1.12.0"
 stage: development
 status: active
 ---
@@ -181,6 +181,16 @@ Record the result in the Test Impact plan under the affected invariant and expec
 
 ## Implementation
 
+### Execution integrity
+
+Apply the canonical `software-development` Execution integrity rule throughout Development.
+Complete every authorized and feasible obligation before reporting completion. An interruption,
+unavailable dependency, unmet criterion, unresolved blocker, material deviation, or required check
+that was not run or did not pass is incomplete work. Continue authorized in-scope corrections
+without another approval; when work cannot continue, report the concrete blocker, remaining work,
+and next action already authorized by the contract. Claims must match evidence actually produced.
+Do not use placeholders, weaken tests, or skip applicable failure paths to manufacture readiness.
+
 Execute the approved work as one bounded implementation loop:
 
 ```text
@@ -287,6 +297,12 @@ If Chat Coder is resumed after a Qualification failure, first identify the exact
 During the implementation loop, continuously inspect changed behavior and fix obvious in-scope defects; this is normal development, not a separate formal review phase.
 
 After the implementation loop is complete, **freeze one exact candidate** and perform one holistic Development review against the work contract, final diff and Test Impact decisions. Fix every Critical/Important finding.
+
+Start that terminal review from the authoritative work contract rather than the implementation
+summary. Check contract-to-code for every obligation and applicable failure path, code-to-contract
+for unauthorized scope or behavior, and evidence-to-claims for unsupported readiness, validation,
+or completion claims. Treat omissions as review findings even when no changed line or existing test
+points to them.
 
 A material correction after the terminal review unfreezes the candidate and returns to the implementation loop. When corrections are complete, freeze the new exact candidate and rerun the applicable Development validation plus the terminal holistic review. Do not preserve stale candidate-bound review evidence.
 

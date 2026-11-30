@@ -1,5 +1,11 @@
 # Changelog — software-development
 
+## 4.11 — 2026-11-29
+
+### Changed
+
+- Establishes one execution-integrity rule for bounded contract fidelity, persistence through authorized feasible work, truthful evidence, explicit incomplete blockers/remaining work, risk-proportionate correctness, and omission-aware review without adding lifecycle gates or approval checkpoints.
+
 ## 4.10 — 2026-11-29
 
 ### Changed
