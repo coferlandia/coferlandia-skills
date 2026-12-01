@@ -1,7 +1,7 @@
 ---
 name: ci
 description: "Generic Chat GitHub-native Qualification controller resolved directly, by explicit composition, or by the declared standalone Chat Coder default pipeline."
-version: "1.6.2"
+version: "1.6.3"
 stage: qualification
 status: active
 ---
@@ -102,10 +102,23 @@ A repository may declare an optional GitHub submission `activation` in `.coferla
 
 Do not toggle Ready/Draft, remove/re-add activation state, or manufacture empty commits as a retry mechanism. If the profile omits `activation`, preserve the repository's legacy/passive existing-event semantics and observe only events that repository policy already authorizes.
 
+### Premature activation recovery
+
+The normal order remains `READY_FOR_CI -> activation`. When an open PR is already Ready because a repository-authorized `ready_for_review` activation occurred before the durable handoff was persisted, do not toggle lifecycle state or manufacture another submission. Treat that sequencing defect as recoverable only when all of these facts are reconstructed from durable GitHub/repository evidence:
+
+1. a current durable `READY_FOR_CI` now exists and passes the complete entry, effective-candidate, environment and work-item checks;
+2. the PR still names the same exact candidate/head, controlling work item and qualification profile fingerprint, and the current authoritative base/effective candidate remains resolvable under repository policy;
+3. every required Development readiness fact referenced by the handoff — including applicable Development validation, independent review, environment/configuration evidence and any repository-required adjunct evidence — **completed before the premature `ready_for_review` activation**;
+4. the repository-authorized activation-triggered Qualification run is bound to that same exact candidate/effective candidate and every currently required gate is authoritative allowed-GREEN.
+
+When all four conditions hold, Qualification may consume that activation-triggered GREEN evidence without a replacement lifecycle event. **Record the recovery explicitly** in durable Qualification evidence, including the activation/run identity and the pre-activation Development evidence used to prove readiness already existed.
+
+If any required Development readiness evidence was produced only after activation, any identity/profile fact changed, current evidence is missing/stale, or the activation-triggered run is not authoritative allowed-GREEN, fail closed with a precise activation-order blocker. **Do not manufacture a replacement activation** by toggling Draft/Ready, closing/reopening, creating a duplicate PR, or making an empty/synthetic commit.
+
 ## Qualification
 
 1. Resolve current PR, exact head, Development-observed base, current authoritative base, effective/synthetic candidate identity and profile fingerprint, and pass the effective-candidate qualification barrier. Re-resolve the exact `READY_FOR_CI` and any repository-owned adjunct Development evidence; a comment marker or old GREEN without current identity is insufficient.
-2. Determine the profile-declared GitHub submission mode and optional activation. Trigger only the declared workflow/operation when explicit dispatch is required; otherwise use only the repository-authorized PR event. When `activation.kind = ready-for-review`, apply the activation barrier above before the single Draft -> Ready mutation. When no explicit activation is declared for `existing-pr-events`, otherwise observe the repository's existing PR-event qualification rather than inventing a manual dispatch. Never introduce `workflow_dispatch` merely because this controller is GitHub-native; dispatch remains valid only when the profile explicitly declares it.
+2. Determine the profile-declared GitHub submission mode and optional activation. Trigger only the declared workflow/operation when explicit dispatch is required; otherwise use only the repository-authorized PR event. When `activation.kind = ready-for-review`, apply the activation barrier above before the single Draft -> Ready mutation; if the PR is already Ready because activation preceded the durable handoff, use only the bounded Premature activation recovery path above and do not mutate lifecycle state again. When no explicit activation is declared for `existing-pr-events`, otherwise observe the repository's existing PR-event qualification rather than inventing a manual dispatch. Never introduce `workflow_dispatch` merely because this controller is GitHub-native; dispatch remains valid only when the profile explicitly declares it.
 3. Treat later candidate-identity changes as invalidation, not implicit resubmission. A compatible same-candidate transient failure may use only the repository-approved bounded rerun/retry mechanism after currentness is rechecked; a code/head change returns to Development and requires a fresh handoff.
 4. Read current workflow/check evidence for the exact authoritative candidate and validation depth. Queued, waiting, requested, pending or in-progress is not GREEN. A repository-authorized depth change invalidates evidence that does not satisfy the new depth without implying unrelated compatible evidence must be rerun.
 5. Evaluate every profile-required gate against its explicit allowed terminal conclusions. Missing, stale, superseded, cancelled or old-identity evidence never satisfies the gate.
