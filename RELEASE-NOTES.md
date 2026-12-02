@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## v2.27.2 (2026-12-02)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| project-orchestrator | 2.8 | 2.9 | Makes Codex result transport compatible with current strict Structured Outputs without changing the historical internal result contract. |
+
+### Repository and protocol
+
+- Derives a Codex-only strict transport schema per attempt instead of passing the historically permissive role-result schema directly to current Codex CLI.
+- Requires every transported object/property and supplies bounded item contracts for historically open arrays, while historically optional properties remain nullable only at the transport boundary.
+- Removes transport-only optional nulls before the unchanged historical schema and semantic validation, preserving fail-closed controller authority.
+- Keeps OpenCode transport and the four persisted role-result schemas unchanged.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.27.1 to v2.27.2 for the compatible Codex provider correction.
+
+### Migration or compatibility
+
+- No result-schema migration is required for consumers or persisted orchestration state; the compatibility layer is internal to Codex execution.
+- Existing OpenCode execution remains unchanged. Codex consumers gain compatibility with current strict Structured Outputs while retaining the same internal validation semantics.
+
 ## v2.27.1 (2026-12-01)
 
 ### Repository and protocol
