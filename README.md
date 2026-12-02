@@ -170,7 +170,7 @@ AGENTS.md        Entry point for agents
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| project-orchestrator | 2.9 | Uses a strict Codex transport schema while preserving the historical internal result contract. |
+| project-orchestrator | 2.9 | Makes Codex result transport compatible with current strict Structured Outputs without changing the historical internal result contract. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
