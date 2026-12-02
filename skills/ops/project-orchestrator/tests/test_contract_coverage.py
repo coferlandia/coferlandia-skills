@@ -176,6 +176,10 @@ class ContractCoverageTests(unittest.TestCase):
             + "\n" + ("`" * 3) + "\n"
         )
         self.assertEqual(_contract_coverage_from_analysis(analysis), coverage)
+        with self.assertRaisesRegex(Exception, "exactly one contract coverage marker"):
+            _contract_coverage_from_analysis(
+                analysis + "\n" + CONTRACT_COVERAGE_MARKER
+            )
 
     def test_reviewer_prompt_includes_assigned_and_holistic_coverage(self) -> None:
         from project_orchestrator_cli.engine import _contract_prompt

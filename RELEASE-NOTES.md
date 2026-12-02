@@ -24,8 +24,8 @@
 
 ### Migration or compatibility
 
-- New GitHub Analyst materialization requires the canonical contract-coverage marker; new local Analyst manifests use contract revision 2.
-- Legacy revision-1 local task-execution snapshots remain readable. Direct-plan and Retouch contracts require no migration.
+- New GitHub Analyst materialization requires the canonical contract-coverage marker; pre-v2.27 GitHub analyses without it must be refreshed before creating a new frozen snapshot. Already materialized snapshots are unaffected.
+- New local Analyst manifests use contract revision 2; legacy revision-1 local task-execution snapshots remain readable. Direct-plan and Retouch contracts require no migration.
 
 ## v2.26.2 (2026-11-30)
 

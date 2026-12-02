@@ -75,8 +75,11 @@ def _canonical_analysis(comments: list[dict[str, Any]]) -> tuple[str, Any] | Non
 
 
 def _contract_coverage_from_analysis(text: str) -> dict[str, Any]:
-    if CONTRACT_COVERAGE_MARKER not in text:
+    marker_count = text.count(CONTRACT_COVERAGE_MARKER)
+    if marker_count == 0:
         raise ValidationError("Analyst task-execution analysis is missing contract coverage")
+    if marker_count != 1:
+        raise ValidationError("Analyst task-execution analysis must contain exactly one contract coverage marker")
     tail = text.split(CONTRACT_COVERAGE_MARKER, 1)[1].lstrip()
     fence = "```"
     if not tail.startswith(fence + "json"):

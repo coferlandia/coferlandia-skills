@@ -244,6 +244,13 @@ def initialize_local_manifest(
         source["initial_materialization_complete"] = True
         return {"changed": False, "required": False, "tracking": "local", "manifest": manifest}
 
+    analysis_body: str | None = None
+    if local["analysis_text"] is not None:
+        analysis_body = analysis_with_contract_coverage(
+            str(local["analysis_text"]).strip(),
+            manifest.get("contract_coverage") if manifest.get("execution_mode") == "task-execution" else None,
+        )
+
     if dry_run:
         return {
             "changed": False,
@@ -281,12 +288,8 @@ def initialize_local_manifest(
     epic_ref = IssueRef(repository, epic_number)
 
     analysis_created = False
-    if local["analysis_text"] is not None:
+    if analysis_body is not None:
         before = service.existing_comment_with_marker(epic_ref, ANALYSIS_MARKER)
-        analysis_body = analysis_with_contract_coverage(
-            str(local["analysis_text"]).strip(),
-            manifest.get("contract_coverage") if manifest.get("execution_mode") == "task-execution" else None,
-        )
         service.ensure_issue_comment(epic_ref, ANALYSIS_MARKER, analysis_body)
         analysis_created = before is None
 

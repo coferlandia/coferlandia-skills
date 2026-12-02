@@ -216,6 +216,42 @@ class ContractInitializationTests(unittest.TestCase):
         self.assertIn('"REQ-001"', body)
         self.assertEqual(body.count("coferlandia-contract-coverage:v1"), 1)
 
+    def test_local_coverage_mismatch_fails_before_github_mutation(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        path = write_local(repo)
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["source"]["contract_revision"] = 2
+        manifest["contract_coverage"] = {
+            "version": 1,
+            "requirements": [{
+                "id": "REQ-001",
+                "source": "Authoritative requirement.",
+                "disposition": "assigned",
+                "tasks": ["TASK-001"],
+            }],
+        }
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        analysis_path = path.parent / "ANALYSIS.md"
+        conflicting = {
+            "version": 1,
+            "requirements": [{
+                "id": "REQ-999",
+                "source": "Conflicting requirement.",
+                "disposition": "assigned",
+                "tasks": ["TASK-001"],
+            }],
+        }
+        analysis_path.write_text(
+            "# Analysis\n\n<!-- coferlandia-contract-coverage:v1 -->\n"
+            + ("`" * 3) + "json\n"
+            + json.dumps(conflicting)
+            + "\n" + ("`" * 3) + "\n",
+            encoding="utf-8",
+        )
+        service = FakeGitHub()
+        with self.assertRaisesRegex(ValidationError, "does not match frozen manifest coverage"):
+            initialize_local_manifest(repo, path, service=service)
+        self.assertEqual(service.issues, [])
     def test_second_initialization_reuses_issue_mapping_without_new_writes(self) -> None:
         repo = Path(tempfile.mkdtemp())
         path = write_local(repo)
