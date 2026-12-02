@@ -15,7 +15,7 @@ class ContractCoverageTests(unittest.TestCase):
         return {
             "schema_version": 2,
             "execution_mode": "task-execution",
-            "source": {"kind": "local", "tracking": "local"},
+            "source": {"kind": "local", "tracking": "local", "contract_revision": 2},
             "epic": {"id": "EPIC-1", "path": "EPIC.md"},
             "tasks": [
                 {"id": "TASK-A", "path": "TASK-A.md", "depends_on": []},
@@ -198,9 +198,9 @@ class ContractCoverageTests(unittest.TestCase):
         self.assertIn("TASK-B", holistic_prompt)
 
     def test_analyst_contract_requires_source_to_task_coverage(self) -> None:
-        root = SKILL.parents[2]
-        skill = (root / "engineering" / "software-development" / "SKILL.md").read_text(encoding="utf-8")
-        cases = (root / "engineering" / "software-development" / "tests" / "cases.json").read_text(encoding="utf-8")
+        skills_root = SKILL.parents[1]
+        skill = (skills_root / "engineering" / "software-development" / "SKILL.md").read_text(encoding="utf-8")
+        cases = (skills_root / "engineering" / "software-development" / "tests" / "cases.json").read_text(encoding="utf-8")
         self.assertIn("coferlandia-contract-coverage:v1", skill)
         self.assertIn("mandatory source obligation", skill.lower())
         self.assertIn("analyst-contract-coverage", cases)

@@ -1,5 +1,12 @@
 # Changelog — project-orchestrator
 
+## 2.8 — 2026-12-01
+
+### Changed
+
+- Freezes Analyst mandatory requirement coverage into the existing execution manifest, reconciles exact per-task completion evidence, and exposes the same coverage to task and holistic review without adding a lifecycle gate or tracking store.
+- Requires bounded coverage metadata for newly materialized Analyst work while retaining legacy revision-1 local snapshots and direct-plan compatibility.
+
 ## 2.7 — 2026-11-29
 
 ### Changed

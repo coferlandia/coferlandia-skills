@@ -14,6 +14,7 @@ from .github_service import GitHubService
 from .work_items import execution_mode_from_strategy, parse_execution_strategy, sha256_text, validate_architecture_gate, validate_manifest
 
 ANALYSIS_MARKER = "<!-- coferlandia-analysis-contract -->"
+CONTRACT_COVERAGE_MARKER = "<!-- coferlandia-contract-coverage:v1 -->"
 FRONTMATTER_REV_RE = re.compile(r"(?mi)^\s*Contract revision\s*:\s*(\d+)\s*$")
 HEADING_RE_TEMPLATE = r"(?ms)^##\s+{heading}\s*$\n(?P<body>.*?)(?=^##\s+|\Z)"
 
@@ -73,6 +74,22 @@ def _canonical_analysis(comments: list[dict[str, Any]]) -> tuple[str, Any] | Non
     return None
 
 
+def _contract_coverage_from_analysis(text: str) -> dict[str, Any]:
+    if CONTRACT_COVERAGE_MARKER not in text:
+        raise ValidationError("Analyst task-execution analysis is missing contract coverage")
+    tail = text.split(CONTRACT_COVERAGE_MARKER, 1)[1]
+    match = re.search(r"(?s)^[\\s\\r\\n]*```json\\s*(\\{.*?\\})\\s*```", tail)
+    if not match:
+        raise ValidationError("contract coverage marker must be followed by one JSON object")
+    try:
+        value = json.loads(match.group(1))
+    except json.JSONDecodeError as exc:
+        raise ValidationError(f"invalid contract coverage JSON: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ValidationError("contract coverage must be a JSON object")
+    return value
+
+
 def _frontmatter(meta: dict[str, Any]) -> str:
     lines = ["---"]
     for key, value in meta.items():
@@ -124,9 +141,14 @@ def materialize_github_epic(repo: Path, raw_epic: str, service: GitHubService | 
     _atomic_text(epic_path, f"{_frontmatter(epic_meta)}\n\n# {epic.get('title', f'Epic #{ref.number}')}\n\n{epic_body.strip()}\n")
 
     analysis_row: dict[str, Any] | None = None
+    contract_coverage: dict[str, Any] | None = None
     analysis = _canonical_analysis(comments)
+    if mode == "task-execution" and analysis is None:
+        raise ValidationError(f"Epic {ref.repository}#{ref.number} requires canonical Analyst analysis with contract coverage")
     if analysis is not None:
         analysis_text, comment_id = analysis
+        if mode == "task-execution":
+            contract_coverage = _contract_coverage_from_analysis(analysis_text)
         analysis_path = root / "ANALYSIS.md"
         analysis_hash = sha256_text(analysis_text)
         analysis_meta = {
@@ -226,6 +248,8 @@ def materialize_github_epic(repo: Path, raw_epic: str, service: GitHubService | 
     }
     if analysis_row is not None:
         manifest_value["analysis"] = analysis_row
+    if contract_coverage is not None:
+        manifest_value["contract_coverage"] = contract_coverage
     manifest = validate_manifest(manifest_value)
     _atomic_text(root / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
     return manifest

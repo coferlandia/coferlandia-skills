@@ -11,7 +11,7 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.11"
+  version: "4.12"
   category: engineering
   status: active
   tested: "2026-11-29 - KISS lifecycle, execution-integrity pressure cases, reviewer boundaries, and external specialist routing covered by contract tests."
@@ -229,6 +229,51 @@ If not, split, enrich, or redesign the task.
 Reject/rewrite tasks that mix independent outcomes, bundle separable refactors/features, hide
 dependencies, leave architecture choices to the worker, require a later task to restore repository
 correctness, or use vague instructions such as `update as needed` or `refactor where appropriate`.
+
+### Contract coverage gate
+
+For Analyst-decomposed work, source-contract coverage is part of the existing Traceability gate.
+Before publishing executable tasks, enumerate every mandatory source obligation, including shared
+constraints and compatibility requirements, and assign a stable local `REQ-*` identifier. Every
+mandatory source obligation must have exactly one source-catalog entry and either:
+
+- `assigned` to one or more task IDs; or
+- `not-applicable` only when the source contract or current control authority explicitly authorizes
+  that disposition, with a non-empty reason.
+
+Do not infer not-applicability from missing implementation or from a worker report. A mandatory
+source obligation that is absent from the catalog, unassigned, multiply catalogued, or mapped to an
+unknown task means the analysis is not execution-ready.
+
+Keep the machine-readable coverage inside the existing canonical analysis Traceability surface; do
+not create another artifact. In GitHub mode, include exactly one block after the canonical analysis
+marker:
+
+```md
+<!-- coferlandia-contract-coverage:v1 -->
+```json
+{
+  "version": 1,
+  "requirements": [
+    {
+      "id": "REQ-001",
+      "source": "<concise source obligation>",
+      "disposition": "assigned",
+      "tasks": ["TASK-123"]
+    }
+  ]
+}
+```
+```
+
+In local Analyst mode, persist the same object as top-level `contract_coverage` in the existing
+manifest and use source `contract_revision: 2`. Task `## Traceability` sections reference the
+assigned `REQ-*` IDs for human readability. The orchestrator freezes this mapping into its normal
+execution snapshot and derives per-task expected requirements from it.
+
+This exact reconciliation is required only for Analyst decomposition. Direct-plan execution and
+eligible Retouch work keep their existing proportional contracts and do not acquire synthetic IDs
+or a new gate.
 
 ### Atomic task contract
 

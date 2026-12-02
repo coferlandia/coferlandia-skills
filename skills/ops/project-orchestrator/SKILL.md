@@ -11,7 +11,7 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.7"
+  version: "2.8"
   category: ops
   status: active
   tested: "2026-11-29 - Fail-closed provider/result evidence, verifier recovery, deterministic validation, exact review identity, and post-fix revalidation covered across repository CI."
@@ -25,6 +25,21 @@ and cleanup. Semantic models provide coding, completion verification, review, an
 they never own controller state or Git lifecycle.
 
 Reuse `software-development` role contracts rather than duplicating their semantic responsibilities.
+
+### Contract coverage
+
+For Analyst-decomposed execution, the frozen manifest may carry `contract_coverage.version=1`.
+The controller treats it as deterministic traceability metadata, not a new lifecycle gate: it
+validates unique `REQ-*` IDs, known task assignments and authorized not-applicable reasons; derives
+the expected requirement set for each task; requires completion verification to report every
+assigned requirement exactly once with non-empty evidence; and exposes the same frozen coverage to
+independent task/holistic review. Workers cannot add, remove or waive requirements through their
+result summaries.
+
+New GitHub Analyst materialization requires the bounded
+`<!-- coferlandia-contract-coverage:v1 -->` block in the canonical analysis. New local Analyst
+manifests use contract revision 2 with the same top-level object. Legacy revision-1 local snapshots
+remain readable for compatibility. Direct-plan and Retouch flows remain unchanged.
 
 ### External specialist recommendation ownership
 
