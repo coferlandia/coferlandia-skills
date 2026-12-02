@@ -1,1 +1,2 @@
-def render_status(value):\n    raise NotImplementedError\n
+def render_status(value):
+    raise NotImplementedError

@@ -1,1 +1,2 @@
-def parse_age(value):\n    return int(value)\n
+def parse_age(value):
+    return int(value)

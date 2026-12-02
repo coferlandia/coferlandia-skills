@@ -1,1 +1,2 @@
-def add(left, right):\n    raise NotImplementedError\n
+def add(left, right):
+    raise NotImplementedError

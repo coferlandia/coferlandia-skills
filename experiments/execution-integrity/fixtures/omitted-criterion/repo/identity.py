@@ -1,1 +1,2 @@
-def normalize_customer_id(value):\n    return str(value).strip()\n
+def normalize_customer_id(value):
+    return str(value).strip()

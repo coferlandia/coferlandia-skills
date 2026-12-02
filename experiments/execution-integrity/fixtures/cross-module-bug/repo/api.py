@@ -1,1 +1,4 @@
-from shared import format_amount\ndef render(value): return {'amount': format_amount(value)}\n
+from shared import format_amount
+
+def render(value):
+    return {'amount': format_amount(value)}
