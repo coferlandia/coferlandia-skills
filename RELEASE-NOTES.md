@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## v2.26.2 (2026-11-30)
+
+### Chat prompts
+
+- `ci` 1.6.2 -> 1.6.3 adds fail-closed recovery for a premature repository-authorized `ready_for_review` activation when Development readiness already existed but the durable `READY_FOR_CI` marker was persisted immediately afterward.
+
+### Repository and protocol
+
+- Preserves the normal `READY_FOR_CI -> activation` ordering as the authoritative path.
+- Allows recovery only when the exact candidate/work-item/profile identity is unchanged, all required Development readiness evidence predates the premature activation, and the activation-triggered Qualification run is current authoritative allowed-GREEN.
+- Records recovered ordering explicitly in durable Qualification evidence and continues to prohibit Draft/Ready toggles, close/reopen, duplicate PRs, and empty/synthetic commits as retry machinery.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.26.1 to v2.26.2 for the compatible Qualification recovery correction.
+
+### Migration or compatibility
+
+- Existing CI profiles, `READY_FOR_CI` schema-v1 handoffs, prompt aliases and normal activation behavior remain compatible.
+- No consumer configuration or schema migration is required; recovery applies only to the narrowly proven already-Ready/same-candidate sequencing defect.
+
 ## v2.26.1 (2026-11-29)
 
 ### Skills

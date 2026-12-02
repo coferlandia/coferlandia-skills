@@ -166,11 +166,7 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.26.1 — 2026-11-29**
-
-| Changed skill | Version | Main change |
-|---|---:|---|
-| project-orchestrator | 2.7 | Fails closed on missing, malformed, contradictory, stale, or wrong-identity orchestration evidence and makes deterministic validation/recovery explicit. |
+**v2.26.2 — 2026-11-30**
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

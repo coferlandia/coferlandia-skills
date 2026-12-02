@@ -265,6 +265,16 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("Do not toggle Ready/Draft", text)
         self.assertIn("same-candidate transient failure", text)
 
+    def test_ci_recovers_premature_ready_activation_only_from_preexisting_development_evidence(self):
+        text = (PROMPTS / "ci.md").read_text(encoding="utf-8")
+        self.assertIn("Premature activation recovery", text)
+        self.assertIn("completed before the premature `ready_for_review` activation", text)
+        self.assertIn("same exact candidate", text)
+        self.assertIn("activation-triggered Qualification run", text)
+        self.assertIn("Record the recovery explicitly", text)
+        self.assertIn("produced only after activation", text)
+        self.assertIn("Do not manufacture a replacement activation", text)
+
     def test_merge_explicitly_closes_work_item_after_authoritative_integration(self):
         text = (PROMPTS / "merge.md").read_text(encoding="utf-8")
         self.assertIn("Work-item closure is a required Integration closeout side effect", text)
