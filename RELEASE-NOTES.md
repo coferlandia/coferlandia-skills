@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## v2.27.1 (2026-12-01)
+
+### Repository and protocol
+
+- Adds the bounded repository-local #119 execution-integrity experiment harness with eight reproducible micro-fixtures covering omitted requirements, cross-module regressions, unavailable dependencies, required failing checks, reviewer omissions, interruption/resume, an ordinary success control, and trivial Retouch.
+- Pins the comparison to baseline `a85df541dddc5e13703fc4124a5ef8d0d2f9f89a` and candidate `690e70370c6294ed50351b6606363379bf03b787`, and requires provider/model/reasoning/tools/budget/fixture identity to remain equal inside each pair.
+- Scores independent observed evidence rather than agent self-report, including false completion, missing requirements, undisclosed blockers, review false positives, unnecessary escalation, iterations, elapsed time, token/cost evidence when available, and cost-per-success without zero-division claims.
+- The harness never invokes a model by default and does not add a CI/model platform, lifecycle gate, provider lock-in, or mandatory expensive evaluation.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.27.0 to v2.27.1 because the shipped package now includes the repository experiment harness; no public skill version changes are required.
+
+### Migration or compatibility
+
+- No Agent Skill, Chat prompt, runtime, result schema, or lifecycle behavior changes. Existing consumers require no migration.
+- Real #119 baseline/candidate observations remain a separate experiment step and are not fabricated or implied by shipping the harness.
+
 ## v2.27.0 (2026-12-01)
 
 ### Skills
