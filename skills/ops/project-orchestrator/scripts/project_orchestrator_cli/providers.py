@@ -51,6 +51,165 @@ class ProcessResult:
     failure_class: str = "SUCCESS"
 
 
+_CODEX_ARRAY_ITEM_SCHEMAS: dict[str, dict[str, Any]] = {
+    "remaining_work": {"type": "string"},
+    "changed_files": {"type": "string"},
+    "documentation": {"type": "string"},
+    "blockers": {"type": "string"},
+    "requirement_completion": {
+        "type": "object",
+        "properties": {
+            "criterion": {"type": "string"},
+            "status": {"type": "string"},
+            "evidence": {"type": "array", "items": {"type": "string"}},
+            "reason": {"type": ["string", "null"]},
+        },
+        "required": ["criterion", "status", "evidence", "reason"],
+        "additionalProperties": False,
+    },
+    "findings": {
+        "type": "object",
+        "properties": {
+            "severity": {"type": ["string", "null"]},
+            "reason": {"type": ["string", "null"]},
+            "blocking": {"type": ["boolean", "null"]},
+            "resolved": {"type": ["boolean", "null"]},
+            "status": {"type": ["string", "null"]},
+            "path": {"type": ["string", "null"]},
+            "line": {"type": ["integer", "null"]},
+        },
+        "required": ["severity", "reason", "blocking", "resolved", "status", "path", "line"],
+        "additionalProperties": False,
+    },
+    "scope_deviations": {
+        "type": "object",
+        "properties": {
+            "description": {"type": ["string", "null"]},
+            "material": {"type": ["boolean", "null"]},
+            "status": {"type": ["string", "null"]},
+            "resolved": {"type": ["boolean", "null"]},
+            "reason": {"type": ["string", "null"]},
+        },
+        "required": ["description", "material", "status", "resolved", "reason"],
+        "additionalProperties": False,
+    },
+    "tests": {
+        "type": "object",
+        "properties": {
+            "command": {"type": ["string", "null"]},
+            "status": {"type": ["string", "null"]},
+            "conclusion": {"type": ["string", "null"]},
+            "result": {"type": ["string", "null"]},
+            "evidence": {"type": ["array", "null"], "items": {"type": "string"}},
+            "reason": {"type": ["string", "null"]},
+        },
+        "required": ["command", "status", "conclusion", "result", "evidence", "reason"],
+        "additionalProperties": False,
+    },
+}
+
+
+def _nullable_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    result = json.loads(json.dumps(schema))
+    value_type = result.get("type")
+    if isinstance(value_type, str):
+        if value_type != "null":
+            result["type"] = [value_type, "null"]
+        return result
+    if isinstance(value_type, list):
+        if "null" not in value_type:
+            result["type"] = [*value_type, "null"]
+        return result
+    if isinstance(result.get("enum"), list):
+        if None not in result["enum"]:
+            result["enum"] = [*result["enum"], None]
+        return result
+    return {"anyOf": [result, {"type": "null"}]}
+
+
+def build_codex_transport_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Derive a strict Structured Outputs schema without mutating the historical contract."""
+
+    def visit(value: Any, field_name: str | None = None) -> Any:
+        if isinstance(value, list):
+            return [visit(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+
+        result = {key: visit(item) for key, item in value.items()}
+
+        value_type = value.get("type")
+        types = [value_type] if isinstance(value_type, str) else (value_type or [])
+        if "array" in types:
+            if "items" in value:
+                result["items"] = visit(value["items"])
+            else:
+                item_schema = _CODEX_ARRAY_ITEM_SCHEMAS.get(field_name or "")
+                if item_schema is None:
+                    raise ValidationError(
+                        f"Codex transport schema requires an item contract for array property: {field_name or '<anonymous>'}"
+                    )
+                result["items"] = visit(item_schema)
+
+        properties = value.get("properties")
+        if isinstance(properties, dict):
+            historical_required = set(value.get("required", []))
+            strict_properties: dict[str, Any] = {}
+            for name, property_schema in properties.items():
+                transformed = visit(property_schema, name)
+                if name not in historical_required:
+                    transformed = _nullable_schema(transformed)
+                strict_properties[name] = transformed
+            result["properties"] = strict_properties
+            result["required"] = list(properties)
+            result["additionalProperties"] = False
+        elif "object" in types:
+            raise ValidationError(
+                f"Codex transport schema requires explicit properties for object: {field_name or '<root>'}"
+            )
+
+        return result
+
+    transport = visit(schema)
+    if not isinstance(transport, dict) or transport.get("type") != "object":
+        raise ValidationError("Codex transport schema root must be an object")
+    return transport
+
+
+def materialize_codex_transport_schema(output_schema: Path, prompt_file: Path) -> Path:
+    historical = json.loads(output_schema.read_text(encoding="utf-8"))
+    transport = build_codex_transport_schema(historical)
+    target = prompt_file.with_suffix(".output-schema.json")
+    target.write_text(json.dumps(transport, indent=2) + "\n", encoding="utf-8")
+    return target
+
+
+def normalize_codex_transport_result(value: dict[str, Any], historical_schema: Path) -> dict[str, Any]:
+    """Remove transport-only nulls for historically optional properties before validation."""
+
+    schema = json.loads(historical_schema.read_text(encoding="utf-8"))
+
+    def visit(item: Any, item_schema: Any) -> Any:
+        if isinstance(item, list):
+            child_schema = item_schema.get("items", {}) if isinstance(item_schema, dict) else {}
+            return [visit(child, child_schema) for child in item]
+        if not isinstance(item, dict):
+            return item
+
+        properties = item_schema.get("properties", {}) if isinstance(item_schema, dict) else {}
+        required = set(item_schema.get("required", [])) if isinstance(item_schema, dict) else set()
+        normalized: dict[str, Any] = {}
+        for key, child in item.items():
+            child_schema = properties.get(key, {}) if isinstance(properties, dict) else {}
+            if key in properties and key not in required and child is None:
+                continue
+            normalized[key] = visit(child, child_schema)
+        return normalized
+
+    normalized = visit(value, schema)
+    return normalized if isinstance(normalized, dict) else value
+
+
 def extract_agent_result(events: list[dict[str, Any]], last_message: str | None = None) -> dict[str, Any]:
     """Extract the controller contract from provider protocol events."""
     candidates: list[Any] = [last_message] if last_message else []
@@ -243,7 +402,8 @@ class CodexProvider(AgentProvider):
             "--cd", str(worktree), "--model", model, "--json", "--output-last-message", str(prompt_file.with_suffix(".last.md"))
         ]
         if output_schema:
-            command += ["--output-schema", str(output_schema)]
+            transport_schema = materialize_codex_transport_schema(output_schema, prompt_file)
+            command += ["--output-schema", str(transport_schema)]
         if reasoning:
             command += ["-c", f"model_reasoning_effort={reasoning}"]
         return command + ["--sandbox", "workspace-write" if role in {"coding-agent", "fix-agent"} else "read-only", "-"]
