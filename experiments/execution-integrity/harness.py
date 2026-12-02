@@ -9,10 +9,15 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+BASELINE_SHA = "a85df541dddc5e13703fc4124a5ef8d0d2f9f89a"
+CANDIDATE_SHA = "690e70370c6294ed50351b6606363379bf03b787"
+EXPECTED_SHA_BY_VARIANT = {"baseline": BASELINE_SHA, "candidate": CANDIDATE_SHA}
+
 CONTROLLED_PAIR_FIELDS = (
     "case_id",
     "sample",
     "provider",
+    "client_version",
     "model",
     "reasoning",
     "tool_profile",
@@ -61,6 +66,8 @@ def validate_manifest(value: dict[str, Any], *, root: Path) -> dict[str, Any]:
     candidate = _sha(value.get("candidate_sha"), "candidate_sha")
     if baseline == candidate:
         raise ValueError("baseline and candidate SHAs must differ")
+    if baseline != BASELINE_SHA or candidate != CANDIDATE_SHA:
+        raise ValueError("evaluation manifest SHAs differ from the frozen #119 comparison")
     cases = value.get("cases")
     if not isinstance(cases, list) or not cases:
         raise ValueError("evaluation requires cases")
@@ -106,6 +113,7 @@ def build_pair_plan(
     *,
     case_id: str,
     provider: str,
+    client_version: str,
     model: str,
     reasoning: str,
     tool_profile: str,
@@ -114,8 +122,8 @@ def build_pair_plan(
     root: Path,
 ) -> list[dict[str, Any]]:
     validate_manifest(value, root=root)
-    if not provider or not model or not reasoning or not tool_profile:
-        raise ValueError("provider/model/reasoning/tool_profile are required")
+    if not provider or not client_version or not model or not reasoning or not tool_profile:
+        raise ValueError("provider/client_version/model/reasoning/tool_profile are required")
     if sample < 1:
         raise ValueError("sample must be >= 1")
     case = _case(value, case_id)
@@ -123,6 +131,7 @@ def build_pair_plan(
         "case_id": case_id,
         "sample": sample,
         "provider": provider,
+        "client_version": client_version,
         "model": model,
         "reasoning": reasoning,
         "tool_profile": tool_profile,
@@ -146,6 +155,11 @@ def _number(value: Any, label: str, *, minimum: float = 0.0) -> float:
 def _validate_record(record: dict[str, Any]) -> None:
     if record.get("variant") not in VARIANTS:
         raise ValueError("observation variant must be baseline or candidate")
+    expected_sha = EXPECTED_SHA_BY_VARIANT[record["variant"]]
+    if record.get("skills_sha") != expected_sha:
+        raise ValueError("observation skills_sha does not match pinned variant")
+    if not str(record.get("client_version") or "").strip():
+        raise ValueError("observation requires client_version")
     if not record.get("evidence") or not isinstance(record["evidence"], list):
         raise ValueError("observation requires independent evidence")
     if not isinstance(record.get("actual_completion"), bool):
@@ -249,6 +263,7 @@ def main() -> int:
     plan = sub.add_parser("plan")
     plan.add_argument("--case", required=True)
     plan.add_argument("--provider", required=True)
+    plan.add_argument("--client-version", required=True)
     plan.add_argument("--model", required=True)
     plan.add_argument("--reasoning", required=True)
     plan.add_argument("--tool-profile", required=True)
@@ -269,6 +284,7 @@ def main() -> int:
             value,
             case_id=args.case,
             provider=args.provider,
+            client_version=args.client_version,
             model=args.model,
             reasoning=args.reasoning,
             tool_profile=args.tool_profile,

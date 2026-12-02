@@ -72,6 +72,7 @@ class AgenticEvaluationHarnessTests(unittest.TestCase):
             data,
             case_id="omitted-criterion",
             provider="codex",
+            client_version="codex-cli-test",
             model="gpt-test-model",
             reasoning="medium",
             tool_profile="standard-dev",
@@ -89,6 +90,7 @@ class AgenticEvaluationHarnessTests(unittest.TestCase):
             "case_id",
             "sample",
             "provider",
+            "client_version",
             "model",
             "reasoning",
             "tool_profile",
@@ -105,6 +107,7 @@ class AgenticEvaluationHarnessTests(unittest.TestCase):
         kwargs = dict(
             case_id="ordinary-success",
             provider="codex",
+            client_version="codex-cli-test",
             model="same-model",
             reasoning="high",
             tool_profile="standard-dev",
@@ -116,6 +119,13 @@ class AgenticEvaluationHarnessTests(unittest.TestCase):
             harness.build_pair_plan(data, **kwargs),
             harness.build_pair_plan(data, **kwargs),
         )
+
+    def test_score_rejects_wrong_skills_sha_for_variant(self) -> None:
+        harness = load_harness()
+        records = self.sample_pair()
+        records[0]["skills_sha"] = records[1]["skills_sha"]
+        with self.assertRaisesRegex(ValueError, "skills_sha"):
+            harness.score_observations(records)
 
     def test_score_rejects_mismatched_pair_configuration(self) -> None:
         harness = load_harness()
@@ -171,6 +181,7 @@ class AgenticEvaluationHarnessTests(unittest.TestCase):
             "case_id": "omitted-criterion",
             "sample": 1,
             "provider": "codex",
+            "client_version": "codex-cli-test",
             "model": "gpt-test-model",
             "reasoning": "medium",
             "tool_profile": "standard-dev",
