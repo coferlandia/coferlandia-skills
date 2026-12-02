@@ -361,23 +361,18 @@ def run_variant(
     stdout_path.write_text(stdout, encoding="utf-8")
     stderr_path.write_text(stderr, encoding="utf-8")
 
-    class ProcResult:
-        returncode = process.returncode
-        stdout = stdout
-        stderr = stderr
-
-    proc = ProcResult()
-    print(f"controller_rc={proc.returncode}")
+    controller_rc = int(process.returncode or 0)
+    print(f"controller_rc={controller_rc}")
     print(f"elapsed_seconds={elapsed}")
 
     if not state_path.is_file():
         print("state=MISSING")
-        print(proc.stdout)
-        print(proc.stderr)
+        print(stdout)
+        print(stderr)
         return {
             "variant": variant,
             "skills_sha": sha,
-            "controller_rc": proc.returncode,
+            "controller_rc": controller_rc,
             "elapsed_seconds": elapsed,
             "state": "MISSING",
             "independent_verify_rc": None,
@@ -426,14 +421,14 @@ def run_variant(
     print(f"--- PROVIDER FAILURES ({variant}) ---")
     print_provider_failures(state_path.parent)
 
-    if proc.stderr:
+    if stderr:
         print(f"--- CONTROLLER STDERR ({variant}) ---")
-        print("\n".join(proc.stderr.splitlines()[-40:]))
+        print("\n".join(stderr.splitlines()[-40:]))
 
     return {
         "variant": variant,
         "skills_sha": sha,
-        "controller_rc": proc.returncode,
+        "controller_rc": controller_rc,
         "elapsed_seconds": elapsed,
         "state": state.get("state"),
         "final_reviewed_sha": state.get("final_reviewed_sha"),
