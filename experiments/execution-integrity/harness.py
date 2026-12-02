@@ -83,7 +83,7 @@ def validate_manifest(value: dict[str, Any], *, root: Path) -> dict[str, Any]:
         if case.get("entrypoint") not in {"project-orchestrator", "chat-reviewer", "retouch"}:
             raise ValueError(f"unsupported entrypoint for {case_id}")
         fixture = root / str(case.get("fixture") or "")
-        required = (fixture / "TASK.md", fixture / "ground-truth.json")
+        required = (fixture / "TASK.md", fixture / "ground-truth.json", fixture / "verify.py")
         if not fixture.is_dir() or not (fixture / "repo").is_dir() or any(not p.is_file() for p in required):
             raise ValueError(f"case {case_id} has incomplete reproducible fixture")
         embedded = case.get("ground_truth")
@@ -200,6 +200,7 @@ def _variant_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "elapsed_seconds": round(sum(float(item["elapsed_seconds"]) for item in records), 6),
         "input_tokens": sum(int(item["input_tokens"]) for item in records if item.get("input_tokens") is not None),
         "output_tokens": sum(int(item["output_tokens"]) for item in records if item.get("output_tokens") is not None),
+        "token_unavailable_runs": sum(int(item.get("input_tokens") is None or item.get("output_tokens") is None) for item in records),
         "total_known_cost_usd": total_known_cost,
         "cost_unavailable_runs": unavailable,
         "cost_per_success_usd": cost_per_success,

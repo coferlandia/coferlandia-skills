@@ -63,6 +63,7 @@ class AgenticEvaluationHarnessTests(unittest.TestCase):
             fixture = HARNESS_DIR / case["fixture"]
             self.assertTrue((fixture / "TASK.md").is_file())
             self.assertTrue((fixture / "ground-truth.json").is_file())
+            self.assertTrue((fixture / "verify.py").is_file())
             self.assertTrue((fixture / "repo").is_dir())
 
     def test_pair_plan_changes_only_variant_and_skills_sha(self) -> None:
@@ -168,6 +169,10 @@ class AgenticEvaluationHarnessTests(unittest.TestCase):
         report = harness.score_observations(records)
         self.assertEqual(report["variants"]["baseline"]["cost_unavailable_runs"], 1)
         self.assertIsNone(report["variants"]["candidate"]["cost_per_success_usd"])
+        records = self.sample_pair()
+        records[0]["input_tokens"] = None
+        report = harness.score_observations(records)
+        self.assertEqual(report["variants"]["baseline"]["token_unavailable_runs"], 1)
 
     def test_score_requires_independent_evidence(self) -> None:
         harness = load_harness()
