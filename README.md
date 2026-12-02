@@ -166,7 +166,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.27.1 — 2026-12-01**
+**v2.27.2 — 2026-12-02**
+
+| Changed skill | Version | Main change |
+|---|---:|---|
+| project-orchestrator | 2.9 | Makes Codex result transport compatible with current strict Structured Outputs without changing the historical internal result contract. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

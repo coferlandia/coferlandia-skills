@@ -15,7 +15,7 @@ from .external_recommendations import dedupe_external_recommendations
 from .git_service import GitService
 from .integration_gates import validate_integration_config
 from .materialization import materialize_github_epic
-from .providers import ProcessRequest, extract_agent_result, provider
+from .providers import ProcessRequest, extract_agent_result, normalize_codex_transport_result, provider
 from .state import RunStore, TERMINAL, atomic_json
 from .work_items import direct_plan_manifest, load_manifest, next_ready_task, record_commit, requirements_for_task, task_by_id
 
@@ -548,7 +548,10 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
             last_message_path = prompt_file.with_suffix(".last.md")
             last_message = last_message_path.read_text(encoding="utf-8") if last_message_path.exists() else None
             try:
-                result = normalize_provider_result(role, extract_agent_result(execution.events, last_message))
+                raw_result = extract_agent_result(execution.events, last_message)
+                if client == "codex":
+                    raw_result = normalize_codex_transport_result(raw_result, schema)
+                result = normalize_provider_result(role, raw_result)
                 result["protocol_version"] = "1.0"
                 result["run_id"] = state["run_id"]
                 result["phase_id"] = work_item_id

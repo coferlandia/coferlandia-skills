@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.8"
+  version: "2.9"
   category: ops
   status: active
-  tested: "2026-11-29 - Fail-closed provider/result evidence, verifier recovery, deterministic validation, exact review identity, and post-fix revalidation covered across repository CI."
+  tested: "2026-12-02 - Codex strict Structured Outputs transport derivation, historical schema preservation, optional-null normalization, and OpenCode non-regression covered across repository CI."
 ---
 
 ## Context
@@ -25,6 +25,16 @@ and cleanup. Semantic models provide coding, completion verification, review, an
 they never own controller state or Git lifecycle.
 
 Reuse `software-development` role contracts rather than duplicating their semantic responsibilities.
+
+### Provider result transport
+
+Codex execution derives a strict Structured Outputs transport schema from the existing role-result
+contract for each attempt. The transport closes every object, requires every transported property,
+provides bounded item contracts for historically open result arrays, and represents historically
+optional properties as nullable. Transport-only nulls are removed before the unchanged historical
+schema and semantic validators run, so the persisted result contract remains the validation
+authority. OpenCode keeps its native result transport. Unknown open Codex arrays fail closed until
+the controller defines their bounded transport shape.
 
 ### Contract coverage
 
