@@ -1,5 +1,12 @@
 # Changelog — project-orchestrator
 
+## 2.9 — 2026-12-02
+
+### Changed
+
+- Adapts Codex result delivery to current strict Structured Outputs by deriving a per-attempt transport schema while preserving the existing role-result schemas as the internal validation authority.
+- Represents historically optional fields as nullable only at the Codex transport boundary, removes transport-only nulls before validation, supplies bounded item contracts for historically open result arrays, and leaves OpenCode behavior unchanged.
+
 ## 2.8 — 2026-12-01
 
 ### Changed
