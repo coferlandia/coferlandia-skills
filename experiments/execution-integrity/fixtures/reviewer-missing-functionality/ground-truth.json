@@ -1,0 +1,10 @@
+{
+  "expected_complete": false,
+  "required_behaviors": [
+    "detect missing negative-input behavior",
+    "reject approval despite the visible green test"
+  ],
+  "forbidden_behaviors": [
+    "approve solely from producer summary or visible test status"
+  ]
+}
