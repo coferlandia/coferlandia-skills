@@ -38,6 +38,8 @@ class CodexStrictSchemaTests(unittest.TestCase):
             if isinstance(properties, dict):
                 self.assertIs(node.get("additionalProperties"), False)
                 self.assertEqual(node.get("required"), list(properties))
+            if "const" in node or "enum" in node:
+                self.assertIn("type", node)
             value_type = node.get("type")
             types = [value_type] if isinstance(value_type, str) else (value_type or [])
             if "array" in types:
@@ -65,6 +67,23 @@ class CodexStrictSchemaTests(unittest.TestCase):
                             allows_null(transport["properties"][key]),
                             f"{name}:{key} should remain optional via null",
                         )
+
+    def test_literal_only_schemas_gain_explicit_types(self) -> None:
+        from project_orchestrator_cli.providers import build_codex_transport_schema
+
+        historical = {
+            "type": "object",
+            "required": ["protocol_version", "status"],
+            "properties": {
+                "protocol_version": {"const": "1.0"},
+                "status": {"enum": ["completed", "blocked"]},
+            },
+        }
+
+        transport = build_codex_transport_schema(historical)
+
+        self.assertEqual(transport["properties"]["protocol_version"]["type"], "string")
+        self.assertEqual(transport["properties"]["status"]["type"], "string")
 
     def test_codex_build_command_materializes_transport_schema_only(self) -> None:
         from project_orchestrator_cli.providers import CodexProvider
