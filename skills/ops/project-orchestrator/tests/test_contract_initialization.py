@@ -145,7 +145,27 @@ class ContractInitializationTests(unittest.TestCase):
     def test_github_to_local_includes_canonical_analysis_and_freezes_snapshot(self) -> None:
         repo = Path(tempfile.mkdtemp())
         service = FakeGitHub()
-        service.comments_by_issue[1] = [{"id": 9, "body": f"{ANALYSIS_MARKER}\n\n# Findings"}]
+        coverage = {
+            "version": 1,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "source": "Implement the task contract.",
+                    "disposition": "assigned",
+                    "tasks": ["TASK-2"],
+                }
+            ],
+        }
+        service.comments_by_issue[1] = [{
+            "id": 9,
+            "body": (
+                f"{ANALYSIS_MARKER}\n\n# Findings\n\n"
+                "<!-- coferlandia-contract-coverage:v1 -->\n"
+                + ("`" * 3) + "json\n"
+                + json.dumps(coverage)
+                + "\n" + ("`" * 3)
+            ),
+        }]
         manifest = materialize_github_epic(repo, "#1", service)
         self.assertTrue((repo / ".agent/work-items/epic-1/ANALYSIS.md").is_file())
         self.assertEqual(manifest["source"]["origin"], "github")

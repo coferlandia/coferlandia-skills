@@ -77,18 +77,22 @@ def _canonical_analysis(comments: list[dict[str, Any]]) -> tuple[str, Any] | Non
 def _contract_coverage_from_analysis(text: str) -> dict[str, Any]:
     if CONTRACT_COVERAGE_MARKER not in text:
         raise ValidationError("Analyst task-execution analysis is missing contract coverage")
-    tail = text.split(CONTRACT_COVERAGE_MARKER, 1)[1]
-    match = re.search(r"(?s)^[\\s\\r\\n]*```json\\s*(\\{.*?\\})\\s*```", tail)
-    if not match:
+    tail = text.split(CONTRACT_COVERAGE_MARKER, 1)[1].lstrip()
+    fence = "```"
+    if not tail.startswith(fence + "json"):
         raise ValidationError("contract coverage marker must be followed by one JSON object")
+    body = tail[len(fence + "json"):].lstrip("\r\n")
+    end = body.find(fence)
+    if end < 0:
+        raise ValidationError("contract coverage JSON fence is not closed")
+    payload = body[:end].strip()
     try:
-        value = json.loads(match.group(1))
+        value = json.loads(payload)
     except json.JSONDecodeError as exc:
         raise ValidationError(f"invalid contract coverage JSON: {exc}") from exc
     if not isinstance(value, dict):
         raise ValidationError("contract coverage must be a JSON object")
     return value
-
 
 def _frontmatter(meta: dict[str, Any]) -> str:
     lines = ["---"]

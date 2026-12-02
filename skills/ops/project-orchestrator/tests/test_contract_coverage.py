@@ -159,9 +159,9 @@ class ContractCoverageTests(unittest.TestCase):
         analysis = (
             "# Analysis\n\n## Traceability\n\n"
             + CONTRACT_COVERAGE_MARKER
-            + "\n\`\`\`json\n"
+            + "\n" + ("`" * 3) + "json\n"
             + json.dumps(coverage)
-            + "\n\`\`\`\n"
+            + "\n" + ("`" * 3) + "\n"
         )
         self.assertEqual(_contract_coverage_from_analysis(analysis), coverage)
 
