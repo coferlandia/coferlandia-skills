@@ -38,6 +38,10 @@ class CodexStrictSchemaTests(unittest.TestCase):
             if isinstance(properties, dict):
                 self.assertIs(node.get("additionalProperties"), False)
                 self.assertEqual(node.get("required"), list(properties))
+            value_type = node.get("type")
+            types = [value_type] if isinstance(value_type, str) else (value_type or [])
+            if "array" in types:
+                self.assertIn("items", node)
             for value in node.values():
                 self.assert_strict_objects(value)
         elif isinstance(node, list):
