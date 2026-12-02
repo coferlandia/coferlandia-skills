@@ -10,7 +10,7 @@ from typing import Any
 
 from .contracts import ValidationError
 from .github_service import GitHubService, IssueRef
-from .materialization import ANALYSIS_MARKER, now
+from .materialization import ANALYSIS_MARKER, analysis_with_contract_coverage, now
 from .work_items import direct_plan_manifest, parse_execution_strategy, sha256_text, validate_manifest
 
 CONTRACT_MARKER_PREFIX = "coferlandia-contract-id"
@@ -283,7 +283,11 @@ def initialize_local_manifest(
     analysis_created = False
     if local["analysis_text"] is not None:
         before = service.existing_comment_with_marker(epic_ref, ANALYSIS_MARKER)
-        service.ensure_issue_comment(epic_ref, ANALYSIS_MARKER, str(local["analysis_text"]).strip())
+        analysis_body = analysis_with_contract_coverage(
+            str(local["analysis_text"]).strip(),
+            manifest.get("contract_coverage") if manifest.get("execution_mode") == "task-execution" else None,
+        )
+        service.ensure_issue_comment(epic_ref, ANALYSIS_MARKER, analysis_body)
         analysis_created = before is None
 
     created_tasks: list[int] = []

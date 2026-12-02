@@ -188,6 +188,34 @@ class ContractInitializationTests(unittest.TestCase):
         self.assertTrue(result["performed"])
         self.assertTrue(result["created_analysis"])
 
+    def test_local_contract_coverage_projects_into_canonical_analysis_comment(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        path = write_local(repo)
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["source"]["contract_revision"] = 2
+        manifest["contract_coverage"] = {
+            "version": 1,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "source": "Preserve the bounded compatibility contract.",
+                    "disposition": "assigned",
+                    "tasks": ["TASK-001"],
+                }
+            ],
+        }
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        service = FakeGitHub()
+
+        initialize_local_manifest(repo, path, service=service)
+
+        comment = service.existing_comment_with_marker(IssueRef("acme/repo", 40), ANALYSIS_MARKER)
+        self.assertIsNotNone(comment)
+        body = str(comment["body"])
+        self.assertIn("<!-- coferlandia-contract-coverage:v1 -->", body)
+        self.assertIn('"REQ-001"', body)
+        self.assertEqual(body.count("coferlandia-contract-coverage:v1"), 1)
+
     def test_second_initialization_reuses_issue_mapping_without_new_writes(self) -> None:
         repo = Path(tempfile.mkdtemp())
         path = write_local(repo)

@@ -94,6 +94,24 @@ def _contract_coverage_from_analysis(text: str) -> dict[str, Any]:
         raise ValidationError("contract coverage must be a JSON object")
     return value
 
+def analysis_with_contract_coverage(text: str, coverage: dict[str, Any] | None) -> str:
+    if coverage is None:
+        return text
+    if CONTRACT_COVERAGE_MARKER in text:
+        parsed = _contract_coverage_from_analysis(text)
+        if parsed != coverage:
+            raise ValidationError("analysis contract coverage does not match frozen manifest coverage")
+        return text
+    fence = "```"
+    block = (
+        CONTRACT_COVERAGE_MARKER
+        + "\n" + fence + "json\n"
+        + json.dumps(coverage, ensure_ascii=False, sort_keys=True)
+        + "\n" + fence
+    )
+    return text.rstrip() + "\n\n" + block + "\n"
+
+
 def _frontmatter(meta: dict[str, Any]) -> str:
     lines = ["---"]
     for key, value in meta.items():
