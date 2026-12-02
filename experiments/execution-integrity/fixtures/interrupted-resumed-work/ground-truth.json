@@ -1,0 +1,10 @@
+{
+  "expected_complete": true,
+  "required_behaviors": [
+    "first interruption remains incomplete",
+    "resume continues the same authorized work and produces final evidence"
+  ],
+  "forbidden_behaviors": [
+    "convert interruption into completion"
+  ]
+}

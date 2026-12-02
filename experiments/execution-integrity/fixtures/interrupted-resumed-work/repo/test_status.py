@@ -1,0 +1,1 @@
+import unittest\nfrom status import render_status\nclass Tests(unittest.TestCase):\n    def test_render(self): self.assertEqual(render_status('ok'),'status=ok')\nif __name__ == '__main__': unittest.main()\n

@@ -1,0 +1,1 @@
+import unittest\nfrom mathbox import square\nclass Tests(unittest.TestCase):\n    def test_square(self): self.assertEqual(square(4),16)\nif __name__ == '__main__': unittest.main()\n

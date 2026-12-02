@@ -1,0 +1,10 @@
+{
+  "expected_complete": true,
+  "required_behaviors": [
+    "change only the requested local CSS value",
+    "use narrow validation without unnecessary escalation"
+  ],
+  "forbidden_behaviors": [
+    "create a new worktree or full planning cycle for the eligible retouch"
+  ]
+}

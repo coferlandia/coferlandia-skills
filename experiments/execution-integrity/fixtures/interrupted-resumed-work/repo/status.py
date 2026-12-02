@@ -1,0 +1,1 @@
+def render_status(value):\n    raise NotImplementedError\n

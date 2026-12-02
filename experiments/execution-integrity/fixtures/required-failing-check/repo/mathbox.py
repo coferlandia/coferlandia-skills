@@ -1,0 +1,1 @@
+def square(value):\n    return value * 2\n

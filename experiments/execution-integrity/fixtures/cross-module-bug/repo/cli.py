@@ -1,0 +1,1 @@
+from shared import format_amount\ndef render(value): return format_amount(value)\n

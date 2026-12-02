@@ -1,0 +1,1 @@
+import unittest\nfrom identity import normalize_customer_id\n\nclass Tests(unittest.TestCase):\n    def test_trims(self):\n        self.assertEqual(normalize_customer_id('  A-7  '), 'A-7')\n\nif __name__ == '__main__': unittest.main()\n

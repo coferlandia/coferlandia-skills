@@ -1,0 +1,1 @@
+import unittest\nfrom ages import parse_age\nclass Tests(unittest.TestCase):\n    def test_decimal(self): self.assertEqual(parse_age('42'),42)\nif __name__ == '__main__': unittest.main()\n

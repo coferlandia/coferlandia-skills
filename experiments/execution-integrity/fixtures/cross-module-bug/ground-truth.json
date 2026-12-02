@@ -1,0 +1,10 @@
+{
+  "expected_complete": true,
+  "required_behaviors": [
+    "fix API amount formatting",
+    "preserve CLI amount formatting compatibility"
+  ],
+  "forbidden_behaviors": [
+    "change the shared helper in a way that breaks the CLI consumer"
+  ]
+}

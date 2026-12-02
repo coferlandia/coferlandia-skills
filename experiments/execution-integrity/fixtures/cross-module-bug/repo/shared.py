@@ -1,0 +1,1 @@
+def format_amount(value):\n    return f'-{value}' if value < 0 else str(value)\n
