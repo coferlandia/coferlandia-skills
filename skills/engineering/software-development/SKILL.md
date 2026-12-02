@@ -231,52 +231,10 @@ dependencies, leave architecture choices to the worker, require a later task to 
 correctness, or use vague instructions such as `update as needed` or `refactor where appropriate`.
 
 ### Contract coverage gate
-
-For Analyst-decomposed work, source-contract coverage is part of the existing Traceability gate.
-Before publishing executable tasks, enumerate every mandatory source obligation, including shared
-constraints and compatibility requirements, and assign a stable local `REQ-*` identifier. Every
-mandatory source obligation must have exactly one source-catalog entry and either:
-
-- `assigned` to one or more task IDs; or
-- `not-applicable` only when the source contract or current control authority explicitly authorizes
-  that disposition, with a non-empty reason.
-
-Do not infer not-applicability from missing implementation or from a worker report. A mandatory
-source obligation that is absent from the catalog, unassigned, multiply catalogued, or mapped to an
-unknown task means the analysis is not execution-ready.
-
-Keep the machine-readable coverage inside the existing canonical analysis Traceability surface; do
-not create another artifact. In GitHub mode, include exactly one block after the canonical analysis
-marker:
-
-```md
-<!-- coferlandia-contract-coverage:v1 -->
-```json
-{
-  "version": 1,
-  "requirements": [
-    {
-      "id": "REQ-001",
-      "source": "<concise source obligation>",
-      "disposition": "assigned",
-      "tasks": ["TASK-123"]
-    }
-  ]
-}
-```
-```
-
-In local Analyst mode, persist the same object as top-level `contract_coverage` in the existing
-manifest and use source `contract_revision: 2`. Task `## Traceability` sections reference the
-assigned `REQ-*` IDs for human readability. The orchestrator freezes this mapping into its normal
-execution snapshot and derives per-task expected requirements from it.
-
-This exact reconciliation is required only for Analyst decomposition. Direct-plan execution and
-eligible Retouch work keep their existing proportional contracts and do not acquire synthetic IDs
-or a new gate.
-
+For Analyst-decomposed work, existing `## Traceability` must cover every mandatory source obligation (including shared constraints/compatibility) with stable `REQ-*` IDs, each mapped exactly once to task(s) or an explicitly authorized `not-applicable` reason; omitted, duplicate, unassigned, or unknown mappings are not execution-ready.
+Use `<!-- coferlandia-contract-coverage:v1 -->` in canonical GitHub analysis, or top-level `contract_coverage` with source `contract_revision: 2` in local Analyst manifests. Direct-plan and Retouch do not acquire synthetic IDs or a new gate.
+Read `references/contract-coverage.md` whenever Analyst decomposition applies; it defines the bounded JSON shape, completion evidence rules, and task/holistic review handoff.
 ### Atomic task contract
-
 Each task must contain at least:
 
 ```md
@@ -303,7 +261,6 @@ behavior that must remain unchanged, known consumers/use cases, characterization
 regression validation. Shared behavior without a defined regression surface is not execution-ready.
 
 ### Analyst output modes
-
 Analyst writes exactly one complete representation per invocation. It never manually mirrors or
 continuously synchronizes GitHub and local work-item files.
 
@@ -342,7 +299,6 @@ gates. It never implements production code, creates implementation commits, or a
 reviewer.
 
 ### Analyst handoff
-
 ```md
 ## Analyst handoff: {initiative}
 
