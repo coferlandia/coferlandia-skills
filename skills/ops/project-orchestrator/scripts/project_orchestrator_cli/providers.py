@@ -136,7 +136,11 @@ def build_codex_transport_schema(schema: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(value, dict):
             return value
 
-        result = {key: visit(item) for key, item in value.items()}
+        result = {
+            key: visit(item)
+            for key, item in value.items()
+            if key != "properties"
+        }
 
         value_type = value.get("type")
         types = [value_type] if isinstance(value_type, str) else (value_type or [])
