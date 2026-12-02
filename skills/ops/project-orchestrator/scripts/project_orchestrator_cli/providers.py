@@ -109,6 +109,40 @@ _CODEX_ARRAY_ITEM_SCHEMAS: dict[str, dict[str, Any]] = {
 }
 
 
+def _json_schema_type(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, dict):
+        return "object"
+    raise ValidationError(f"unsupported JSON Schema literal type: {type(value).__name__}")
+
+
+def _infer_literal_schema_type(schema: dict[str, Any]) -> str | list[str] | None:
+    if "type" in schema:
+        return schema["type"]
+    if "const" in schema:
+        return _json_schema_type(schema["const"])
+    enum = schema.get("enum")
+    if isinstance(enum, list) and enum:
+        types: list[str] = []
+        for item in enum:
+            item_type = _json_schema_type(item)
+            if item_type not in types:
+                types.append(item_type)
+        return types[0] if len(types) == 1 else types
+    return None
+
+
 def _nullable_schema(schema: dict[str, Any]) -> dict[str, Any]:
     result = json.loads(json.dumps(schema))
     value_type = result.get("type")
@@ -142,7 +176,9 @@ def build_codex_transport_schema(schema: dict[str, Any]) -> dict[str, Any]:
             if key != "properties"
         }
 
-        value_type = value.get("type")
+        value_type = _infer_literal_schema_type(value)
+        if "type" not in result and value_type is not None:
+            result["type"] = value_type
         types = [value_type] if isinstance(value_type, str) else (value_type or [])
         if "array" in types:
             if "items" in value:
