@@ -123,6 +123,18 @@ class ContractCoverageTests(unittest.TestCase):
         )
         self.assertTrue(any("evidence" in item for item in errors), errors)
 
+        result["requirement_completion"] = [
+            {"criterion": "REQ-001", "status": "satisfied", "evidence": ["test:a"]},
+            {"criterion": "REQ-999", "status": "satisfied", "evidence": ["test:invented"]},
+        ]
+        errors = _role_result_errors(
+            "completion-verifier",
+            result,
+            expected_requirements=expected,
+        )
+        self.assertTrue(any("unknown" in item for item in errors), errors)
+        self.assertTrue(any("missing" in item for item in errors), errors)
+
     def test_completion_result_accepts_exact_satisfied_contract(self) -> None:
         from project_orchestrator_cli.engine import _role_result_errors
 
@@ -204,6 +216,7 @@ class ContractCoverageTests(unittest.TestCase):
         self.assertIn("coferlandia-contract-coverage:v1", skill)
         self.assertIn("mandatory source obligation", skill.lower())
         self.assertIn("analyst-contract-coverage", cases)
+        self.assertIn("reviewer-contract-coverage-evidence", cases)
 
 
 if __name__ == "__main__":
