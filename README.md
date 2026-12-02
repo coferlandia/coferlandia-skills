@@ -166,7 +166,12 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.26.2 — 2026-11-30**
+**v2.27.0 — 2026-12-01**
+
+| Changed skill | Version | Main change |
+|---|---:|---|
+| software-development | 4.12 | Makes complete mandatory source-obligation coverage part of Analyst Traceability before task execution. |
+| project-orchestrator | 2.8 | Freezes contract coverage, reconciles exact completion evidence, and exposes shared requirements to independent review. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

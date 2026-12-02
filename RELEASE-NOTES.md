@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## v2.27.0 (2026-12-01)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.11 | 4.12 | Makes complete mandatory source-obligation coverage part of Analyst Traceability before task execution. |
+| project-orchestrator | 2.7 | 2.8 | Freezes contract coverage, reconciles exact completion evidence, and exposes shared requirements to independent review. |
+
+### Repository and protocol
+
+- Adds bounded `REQ-*` contract coverage for Analyst-decomposed work using the existing canonical analysis/manifest surfaces rather than a new artifact or lifecycle gate.
+- Rejects duplicate/unknown/unassigned coverage mappings and completion reports that omit, invent, duplicate or fail to evidence assigned mandatory requirements.
+- Gives task review the assigned requirement set and holistic review the full cross-task coverage, including explicitly authorized not-applicable dispositions.
+- Preserves direct-plan, Retouch, two-gate/one-loop, Git authority, #86 external specialist, #107 closeout and #117 fail-closed semantics.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.26.2 to v2.27.0 for the additive execution-integrity contract capability.
+
+### Migration or compatibility
+
+- New GitHub Analyst materialization requires the canonical contract-coverage marker; pre-v2.27 GitHub analyses without it must be refreshed before creating a new frozen snapshot. Already materialized snapshots are unaffected.
+- New local Analyst manifests use contract revision 2; legacy revision-1 local task-execution snapshots remain readable. Direct-plan and Retouch contracts require no migration.
+
 ## v2.26.2 (2026-11-30)
 
 ### Chat prompts

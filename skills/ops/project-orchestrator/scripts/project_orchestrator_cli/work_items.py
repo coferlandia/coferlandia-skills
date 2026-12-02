@@ -18,6 +18,7 @@ ARCHITECTURE_GATE_FIELD_RE = re.compile(
 )
 ARCHITECTURE_GATE_MODES = {"the-architect", "none"}
 ARCHITECTURE_GATE_STATUSES = {"required", "passed", "blocked", "not-required"}
+REQUIREMENT_ID_RE = re.compile(r"^REQ-[A-Z0-9][A-Z0-9._-]*$")
 
 
 def sha256_text(text: str) -> str:
@@ -274,6 +275,22 @@ def validate_manifest(value: dict[str, Any]) -> dict[str, Any]:
         task.setdefault("contract_revision", 1)
 
     id_set = set(ids)
+    coverage = value.get("contract_coverage")
+    coverage_required = (
+        mode == "task-execution"
+        and int(source.get("contract_revision") or 1) >= 2
+    )
+    if coverage_required and coverage is None:
+        raise ValidationError("task-execution contract revision 2 requires contract coverage")
+    if coverage is not None:
+        value["contract_coverage"] = _validate_contract_coverage(coverage, id_set)
+    for task in tasks:
+        task["requirement_ids"] = sorted(
+            item["id"]
+            for item in value.get("contract_coverage", {}).get("requirements", [])
+            if item.get("disposition") == "assigned" and task["id"] in item.get("tasks", [])
+        )
+
     for task in tasks:
         task_id = task["id"]
         deps = task.get("depends_on") or []
@@ -290,6 +307,74 @@ def validate_manifest(value: dict[str, Any]) -> dict[str, Any]:
     value.setdefault("final_pr", None)
     value.setdefault("squash_sha", None)
     return value
+
+
+def _validate_contract_coverage(value: Any, task_ids: set[str]) -> dict[str, Any]:
+    if not isinstance(value, dict) or value.get("version") != 1:
+        raise ValidationError("contract coverage requires version 1")
+    requirements = value.get("requirements")
+    if not isinstance(requirements, list) or not requirements:
+        raise ValidationError("contract coverage requires at least one mandatory requirement")
+
+    seen: set[str] = set()
+    normalized: list[dict[str, Any]] = []
+    for raw in requirements:
+        if not isinstance(raw, dict):
+            raise ValidationError("contract coverage requirements must be objects")
+        requirement_id = str(raw.get("id") or "").strip()
+        if not REQUIREMENT_ID_RE.fullmatch(requirement_id):
+            raise ValidationError(f"invalid requirement id: {requirement_id or '<missing>'}")
+        if requirement_id in seen:
+            raise ValidationError(f"duplicate requirement id: {requirement_id}")
+        seen.add(requirement_id)
+
+        source = str(raw.get("source") or "").strip()
+        if not source:
+            raise ValidationError(f"requirement {requirement_id} requires source text")
+        disposition = str(raw.get("disposition") or "").strip().lower()
+        if disposition not in {"assigned", "not-applicable"}:
+            raise ValidationError(f"requirement {requirement_id} has unsupported disposition: {disposition or '<missing>'}")
+        tasks = raw.get("tasks", [])
+        if not isinstance(tasks, list) or any(not isinstance(item, str) or not item.strip() for item in tasks):
+            raise ValidationError(f"requirement {requirement_id} tasks must be an array of task IDs")
+        tasks = [item.strip() for item in tasks]
+        if len(tasks) != len(set(tasks)):
+            raise ValidationError(f"requirement {requirement_id} has duplicate task assignments")
+        unknown = sorted(set(tasks) - task_ids)
+        if unknown:
+            raise ValidationError(f"requirement {requirement_id} references unknown task: {', '.join(unknown)}")
+
+        item = {"id": requirement_id, "source": source, "disposition": disposition, "tasks": tasks}
+        if disposition == "assigned":
+            if not tasks:
+                raise ValidationError(f"requirement {requirement_id} is assigned but has no task")
+        else:
+            reason = str(raw.get("reason") or "").strip()
+            if tasks:
+                raise ValidationError(f"not-applicable requirement {requirement_id} cannot be assigned to tasks")
+            if not reason:
+                raise ValidationError(f"not-applicable requirement {requirement_id} lacks authorized reason")
+            item["reason"] = reason
+        normalized.append(item)
+    return {"version": 1, "requirements": normalized}
+
+
+def requirements_for_task(manifest: dict[str, Any], task_id: str, *, holistic: bool = False) -> list[dict[str, Any]]:
+    coverage = manifest.get("contract_coverage")
+    if not isinstance(coverage, dict):
+        return []
+    requirements = coverage.get("requirements")
+    if not isinstance(requirements, list):
+        return []
+    if holistic:
+        return [dict(item) for item in requirements if isinstance(item, dict)]
+    return [
+        dict(item)
+        for item in requirements
+        if isinstance(item, dict)
+        and item.get("disposition") == "assigned"
+        and task_id in (item.get("tasks") or [])
+    ]
 
 
 def topological_order(tasks: list[dict[str, Any]]) -> list[str]:

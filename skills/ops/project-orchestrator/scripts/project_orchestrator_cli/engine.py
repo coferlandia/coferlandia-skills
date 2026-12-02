@@ -17,7 +17,7 @@ from .integration_gates import validate_integration_config
 from .materialization import materialize_github_epic
 from .providers import ProcessRequest, extract_agent_result, provider
 from .state import RunStore, TERMINAL, atomic_json
-from .work_items import direct_plan_manifest, load_manifest, next_ready_task, record_commit, task_by_id
+from .work_items import direct_plan_manifest, load_manifest, next_ready_task, record_commit, requirements_for_task, task_by_id
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "version": 2,
@@ -363,6 +363,7 @@ def _role_result_errors(
     *,
     candidate_commit: str | None = None,
     base_commit: str | None = None,
+    expected_requirements: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     errors: list[str] = []
     status = str(result.get("status", "")).strip().lower()
@@ -392,7 +393,8 @@ def _role_result_errors(
     }
     not_applicable_statuses = {"n/a", "na", "not-applicable", "not_applicable"}
     if role == "completion-verifier":
-        for requirement in result.get("requirement_completion", []):
+        completion = result.get("requirement_completion", [])
+        for requirement in completion:
             if not isinstance(requirement, dict):
                 continue
             requirement_status = str(requirement.get("status", "")).strip().lower()
@@ -400,6 +402,37 @@ def _role_result_errors(
                 errors.append("completed result reports an incomplete requirement")
             if requirement_status in not_applicable_statuses and not str(requirement.get("reason", "")).strip():
                 errors.append("not-applicable requirement lacks justification")
+
+        if expected_requirements is not None:
+            expected_ids = {str(item.get("id")) for item in expected_requirements}
+            reported_ids = [
+                str(item.get("criterion") or "").strip()
+                for item in completion
+                if isinstance(item, dict)
+            ]
+            seen_ids = {item for item in reported_ids if item}
+            if len(reported_ids) != len(set(reported_ids)):
+                errors.append("requirement completion contains duplicate criterion IDs")
+            missing = sorted(expected_ids - seen_ids)
+            unknown = sorted(seen_ids - expected_ids)
+            if missing:
+                errors.append("requirement completion is missing mandatory criteria: " + ", ".join(missing))
+            if unknown:
+                errors.append("requirement completion reports unknown criteria: " + ", ".join(unknown))
+            satisfied_statuses = {"satisfied", "completed", "verified", "pass", "passed", "success"}
+            for requirement in completion:
+                if not isinstance(requirement, dict):
+                    errors.append("requirement completion entries must be objects")
+                    continue
+                criterion = str(requirement.get("criterion") or "").strip()
+                if criterion not in expected_ids:
+                    continue
+                status_value = str(requirement.get("status") or "").strip().lower()
+                if status_value not in satisfied_statuses:
+                    errors.append(f"mandatory requirement {criterion} is not satisfied")
+                evidence = requirement.get("evidence")
+                if not isinstance(evidence, list) or not evidence or any(not str(item).strip() for item in evidence):
+                    errors.append(f"mandatory requirement {criterion} lacks relevant evidence")
 
     for test in result.get("tests", []):
         if not isinstance(test, dict):
@@ -529,6 +562,11 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
                     result,
                     candidate_commit=candidate if role == "code-reviewer" else None,
                     base_commit=state["resources"].get("epic_base_commit") if role == "code-reviewer" else None,
+                    expected_requirements=(
+                        requirements_for_task(state["manifest"], work_item_id)
+                        if role == "completion-verifier" and state["manifest"].get("contract_coverage") is not None
+                        else None
+                    ),
                 )
                 if semantic_errors:
                     raise ValidationError("; ".join(semantic_errors))
@@ -572,6 +610,8 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
 
 def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str, worktree: Path, candidate: str | None = None, findings: list[Any] | None = None, *, holistic: bool = False) -> str:
     manifest = state["manifest"]
+    coverage = requirements_for_task(manifest, work_item["id"], holistic=holistic)
+    coverage_text = json.dumps(coverage, ensure_ascii=False, sort_keys=True)
     return (
         f"You are the {role} in project-orchestrator v2.\n"
         f"Use exactly this worktree: {worktree}\n"
@@ -583,6 +623,7 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
         f"Holistic Epic review: {'yes' if holistic else 'no'}\n"
         f"Candidate: {candidate or 'none'}\n"
         f"Findings: {json.dumps(findings or [])}\n"
+        f"Contract coverage: {coverage_text}\n"
         "Read the complete assigned contract and only the bounded repository/dependency context needed to execute/verify it. "
         "Execution integrity: finish every authorized and feasible obligation before reporting completion. An interruption, "
         "unavailable dependency, unmet criterion, unresolved blocker, material deviation, or applicable required check not run/passed is "
@@ -591,7 +632,9 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
         "evidence not actually produced. When the role may change implementation, correct in-scope defects and applicable failure "
         "paths without duplicate approval; escalate reserved scope, architecture, public/shared contract, compatibility, destructive, "
         "or dependency decisions. Reviewers remain read-only and audit contract-to-code, code-to-contract, and evidence-to-claims, "
-        "including omissions. Use risk-proportionate correctness: no placeholders, weakened tests, or skipped applicable failure paths. "
+        "including omissions. When Contract coverage is non-empty, verify requirement evidence against the actual candidate rather than trusting references, "
+        "and for holistic review reconcile shared/cross-task requirements plus authorized not-applicable dispositions. "
+        "Use risk-proportionate correctness: no placeholders, weakened tests, or skipped applicable failure paths. "
         "Do not browse GitHub or redesign the contract. If a relevant external specialist is unavailable, "
         "report it in external_skill_recommendations with provider_id, skill_id, level, and reason; optional "
         "capabilities remain silent. The controller deduplicates recommendations across the run. "

@@ -14,6 +14,7 @@ from .github_service import GitHubService
 from .work_items import execution_mode_from_strategy, parse_execution_strategy, sha256_text, validate_architecture_gate, validate_manifest
 
 ANALYSIS_MARKER = "<!-- coferlandia-analysis-contract -->"
+CONTRACT_COVERAGE_MARKER = "<!-- coferlandia-contract-coverage:v1 -->"
 FRONTMATTER_REV_RE = re.compile(r"(?mi)^\s*Contract revision\s*:\s*(\d+)\s*$")
 HEADING_RE_TEMPLATE = r"(?ms)^##\s+{heading}\s*$\n(?P<body>.*?)(?=^##\s+|\Z)"
 
@@ -73,6 +74,47 @@ def _canonical_analysis(comments: list[dict[str, Any]]) -> tuple[str, Any] | Non
     return None
 
 
+def _contract_coverage_from_analysis(text: str) -> dict[str, Any]:
+    marker_count = text.count(CONTRACT_COVERAGE_MARKER)
+    if marker_count == 0:
+        raise ValidationError("Analyst task-execution analysis is missing contract coverage")
+    if marker_count != 1:
+        raise ValidationError("Analyst task-execution analysis must contain exactly one contract coverage marker")
+    tail = text.split(CONTRACT_COVERAGE_MARKER, 1)[1].lstrip()
+    fence = "```"
+    if not tail.startswith(fence + "json"):
+        raise ValidationError("contract coverage marker must be followed by one JSON object")
+    body = tail[len(fence + "json"):].lstrip("\r\n")
+    end = body.find(fence)
+    if end < 0:
+        raise ValidationError("contract coverage JSON fence is not closed")
+    payload = body[:end].strip()
+    try:
+        value = json.loads(payload)
+    except json.JSONDecodeError as exc:
+        raise ValidationError(f"invalid contract coverage JSON: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ValidationError("contract coverage must be a JSON object")
+    return value
+
+def analysis_with_contract_coverage(text: str, coverage: dict[str, Any] | None) -> str:
+    if coverage is None:
+        return text
+    if CONTRACT_COVERAGE_MARKER in text:
+        parsed = _contract_coverage_from_analysis(text)
+        if parsed != coverage:
+            raise ValidationError("analysis contract coverage does not match frozen manifest coverage")
+        return text
+    fence = "```"
+    block = (
+        CONTRACT_COVERAGE_MARKER
+        + "\n" + fence + "json\n"
+        + json.dumps(coverage, ensure_ascii=False, sort_keys=True)
+        + "\n" + fence
+    )
+    return text.rstrip() + "\n\n" + block + "\n"
+
+
 def _frontmatter(meta: dict[str, Any]) -> str:
     lines = ["---"]
     for key, value in meta.items():
@@ -124,9 +166,14 @@ def materialize_github_epic(repo: Path, raw_epic: str, service: GitHubService | 
     _atomic_text(epic_path, f"{_frontmatter(epic_meta)}\n\n# {epic.get('title', f'Epic #{ref.number}')}\n\n{epic_body.strip()}\n")
 
     analysis_row: dict[str, Any] | None = None
+    contract_coverage: dict[str, Any] | None = None
     analysis = _canonical_analysis(comments)
+    if mode == "task-execution" and analysis is None:
+        raise ValidationError(f"Epic {ref.repository}#{ref.number} requires canonical Analyst analysis with contract coverage")
     if analysis is not None:
         analysis_text, comment_id = analysis
+        if mode == "task-execution":
+            contract_coverage = _contract_coverage_from_analysis(analysis_text)
         analysis_path = root / "ANALYSIS.md"
         analysis_hash = sha256_text(analysis_text)
         analysis_meta = {
@@ -226,6 +273,8 @@ def materialize_github_epic(repo: Path, raw_epic: str, service: GitHubService | 
     }
     if analysis_row is not None:
         manifest_value["analysis"] = analysis_row
+    if contract_coverage is not None:
+        manifest_value["contract_coverage"] = contract_coverage
     manifest = validate_manifest(manifest_value)
     _atomic_text(root / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
     return manifest

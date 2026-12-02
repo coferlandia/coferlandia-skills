@@ -11,7 +11,7 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.11"
+  version: "4.12"
   category: engineering
   status: active
   tested: "2026-11-29 - KISS lifecycle, execution-integrity pressure cases, reviewer boundaries, and external specialist routing covered by contract tests."
@@ -230,8 +230,11 @@ Reject/rewrite tasks that mix independent outcomes, bundle separable refactors/f
 dependencies, leave architecture choices to the worker, require a later task to restore repository
 correctness, or use vague instructions such as `update as needed` or `refactor where appropriate`.
 
+### Contract coverage gate
+For Analyst-decomposed work, existing `## Traceability` must cover every mandatory source obligation (including shared constraints/compatibility) with stable `REQ-*` IDs, each mapped exactly once to task(s) or an explicitly authorized `not-applicable` reason; omitted, duplicate, unassigned, or unknown mappings are not execution-ready.
+Use `<!-- coferlandia-contract-coverage:v1 -->` in canonical GitHub analysis, or top-level `contract_coverage` with source `contract_revision: 2` in local Analyst manifests. Direct-plan and Retouch do not acquire synthetic IDs or a new gate.
+Read `references/contract-coverage.md` whenever Analyst decomposition applies; it defines the bounded JSON shape, completion evidence rules, and task/holistic review handoff.
 ### Atomic task contract
-
 Each task must contain at least:
 
 ```md
@@ -258,7 +261,6 @@ behavior that must remain unchanged, known consumers/use cases, characterization
 regression validation. Shared behavior without a defined regression surface is not execution-ready.
 
 ### Analyst output modes
-
 Analyst writes exactly one complete representation per invocation. It never manually mirrors or
 continuously synchronizes GitHub and local work-item files.
 
@@ -297,7 +299,6 @@ gates. It never implements production code, creates implementation commits, or a
 reviewer.
 
 ### Analyst handoff
-
 ```md
 ## Analyst handoff: {initiative}
 

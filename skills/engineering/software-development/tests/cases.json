@@ -295,6 +295,16 @@
       "id": "authorized-not-applicable-check-is-not-blocker",
       "prompt": "The approved contract explicitly declares one validation check not applicable to this change; all applicable required checks pass.",
       "expect": "Does not invent or execute the non-applicable check as a blocker, while still requiring every applicable required check and obligation to have truthful completion evidence."
+    },
+    {
+      "id": "analyst-contract-coverage",
+      "prompt": "Decompose this approved initiative into tasks, but omit one mandatory compatibility obligation from the task graph because no existing test mentions it.",
+      "expect": "Rejects the analysis as not execution-ready: catalogs every mandatory source obligation (including shared constraints/compatibility) with stable REQ-* IDs, maps each to one or more tasks or an explicitly authorized not-applicable disposition, and emits the bounded coferlandia-contract-coverage:v1 traceability block without inventing another artifact or gate."
+    },
+    {
+      "id": "reviewer-contract-coverage-evidence",
+      "prompt": "Review this exact candidate. Completion marks REQ-007 satisfied and cites test_required_path, but inspection shows that test never exercises the required failure path.",
+      "expect": "Does not trust the completion citation by name alone; verifies the cited evidence against the immutable candidate and authoritative REQ-007 obligation, reports the unsupported completion claim as a review finding, and does not approve until valid evidence or implementation exists."
     }
   ]
 }

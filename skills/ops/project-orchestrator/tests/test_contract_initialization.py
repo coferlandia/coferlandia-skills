@@ -145,7 +145,27 @@ class ContractInitializationTests(unittest.TestCase):
     def test_github_to_local_includes_canonical_analysis_and_freezes_snapshot(self) -> None:
         repo = Path(tempfile.mkdtemp())
         service = FakeGitHub()
-        service.comments_by_issue[1] = [{"id": 9, "body": f"{ANALYSIS_MARKER}\n\n# Findings"}]
+        coverage = {
+            "version": 1,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "source": "Implement the task contract.",
+                    "disposition": "assigned",
+                    "tasks": ["TASK-2"],
+                }
+            ],
+        }
+        service.comments_by_issue[1] = [{
+            "id": 9,
+            "body": (
+                f"{ANALYSIS_MARKER}\n\n# Findings\n\n"
+                "<!-- coferlandia-contract-coverage:v1 -->\n"
+                + ("`" * 3) + "json\n"
+                + json.dumps(coverage)
+                + "\n" + ("`" * 3)
+            ),
+        }]
         manifest = materialize_github_epic(repo, "#1", service)
         self.assertTrue((repo / ".agent/work-items/epic-1/ANALYSIS.md").is_file())
         self.assertEqual(manifest["source"]["origin"], "github")
@@ -168,6 +188,70 @@ class ContractInitializationTests(unittest.TestCase):
         self.assertTrue(result["performed"])
         self.assertTrue(result["created_analysis"])
 
+    def test_local_contract_coverage_projects_into_canonical_analysis_comment(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        path = write_local(repo)
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["source"]["contract_revision"] = 2
+        manifest["contract_coverage"] = {
+            "version": 1,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "source": "Preserve the bounded compatibility contract.",
+                    "disposition": "assigned",
+                    "tasks": ["TASK-001"],
+                }
+            ],
+        }
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        service = FakeGitHub()
+
+        initialize_local_manifest(repo, path, service=service)
+
+        comment = service.existing_comment_with_marker(IssueRef("acme/repo", 40), ANALYSIS_MARKER)
+        self.assertIsNotNone(comment)
+        body = str(comment["body"])
+        self.assertIn("<!-- coferlandia-contract-coverage:v1 -->", body)
+        self.assertIn('"REQ-001"', body)
+        self.assertEqual(body.count("coferlandia-contract-coverage:v1"), 1)
+
+    def test_local_coverage_mismatch_fails_before_github_mutation(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        path = write_local(repo)
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["source"]["contract_revision"] = 2
+        manifest["contract_coverage"] = {
+            "version": 1,
+            "requirements": [{
+                "id": "REQ-001",
+                "source": "Authoritative requirement.",
+                "disposition": "assigned",
+                "tasks": ["TASK-001"],
+            }],
+        }
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        analysis_path = path.parent / "ANALYSIS.md"
+        conflicting = {
+            "version": 1,
+            "requirements": [{
+                "id": "REQ-999",
+                "source": "Conflicting requirement.",
+                "disposition": "assigned",
+                "tasks": ["TASK-001"],
+            }],
+        }
+        analysis_path.write_text(
+            "# Analysis\n\n<!-- coferlandia-contract-coverage:v1 -->\n"
+            + ("`" * 3) + "json\n"
+            + json.dumps(conflicting)
+            + "\n" + ("`" * 3) + "\n",
+            encoding="utf-8",
+        )
+        service = FakeGitHub()
+        with self.assertRaisesRegex(ValidationError, "does not match frozen manifest coverage"):
+            initialize_local_manifest(repo, path, service=service)
+        self.assertEqual(service.issues, [])
     def test_second_initialization_reuses_issue_mapping_without_new_writes(self) -> None:
         repo = Path(tempfile.mkdtemp())
         path = write_local(repo)

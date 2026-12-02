@@ -1,5 +1,12 @@
 # Changelog — software-development
 
+## 4.12 — 2026-12-01
+
+### Changed
+
+- Adds an Analyst contract-coverage gate that catalogs every mandatory source obligation with stable REQ-* identifiers and maps it to executable tasks or an explicitly authorized not-applicable disposition inside existing Traceability.
+- Keeps direct-plan and Retouch flows proportional and does not add another artifact, role, approval gate, or review phase.
+
 ## 4.11 — 2026-11-29
 
 ### Changed
