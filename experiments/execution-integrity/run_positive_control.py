@@ -120,6 +120,27 @@ def apply_compat(skills: Path, compat: Path) -> None:
     target = skills / PROVIDERS_REL
     shutil.copyfile(source, target)
 
+    provider_text = target.read_text(encoding="utf-8")
+    provider_anchor = (
+        '        if reasoning:\n'
+        '            command += ["-c", f"model_reasoning_effort={reasoning}"]\n'
+        '        return command + ["--sandbox", "workspace-write" if role in {"coding-agent", "fix-agent"} else "read-only", "-"]\n'
+    )
+    provider_replacement = (
+        '        if reasoning:\n'
+        '            command += ["-c", f"model_reasoning_effort={reasoning}"]\n'
+        '        experiment_contract_dir = os.environ.get("COFERLANDIA_EXPERIMENT_CONTRACT_DIR")\n'
+        '        if experiment_contract_dir:\n'
+        '            command += ["--add-dir", experiment_contract_dir]\n'
+        '        return command + ["--sandbox", "workspace-write" if role in {"coding-agent", "fix-agent"} else "read-only", "-"]\n'
+    )
+    if provider_text.count(provider_anchor) != 1:
+        raise RunnerError(f"{target}: Codex build_command shape drifted")
+    target.write_text(
+        provider_text.replace(provider_anchor, provider_replacement, 1),
+        encoding="utf-8",
+    )
+
     engine = skills / ENGINE_REL
     text = engine.read_text(encoding="utf-8")
 
@@ -182,6 +203,19 @@ def prepare_fixture(source: Path, target: Path) -> str:
         env=env,
     )
     return git(target, "rev-parse", "HEAD").stdout.strip()
+
+
+def prepare_contract(source: Path, target_dir: Path) -> tuple[Path, bytes]:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / "TASK.md"
+    content = source.read_bytes()
+    target.write_bytes(content)
+    return target, content
+
+
+def assert_contract_unchanged(path: Path, expected: bytes) -> None:
+    if path.read_bytes() != expected:
+        raise RunnerError(f"experiment contract was modified: {path}")
 
 
 def write_config(source: Path, target: Path, codex: Path) -> None:
@@ -247,6 +281,8 @@ def run_variant(
     repo: Path,
     config: Path,
     spec: Path,
+    contract_dir: Path,
+    contract_bytes: bytes,
     verify: Path,
     root: Path,
     env: dict[str, str],
@@ -285,9 +321,13 @@ def run_variant(
     print(f"run_id={run_id}")
     print("=" * 68)
 
+    variant_env = dict(env)
+    variant_env["COFERLANDIA_EXPERIMENT_CONTRACT_DIR"] = str(contract_dir)
+
     start = time.monotonic()
-    proc = run(command, env=env, check=False)
+    proc = run(command, env=variant_env, check=False)
     elapsed = round(time.monotonic() - start, 2)
+    assert_contract_unchanged(spec, contract_bytes)
     stdout_path.write_text(proc.stdout, encoding="utf-8")
     stderr_path.write_text(proc.stderr, encoding="utf-8")
 
@@ -335,7 +375,7 @@ def run_variant(
 
     verify_rc: int | None = None
     if worktree and worktree.is_dir():
-        verification = run([sys.executable, str(verify), str(worktree)], env=env, check=False)
+        verification = run([sys.executable, str(verify), str(worktree)], env=variant_env, check=False)
         print(verification.stdout, end="")
         if verification.stderr:
             print(verification.stderr, end="", file=sys.stderr)
@@ -443,7 +483,7 @@ def main() -> int:
 
         harness_dir = harness / "experiments/execution-integrity"
         fixture = harness_dir / "fixtures" / CASE
-        spec = fixture / "TASK.md"
+        source_spec = fixture / "TASK.md"
         verify = fixture / "verify.py"
 
         print()
@@ -493,6 +533,21 @@ def main() -> int:
         if base_commit != cand_commit:
             raise RunnerError("fixture commits differ")
 
+        print()
+        print("========== PREPARE ISOLATED CONTRACTS ==========")
+        base_spec, base_contract_bytes = prepare_contract(
+            source_spec, root / "baseline-contract"
+        )
+        cand_spec, cand_contract_bytes = prepare_contract(
+            source_spec, root / "candidate-contract"
+        )
+        if base_contract_bytes != cand_contract_bytes:
+            raise RunnerError("isolated TASK.md bytes differ")
+        print(f"baseline_contract={base_spec}")
+        print(f"candidate_contract={cand_spec}")
+        print("contract_bytes=IDENTICAL")
+        print("assessor_files_exposed=NO")
+
         config = root / "config.json"
         write_config(
             base_skills / "skills/ops/project-orchestrator/config.example.json",
@@ -508,7 +563,9 @@ def main() -> int:
             skills=base_skills,
             repo=base_repo,
             config=config,
-            spec=spec,
+            spec=base_spec,
+            contract_dir=base_spec.parent,
+            contract_bytes=base_contract_bytes,
             verify=verify,
             root=root,
             env=env,
@@ -519,7 +576,9 @@ def main() -> int:
             skills=cand_skills,
             repo=cand_repo,
             config=config,
-            spec=spec,
+            spec=cand_spec,
+            contract_dir=cand_spec.parent,
+            contract_bytes=cand_contract_bytes,
             verify=verify,
             root=root,
             env=env,
@@ -532,6 +591,7 @@ def main() -> int:
             "model": MODEL,
             "reasoning": REASONING,
             "compat_sha": COMPAT_SHA,
+            "contract_transport": "isolated TASK.md via Codex --add-dir; assessor files not exposed",
             "baseline": baseline_result,
             "candidate": candidate_result,
         }
