@@ -324,14 +324,49 @@ def run_variant(
     variant_env = dict(env)
     variant_env["COFERLANDIA_EXPERIMENT_CONTRACT_DIR"] = str(contract_dir)
 
+    state_path = repo / ".git" / "project-orchestrator" / "runs" / run_id / "run-state.json"
     start = time.monotonic()
-    proc = run(command, env=variant_env, check=False)
+    process = subprocess.Popen(
+        command,
+        env=variant_env,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    last_progress: tuple[str | None, int] | None = None
+    while process.poll() is None:
+        if state_path.is_file():
+            try:
+                live_state = json.loads(state_path.read_text(encoding="utf-8"))
+                progress = (
+                    live_state.get("state"),
+                    len(live_state.get("provider_attempts", [])),
+                )
+                if progress != last_progress:
+                    print(
+                        f"progress: state={progress[0]} "
+                        f"provider_attempts={progress[1]}",
+                        flush=True,
+                    )
+                    last_progress = progress
+            except (OSError, json.JSONDecodeError):
+                pass
+        time.sleep(2)
+
+    stdout, stderr = process.communicate()
     elapsed = round(time.monotonic() - start, 2)
     assert_contract_unchanged(spec, contract_bytes)
-    stdout_path.write_text(proc.stdout, encoding="utf-8")
-    stderr_path.write_text(proc.stderr, encoding="utf-8")
+    stdout_path.write_text(stdout, encoding="utf-8")
+    stderr_path.write_text(stderr, encoding="utf-8")
 
-    state_path = repo / ".git" / "project-orchestrator" / "runs" / run_id / "run-state.json"
+    class ProcResult:
+        returncode = process.returncode
+        stdout = stdout
+        stderr = stderr
+
+    proc = ProcResult()
     print(f"controller_rc={proc.returncode}")
     print(f"elapsed_seconds={elapsed}")
 
