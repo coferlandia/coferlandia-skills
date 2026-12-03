@@ -57,6 +57,18 @@ class ChatReviewerContractTests(unittest.TestCase):
             self.assertIn(token, self.text)
         self.assertIn("does not create new validation evidence", self.text)
 
+    def test_reviewer_checks_deterministic_control_and_semantic_delegation(self):
+        for token in (
+            "formally decidable",
+            "open-ended semantic",
+            "closed formal contract",
+            "verified execution context",
+            "simpler boundary",
+        ):
+            self.assertIn(token, self.text)
+        self.assertIn("deterministic", self.contract.lower())
+        self.assertIn("semantic", self.contract.lower())
+
     def test_reviewer_stays_generic(self):
         for token in ("SecretarIA", "Flow Platform", "Sim-native", "cofer-vm-admin", "projects/2"):
             self.assertNotIn(token, self.text)
