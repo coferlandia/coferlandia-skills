@@ -97,6 +97,9 @@ class FakeGitHub:
             labels.append(label)
         return True
 
+    def ensure_issue_label(self, ref: IssueRef, label: str) -> None:
+        self.try_add_issue_label(ref, label)
+
     def try_set_issue_type(self, ref: IssueRef, work_item_type: str) -> bool:
         native = {"epic": "Epic", "task": "Task", "bug": "Bug"}[work_item_type]
         if self.available_native_types is None or native not in self.available_native_types:
@@ -451,6 +454,42 @@ class ContractInitializationTests(unittest.TestCase):
         self.assertTrue(result["required"])
         self.assertNotIn("epic_issue", result["manifest"]["source"])
         self.assertFalse((repo / ".agent").exists())
+
+
+class GitHubLabelFallbackServiceTests(unittest.TestCase):
+    def test_missing_fallback_label_is_created_then_applied(self) -> None:
+        class MissingLabelService(GitHubService):
+            def __init__(self) -> None:
+                self.add_attempts = 0
+                self.created: list[tuple[str, ...]] = []
+
+            def try_add_issue_label(self, ref: IssueRef, label: str) -> bool:
+                self.add_attempts += 1
+                return self.add_attempts > 1
+
+            def _json(self, *args: str):
+                self.created.append(tuple(args))
+                return {"name": "type:task"}
+
+        service = MissingLabelService()
+        service.ensure_issue_label(IssueRef("acme/repo", 7), "type:task")
+
+        self.assertEqual(service.add_attempts, 2)
+        self.assertTrue(any("repos/acme/repo/labels" in call for call in service.created))
+
+    def test_fallback_label_creation_dependency_failure_is_hard(self) -> None:
+        class DeniedLabelService(GitHubService):
+            def __init__(self) -> None:
+                pass
+
+            def try_add_issue_label(self, ref: IssueRef, label: str) -> bool:
+                return False
+
+            def _json(self, *args: str):
+                raise DependencyError("missing scope")
+
+        with self.assertRaises(DependencyError):
+            DeniedLabelService().ensure_issue_label(IssueRef("acme/repo", 7), "type:task")
 
 
 class GitHubIssueTypeServiceTests(unittest.TestCase):
