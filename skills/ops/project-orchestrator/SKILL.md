@@ -144,8 +144,8 @@ permission failure remains a dependency error.
 Source hashes, timestamps, and revisions remain passive provenance. After initialization, the local
 tree is the frozen contract snapshot for that run: the controller does not re-fetch, compare,
 refresh, merge, or propagate later contract-body changes. Issue comments, Project status, commit
-linkage, the final PR, closure, and archival remain active operational traceability and are not
-contract synchronization.
+linkage, the final PR, closure, and archival remain active operational traceability; they are
+operational evidence, not contract synchronization.
 
 ## Execution lifecycle
 
