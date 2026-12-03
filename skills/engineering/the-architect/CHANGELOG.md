@@ -1,5 +1,12 @@
 # Changelog — the-architect
 
+## 1.3.0 — 2026-12-02
+
+### Changed
+
+- Establishes **Deterministic Control & Semantic Delegation** as the canonical architecture principle for allocating formally decidable controller/evidence responsibilities versus open-ended semantic interpretation.
+- Applies the principle to materially relevant agentic Architecture Preflight and Assessment through the existing Materiality Gate, preserving closed formal contracts and hybrid semantic-proposal/deterministic-execution designs without adding a lifecycle gate.
+
 ## 1.2.0 — 2026-11-29
 
 ### Added

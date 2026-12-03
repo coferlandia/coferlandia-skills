@@ -37,6 +37,26 @@ class ActivationTests(unittest.TestCase):
         for phrase in ("routine localized", "ordinary bugs", "retouch mode", "generic code review"):
             self.assertIn(phrase, SKILL)
 
+    def test_deterministic_control_semantic_delegation_is_normative(self) -> None:
+        for phrase in (
+            "deterministic control & semantic delegation",
+            "explicit, complete and maintainable formal contracts",
+            "open-ended semantic understanding",
+            "verified execution context",
+            "closed vocabularies",
+            "responsibility placement does not create an additional gate",
+        ):
+            self.assertIn(phrase, SKILL)
+
+        ids = {item["id"] for item in CASES["evaluations"]}
+        self.assertTrue({
+            "deterministic-owner-known-hash",
+            "open-ended-intent-semantic-delegation",
+            "closed-formal-vocabulary-remains-deterministic",
+            "hybrid-semantic-proposal-deterministic-execution",
+            "ordinary-feature-no-responsibility-gate",
+        }.issubset(ids))
+
     def test_pressure_behaviors_are_normative(self) -> None:
         for phrase in (
             "read-only against the source project", "explicit extraction authority",

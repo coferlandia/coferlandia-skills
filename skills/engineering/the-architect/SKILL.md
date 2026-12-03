@@ -15,10 +15,10 @@ compatibility: >
   not commit, push, merge, reset, or rewrite Git history without direct current authorization.
 metadata:
   author: coferlandia
-  version: "1.2.0"
+  version: "1.3.0"
   category: engineering
   status: active
-  tested: "2026-11-29 - External specialist boundaries plus risk-proportionate security preflight/assessment contracts covered by repository CI tests."
+  tested: "2026-12-02 - Deterministic Control & Semantic Delegation governance, pressure cases, and cross-surface contract wiring covered by repository tests."
 ---
 
 ## Context
@@ -115,12 +115,27 @@ Recommendations state evidence, impact, likelihood, confidence, trend, remediati
 architectural leverage, reason to act now, and reason not to act now. Never recommend a rewrite only
 because another architecture is theoretically cleaner.
 
-### Semantic/mechanical boundary
+### Deterministic Control & Semantic Delegation
 
-The model decides quality attributes, scenarios, risks, trade-offs, materiality, component
-boundaries, suitability, and recommendations. The CLI only initializes, creates templates,
-validates metadata/sections, allocates stable IDs, detects duplicates/broken links, maintains
-managed indexes, checks report limits, and writes files atomically.
+Prefer deterministic code for responsibilities whose behavior can be specified by explicit,
+complete and maintainable formal contracts. Delegate contextual interpretation, inference and
+judgment to models when reliable formalization is impractical. Do not emulate open-ended semantic
+understanding by accumulating keywords, regexes or enumerated linguistic exceptions.
+
+The controller owns identity, state, authorization, budgets, structural validation, execution and
+objectively verifiable evidence. Bind semantic outputs to verified execution context. The model owns
+interpretation and judgment within the authorized contract; its outputs are fallible and must be
+evaluated against relevant evidence.
+
+Closed vocabularies, regexes and exact matching are appropriate for genuinely formal contracts. A
+hybrid design lets a model interpret unrestricted input into a structured proposal and lets code
+validate and execute the proposal. Evaluate semantic quality separately from mechanical
+correctness, and prefer the simplest sufficient mechanism.
+
+Within this skill, the model decides quality attributes, scenarios, risks, trade-offs, materiality,
+component boundaries, suitability, and recommendations. The CLI only initializes, creates
+templates, validates metadata/sections, allocates stable IDs, detects duplicates/broken links,
+maintains managed indexes, checks report limits, and writes files atomically.
 
 ### External specialist skills
 
@@ -157,9 +172,13 @@ Read `references/architecture-gate.md` and `references/workflow.md` before start
 4. Select only the quality attributes that materially constrain this initiative.
 5. Identify reusable components, known adaptations/results, and contraindications.
 6. Identify required decisions, compatibility/migration constraints, material risks, and validation.
+   For materially relevant agentic designs, assess responsibility placement under
+   **Deterministic Control & Semantic Delegation**: keep formally decidable control/evidence
+   deterministic, avoid lexical emulation of open-ended semantics, preserve genuinely closed formal
+   contracts, and consider a semantic-proposal/deterministic-validation hybrid when it is simpler.
    For material security/trust-boundary decisions, apply `references/security-proportionality.md`
    and carry the approved proportional scope into the Architect Addendum.
-7. Apply the Materiality Gate.
+7. Apply the Materiality Gate; responsibility placement does not create an additional gate.
 8. Update canonical architecture-home records only for genuinely new durable knowledge.
 9. Write a concise managed Architect Addendum inside the plan; do not create `ARCHITECTURE.md`.
 10. Set the Architecture Gate to `passed` or `blocked`.
@@ -175,7 +194,9 @@ Read `references/assessment-method.md`, `references/architecture-survey.md`, and
 2. Select three to six project-relevant quality attributes.
 3. Define or reuse measurable quality scenarios.
 4. Inspect architecture decisions and implementation/operational evidence.
-5. Identify sensitivity points, trade-off points, risks, and themes.
+5. Identify sensitivity points, trade-off points, risks, and themes. For materially relevant
+   agentic designs, assess both directions of responsibility placement under **Deterministic Control
+   & Semantic Delegation** and separate semantic-quality evidence from mechanical correctness.
 6. Record likelihood/impact/confidence/trend and economic remediation context. For material
    security/trust-boundary findings, apply `references/security-proportionality.md`.
 7. Apply the Materiality Gate and classify: `act-now`, `plan-soon`, `monitor`, `accept`, `no-action`.
@@ -308,6 +329,10 @@ architecture database inside target projects and does not duplicate GitHub opera
 - **Component promoted directly to stable:** wrong. Require real implementation, tests,
   integration docs, compatibility/limitations, provenance/license, maintenance policy, and evidence.
 - **CLI decides architectural meaning:** wrong. It only performs deterministic mechanics.
+- **Model reproduces controller-known identity/state:** wrong when the value is formally decidable;
+  bind semantic output to the controller's verified execution context instead.
+- **Growing keyword/regex lists emulate unrestricted meaning:** wrong. Delegate open-ended semantic
+  interpretation to the model, then validate/authorize deterministic execution where applicable.
 - **Architect commits/pushes automatically:** prohibited. Report a suggested commit only.
 - **Obsidian becomes required:** wrong. Markdown remains authoritative and portable.
 - **Architect replaces Archivist:** wrong. Archivist retains in-project durable documentation.
