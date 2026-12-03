@@ -273,6 +273,12 @@ def validate_manifest(value: dict[str, Any]) -> dict[str, Any]:
         task.setdefault("status", "pending")
         task.setdefault("commits", [])
         task.setdefault("contract_revision", 1)
+        work_item_type = str(task.get("work_item_type") or "task").strip().lower()
+        if work_item_type not in {"task", "bug"}:
+            raise ValidationError(
+                f"task {task_id} work_item_type must be task or bug: {task.get('work_item_type')}"
+            )
+        task["work_item_type"] = work_item_type
 
     id_set = set(ids)
     coverage = value.get("contract_coverage")
