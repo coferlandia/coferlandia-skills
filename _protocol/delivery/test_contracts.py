@@ -178,7 +178,7 @@ class DeliveryContractTests(unittest.TestCase):
         self.assertNotIn("In orchestrated mode, `project-orchestrator` owns", skill)
         self.assertNotIn("`project-orchestrator` assigns its own mandatory workspace in orchestrated mode", skill)
         self.assertIn("Execution mode: Human-supervised | Controller-supervised", manager)
-        self.assertIn("Controller implementation: Project Orchestrator | external authorized controller | none", manager)
+        self.assertIn("Controller implementation: Project Orchestrator | <authorized controller identifier> | none", manager)
         self.assertIn("controllers consume the shared SDLC contracts", readme)
 
     def test_synthetic_external_controller_fails_closed_without_explicit_capabilities(self):
