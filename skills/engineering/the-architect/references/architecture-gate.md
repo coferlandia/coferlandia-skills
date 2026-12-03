@@ -24,5 +24,7 @@ do not create a duplicate architecture file.
 ## Managed Architect Addendum
 
 Keep the `## Architect Addendum` inside the Epic/specification between the stable
-`coferlandia-architect-addendum` markers. Project Orchestrator materializes that complete Epic body
-and must not create a second `ARCHITECTURE.md` artifact.
+`coferlandia-architect-addendum` markers. Any execution controller that materializes the contract
+must preserve that complete managed addendum and must not create a second `ARCHITECTURE.md`
+artifact. Project Orchestrator retains its existing materialization behavior as one bundled
+implementation; external controllers are not required to reproduce that mechanism.
