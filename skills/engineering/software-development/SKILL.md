@@ -339,27 +339,7 @@ An interruption, unavailable dependency, unmet acceptance criterion, unresolved 
 
 Correct in-scope defects and applicable failure paths inside the current implementation loop without another approval. Escalate only reserved decisions that materially change scope, architecture, public/shared contracts, compatibility, destructive behavior, dependencies, or another control-authority decision. Match effort to risk, use the simplest sufficient correctness evidence, and never substitute placeholders, weaken tests, or skip applicable failure paths to manufacture readiness.
 
-### Deterministic Control & Semantic Delegation
-
-For agentic behavior within scope, keep formally decidable identity, exact state, authorization,
-budgets, structural/schema validation, execution, and objectively verifiable evidence in
-deterministic code, and bind semantic outputs to verified execution context. Delegate open-ended
-interpretation of intent, meaning, ambiguity, omissions, relevance, and domain judgment to models
-rather than emulating unrestricted semantics with growing keywords, regexes, or linguistic
-exceptions.
-
-Closed enums, schemas, exact matching, regexes, and finite vocabularies remain appropriate for a
-closed formal contract. A hybrid boundary is also valid: the model produces a structured semantic
-proposal, then code validates current state/authorization and executes deterministically. Evaluate
-semantic accuracy separately from transport and mechanical correctness, using the simplest
-sufficient mechanism.
-
-`the-architect` is the canonical architecture owner of this principle when available; this skill
-carries the operational criterion so Analyst, implementation, and review roles remain independently
-usable. Apply it only when responsibility placement is relevant. It is not a new gate or a reason
-for speculative rewrites. A review finding must identify the concrete misplaced responsibility,
-the resulting risk, and a simpler boundary.
-
+For agentic responsibility placement, apply **Deterministic Control & Semantic Delegation** (canonical owner: `the-architect`): keep formally decidable identity/state/authorization/budgets/structural validation/execution/objective evidence deterministic and bind semantic outputs to verified execution context; delegate open-ended intent/meaning/ambiguity/omissions/relevance/domain judgment to models instead of keyword/regex/linguistic-exception emulation; keep closed enums/schemas/exact matching/regexes valid for genuinely closed formal contracts; allow semantic proposal + deterministic validation/authorization/execution hybrids; evaluate semantic quality separately from transport/mechanical correctness; apply only when relevant, add no gate or speculative rewrite, and require findings to name the concrete misplacement, risk, and simpler boundary.
 ## Role: developer
 
 Use `developer` for a feature, functional improvement, new implementation, or approved refactor that is not already a detailed executable work contract.
@@ -412,10 +392,8 @@ reviewer must be distinct from the implementation agent.
    contract-to-code (every obligation and applicable failure path exists), code-to-contract (the
    candidate adds no unauthorized scope), and evidence-to-claims (current evidence supports every
    readiness/completion claim). Review omissions as well as changed code, plus regressions, security,
-   error handling, concurrency/persistence, edge cases, tests, docs, and out-of-scope changes.
-   When an agentic responsibility boundary is in scope, also apply **Deterministic Control &
-   Semantic Delegation** in both directions; classify findings by severity and name concrete risk
-   plus the simpler boundary.
+   error handling, concurrency/persistence, edge cases, tests, docs, and out-of-scope changes;
+   for relevant agentic boundaries apply **Deterministic Control & Semantic Delegation** in both directions and classify findings by severity, naming concrete risk and the simpler boundary.
 3. Standalone reviewers may correct valid in-scope defects directly. Orchestrated reviewers are
    read-only and return findings to `fix-agent`.
 4. Escalate requirement/scope/architecture/dependency changes rather than implementing them.
@@ -507,9 +485,6 @@ affects them.
 - **Retouch expanded silently:** stop when a mandatory exclusion appears.
 - **Product Knowledge Impact silently inferred:** wrong. Consume an explicit impact contract/profile;
   do not manufacture product-documentation scope from filenames or assumptions.
-- **Keywords/regexes grow into an unrestricted-language parser:** wrong. Keep genuinely closed formal
-  contracts deterministic, but delegate open-ended semantic interpretation and validate its
-  structured result before deterministic execution.
 
 ## References
 
