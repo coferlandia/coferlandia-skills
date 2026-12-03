@@ -83,6 +83,19 @@ hermes -p <profile> config get skills.external_dirs --json
 
 Keep that exact JSON value as rollback evidence.
 
+Also capture a pre-mutation backup of the non-secret configuration state that owns this setting:
+
+- for a file-backed profile, preserve the profile's non-secret `config.yaml` through an
+  operator-controlled backup path only after confirming the copy will not expose inline credentials;
+- never copy `.env`, `auth.json`, OAuth state, tokens, cookies, or other secret stores into the
+  Coferlandia installation tree;
+- when the active config backend is not safely file-backed, use its supported snapshot/export
+  mechanism when available and retain the exact previous `skills.external_dirs` JSON as the minimum
+  key-level rollback record.
+
+This procedure mutates only `skills.external_dirs`; rollback should normally restore that exact
+previous value rather than replacing unrelated configuration from a broad backup.
+
 If the active config backend cannot be read or safely restored, stop with `BLOCKED`.
 
 ## 2. Stage the exact public source revision
@@ -404,6 +417,23 @@ A rollback that cannot re-establish the previous effective revision is `ROLLBACK
 successful provisioning result.
 
 ## Reexecution and drift
+
+### Interrupted first staging
+
+Treat a partially created revision as evidence to inspect, not as permission to overwrite it.
+
+Allowed recovery is narrow:
+
+- **source exists, runtime skills absent, manifest absent:** verify exact source SHA, clean status and
+  public origin, then continue from source-integrity generation;
+- **source exists, valid manifest exists, runtime skills absent:** re-run `check-source`; when GREEN,
+  continue with first materialization into the still-absent runtime path;
+- **source and runtime skills exist:** treat the revision as staged and use the clean-revision checks
+  below; do not reinstall merely because activation was interrupted;
+- **runtime skills exist without a verifiable exact source checkout:** fail closed;
+- **an existing manifest fails `check-source`:** fail closed; do not regenerate it to bless drift.
+
+No recovery case may delete or replace an existing revision tree implicitly.
 
 ### Same SHA, clean staged revision
 
