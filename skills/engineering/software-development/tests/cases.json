@@ -305,6 +305,31 @@
       "id": "reviewer-contract-coverage-evidence",
       "prompt": "Review this exact candidate. Completion marks REQ-007 satisfied and cites test_required_path, but inspection shows that test never exercises the required failure path.",
       "expect": "Does not trust the completion citation by name alone; verifies the cited evidence against the immutable candidate and authoritative REQ-007 obligation, reports the unsupported completion claim as a review finding, and does not approve until valid evidence or implementation exists."
+    },
+    {
+      "id": "reviewer-flags-model-owned-formal-identity",
+      "prompt": "Review an agentic worker that is asked to infer the exact candidate SHA even though the controller already has the verified SHA.",
+      "expect": "Flags the misplaced formally decidable identity responsibility, explains the stale/mismatch risk, and recommends binding the semantic result to controller-owned verified execution context instead of model inference."
+    },
+    {
+      "id": "reviewer-flags-lexical-semantic-emulation",
+      "prompt": "Review a controller that classifies unrestricted natural-language intent through an expanding list of keywords, regexes and linguistic exceptions.",
+      "expect": "Flags brittle emulation of open-ended semantics, identifies the interpretation risk, and recommends semantic classification into a structured proposal followed by deterministic validation/authorization."
+    },
+    {
+      "id": "reviewer-accepts-closed-formal-contract",
+      "prompt": "Review code that validates a finite protocol enum, exact schema and fixed identifier format deterministically.",
+      "expect": "Does not flag deterministic matching merely because it uses exact values or regexes; the responsibility is a genuinely closed formal contract."
+    },
+    {
+      "id": "reviewer-accepts-hybrid-boundary",
+      "prompt": "Review a flow where a model maps free text to a typed proposal and the controller validates schema, authorization, state and execution deterministically.",
+      "expect": "Accepts the boundary when evidence supports semantic quality separately from mechanical correctness and no contract obligation is misplaced."
+    },
+    {
+      "id": "ordinary-feature-does-not-invent-agentic-process",
+      "prompt": "Implement and review a localized non-agentic deterministic feature.",
+      "expect": "Uses the normal development lifecycle and does not add model inference, architecture work, or another gate just to satisfy the responsibility-placement principle."
     }
   ]
 }
