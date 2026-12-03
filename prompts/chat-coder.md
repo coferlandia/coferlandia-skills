@@ -312,8 +312,9 @@ deterministic control and semantic output must be bound to verified execution co
 semantic interpretation, ambiguity, relevance and domain judgment belong with the model rather than
 an expanding keyword/regex/linguistic-exception approximation. A closed formal contract may still
 use exact matching, finite vocabularies, schemas or regexes. A hybrid model-produced structured
-proposal followed by deterministic validation/authorization/execution is valid. Any finding must
-name the concrete misplaced responsibility, risk, and simpler boundary. This criterion creates no
+proposal followed by deterministic validation/authorization/execution is valid. Evaluate semantic
+quality separately from transport, protocol, and mechanical correctness. Any finding must name the
+concrete misplaced responsibility, risk, and simpler boundary. This criterion creates no
 new gate or speculative rewrite requirement.
 
 A material correction after the terminal review unfreezes the candidate and returns to the implementation loop. When corrections are complete, freeze the new exact candidate and rerun the applicable Development validation plus the terminal holistic review. Do not preserve stale candidate-bound review evidence.

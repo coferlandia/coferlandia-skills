@@ -33,7 +33,8 @@ Applicable responsibility-placement criterion:
   rather than being approximated by growing keyword, regex, or linguistic-exception lists.
 - Closed formal contracts may validly use exact matching, finite vocabularies, schemas, or regexes.
   A model-produced structured proposal followed by deterministic validation/authorization/execution
-  is also a valid hybrid boundary.
+  is also a valid hybrid boundary. Evaluate semantic quality separately from transport, protocol,
+  and mechanical correctness.
 - Findings name the concrete misplaced responsibility, resulting risk, and simpler boundary. This
   criterion is applicable only when the reviewed delta contains such a boundary and creates no new
   review gate.

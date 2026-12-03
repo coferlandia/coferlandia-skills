@@ -64,7 +64,8 @@ in deterministic control and semantic output must be bound to verified execution
 Open-ended semantic interpretation, ambiguity, relevance and domain judgment belong with the model
 rather than an expanding keyword/regex/linguistic-exception approximation. A closed formal contract
 may still use exact matching, finite vocabularies, schemas or regexes; a hybrid model-produced
-structured proposal followed by deterministic validation/authorization/execution is valid. A
+structured proposal followed by deterministic validation/authorization/execution is valid.
+Evaluate semantic quality separately from transport, protocol, and mechanical correctness. A
 finding must identify the concrete misplaced responsibility, risk, and simpler boundary. This
 criterion adds no gate and does not authorize speculative rewrites.
 

@@ -56,6 +56,8 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
             "open-ended semantic",
             "Closed formal contracts",
             "deterministic validation/authorization/execution",
+            "semantic quality",
+            "transport/protocol/mechanical correctness",
             "adds no gate",
         ):
             self.assertIn(token, prompt)

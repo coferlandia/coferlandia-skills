@@ -58,6 +58,7 @@ class ChatReviewerContractTests(unittest.TestCase):
         self.assertIn("does not create new validation evidence", self.text)
 
     def test_reviewer_checks_deterministic_control_and_semantic_delegation(self):
+        text = self.text.lower()
         for token in (
             "formally decidable",
             "open-ended semantic",
@@ -65,7 +66,7 @@ class ChatReviewerContractTests(unittest.TestCase):
             "verified execution context",
             "simpler boundary",
         ):
-            self.assertIn(token, self.text)
+            self.assertIn(token, text)
         self.assertIn("deterministic", self.contract.lower())
         self.assertIn("semantic", self.contract.lower())
 
