@@ -11,10 +11,10 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.12"
+  version: "4.13"
   category: engineering
   status: active
-  tested: "2026-11-29 - KISS lifecycle, execution-integrity pressure cases, reviewer boundaries, and external specialist routing covered by contract tests."
+  tested: "2026-12-02 - KISS lifecycle, execution integrity, deterministic/semantic responsibility placement, reviewer boundaries, and pressure cases covered by contract tests."
 ---
 
 ## Context
@@ -339,6 +339,7 @@ An interruption, unavailable dependency, unmet acceptance criterion, unresolved 
 
 Correct in-scope defects and applicable failure paths inside the current implementation loop without another approval. Escalate only reserved decisions that materially change scope, architecture, public/shared contracts, compatibility, destructive behavior, dependencies, or another control-authority decision. Match effort to risk, use the simplest sufficient correctness evidence, and never substitute placeholders, weaken tests, or skip applicable failure paths to manufacture readiness.
 
+For agentic responsibility placement, apply **Deterministic Control & Semantic Delegation** (canonical owner: `the-architect`): keep formally decidable identity/state/authorization/budgets/structural validation/execution/objective evidence deterministic and bind semantic outputs to verified execution context; delegate open-ended intent/meaning/ambiguity/omissions/relevance/domain judgment to models instead of keyword/regex/linguistic-exception emulation; keep closed enums/schemas/exact matching/regexes valid for genuinely closed formal contracts; allow semantic proposal + deterministic validation/authorization/execution hybrids; evaluate semantic quality separately from transport/mechanical correctness; apply only when relevant, add no gate or speculative rewrite, and require findings to name the concrete misplacement, risk, and simpler boundary.
 ## Role: developer
 
 Use `developer` for a feature, functional improvement, new implementation, or approved refactor that is not already a detailed executable work contract.
@@ -392,7 +393,7 @@ reviewer must be distinct from the implementation agent.
    candidate adds no unauthorized scope), and evidence-to-claims (current evidence supports every
    readiness/completion claim). Review omissions as well as changed code, plus regressions, security,
    error handling, concurrency/persistence, edge cases, tests, docs, and out-of-scope changes;
-   classify findings by severity.
+   for relevant agentic boundaries apply **Deterministic Control & Semantic Delegation** in both directions and classify findings by severity, naming concrete risk and the simpler boundary.
 3. Standalone reviewers may correct valid in-scope defects directly. Orchestrated reviewers are
    read-only and return findings to `fix-agent`.
 4. Escalate requirement/scope/architecture/dependency changes rather than implementing them.

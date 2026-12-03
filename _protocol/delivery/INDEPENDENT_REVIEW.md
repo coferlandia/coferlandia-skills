@@ -23,6 +23,22 @@ Findings:
 - <concrete finding with file/line when applicable>
 ```
 
+Applicable responsibility-placement criterion:
+
+- For agentic boundaries, review both directions of **Deterministic Control & Semantic Delegation**.
+  Formally decidable identity, exact state, authorization, budgets, structural validation, execution,
+  and objectively verifiable evidence stay deterministic; semantic outputs are bound to verified
+  execution context.
+- Open-ended interpretation, ambiguity, relevance, omissions, and domain judgment stay semantic
+  rather than being approximated by growing keyword, regex, or linguistic-exception lists.
+- Closed formal contracts may validly use exact matching, finite vocabularies, schemas, or regexes.
+  A model-produced structured proposal followed by deterministic validation/authorization/execution
+  is also a valid hybrid boundary. Evaluate semantic quality separately from transport, protocol,
+  and mechanical correctness.
+- Findings name the concrete misplaced responsibility, resulting risk, and simpler boundary. This
+  criterion is applicable only when the reviewed delta contains such a boundary and creates no new
+  review gate.
+
 Semantics:
 
 - `Critical` and `Important` are blocking severities.

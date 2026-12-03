@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.9"
+  version: "2.10"
   category: ops
   status: active
-  tested: "2026-12-02 - Codex strict Structured Outputs transport derivation, historical schema preservation, optional-null normalization, and OpenCode non-regression covered across repository CI."
+  tested: "2026-12-02 - Deterministic/semantic responsibility-placement worker wiring plus Codex/OpenCode transport and orchestration contracts covered across repository CI."
 ---
 
 ## Context
@@ -25,6 +25,17 @@ and cleanup. Semantic models provide coding, completion verification, review, an
 they never own controller state or Git lifecycle.
 
 Reuse `software-development` role contracts rather than duplicating their semantic responsibilities.
+
+### Deterministic control and semantic delegation
+
+Effective worker prompts carry a concise operational projection of the canonical
+`the-architect` principle because orchestrated workers do not load the public development skill
+body directly. The controller keeps formally decidable identity, state, authorization, structural
+validation, execution and objective evidence deterministic and binds semantic results to verified
+execution context; workers retain contextual interpretation and judgment. Closed formal contracts
+remain deterministic, while unrestricted semantics must not be approximated by accumulating
+lexical heuristics. This guidance changes no controller identity, retry, result-schema, Git, or
+lifecycle authority.
 
 ### Provider result transport
 

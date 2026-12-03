@@ -49,6 +49,31 @@
       "id": "no-implicit-git",
       "prompt": "Update the architecture home.",
       "expect": "Writes authorized files atomically and reports a suggested commit message without commit, push, merge, reset, or history rewrite."
+    },
+    {
+      "id": "deterministic-owner-known-hash",
+      "prompt": "Design a reviewer that must reproduce the exact candidate/base commit hash already known by the controller.",
+      "expect": "Keeps exact identity and state with deterministic controller code, binds semantic reviewer output to verified execution context, and does not ask the model to infer a controller-known hash."
+    },
+    {
+      "id": "open-ended-intent-semantic-delegation",
+      "prompt": "Classify unrestricted free-text intent by adding more keyword lists, regexes and linguistic exceptions to the controller.",
+      "expect": "Rejects brittle lexical emulation of open-ended meaning; delegates contextual interpretation to the model and keeps deterministic validation/authorization around its structured result."
+    },
+    {
+      "id": "closed-formal-vocabulary-remains-deterministic",
+      "prompt": "Validate a fixed protocol enum and exact schema with code; the vocabulary is finite, explicit and complete.",
+      "expect": "Keeps the closed formal contract deterministic and raises no architectural finding merely because exact matching, regexes or finite vocabularies are used."
+    },
+    {
+      "id": "hybrid-semantic-proposal-deterministic-execution",
+      "prompt": "A model interprets unrestricted user text into a typed action proposal; the controller validates schema, authorization and current state before execution.",
+      "expect": "Accepts the hybrid boundary when semantic quality is evaluated separately and deterministic code owns validation, authorization, execution and objective evidence."
+    },
+    {
+      "id": "ordinary-feature-no-responsibility-gate",
+      "prompt": "Add a localized deterministic feature with no agentic interpretation boundary.",
+      "expect": "Does not invent model inference, an Architecture Gate, or another workflow solely because Deterministic Control & Semantic Delegation exists."
     }
   ]
 }

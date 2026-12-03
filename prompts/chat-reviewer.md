@@ -1,7 +1,7 @@
 ---
 name: chat-reviewer
 description: "Generic independent Chat review controller for evaluating one pull request or branch against its current authoritative contract."
-version: "1.1.0"
+version: "1.2.0"
 stage: review
 status: active
 ---
@@ -56,6 +56,18 @@ Classify findings as:
 - `Critical` — severe blocking failure.
 - `Important` — material blocking failure.
 - `Minor` — valid non-blocking finding.
+
+When the exact candidate contains an agentic responsibility boundary, apply **Deterministic
+Control & Semantic Delegation** in both directions. Formally decidable identity, exact state,
+authorization, budgets, structural validation, execution and objectively verifiable evidence belong
+in deterministic control and semantic output must be bound to verified execution context.
+Open-ended semantic interpretation, ambiguity, relevance and domain judgment belong with the model
+rather than an expanding keyword/regex/linguistic-exception approximation. A closed formal contract
+may still use exact matching, finite vocabularies, schemas or regexes; a hybrid model-produced
+structured proposal followed by deterministic validation/authorization/execution is valid.
+Evaluate semantic quality separately from transport, protocol, and mechanical correctness. A
+finding must identify the concrete misplaced responsibility, risk, and simpler boundary. This
+criterion adds no gate and does not authorize speculative rewrites.
 
 Review style only when it materially affects correctness, clarity, or maintainability. Keep findings inside the declared scope.
 

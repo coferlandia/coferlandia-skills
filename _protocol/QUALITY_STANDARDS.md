@@ -61,6 +61,11 @@ local config file — never the public repository.
 - [ ] Gotchas are specific errors, not generic advice
 - [ ] Expected outputs use a concrete template when applicable
 - [ ] References specify **when** to load them
+- [ ] Agentic design/review follows the canonical
+  [Deterministic Control & Semantic Delegation](../skills/engineering/the-architect/SKILL.md#deterministic-control--semantic-delegation)
+  boundary when applicable: formally decidable control/evidence stays deterministic, unrestricted
+  interpretation remains semantic, and genuinely closed formal matching is not rejected merely for
+  using exact values, regexes, schemas, or finite vocabularies.
 
 ---
 

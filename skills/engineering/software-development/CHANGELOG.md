@@ -1,5 +1,12 @@
 # Changelog — software-development
 
+## 4.13 — 2026-12-02
+
+### Changed
+
+- Applies **Deterministic Control & Semantic Delegation** to Analyst, implementation, and independent review when agentic responsibility placement is relevant: formally decidable control/evidence stays deterministic while open-ended semantics remains model-owned.
+- Requires applicable review findings to distinguish valid closed formal matching and hybrid semantic-proposal/deterministic-execution designs from concrete misplaced responsibility, without adding a gate or speculative rewrite requirement.
+
 ## 4.12 — 2026-12-01
 
 ### Changed

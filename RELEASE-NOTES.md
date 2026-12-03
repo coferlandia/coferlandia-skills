@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+## v2.28.0 (2026-12-02)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| the-architect | 1.2.0 | 1.3.0 | Establishes Deterministic Control & Semantic Delegation as the canonical architecture principle and applies it to materially relevant agentic Preflight/Assessment through the existing Materiality Gate. |
+| software-development | 4.12 | 4.13 | Applies the two-sided responsibility-placement criterion to analysis, implementation, and independent review while preserving valid closed formal and hybrid designs. |
+| project-orchestrator | 2.9 | 2.10 | Delivers the responsibility-placement criterion to effective orchestrated worker prompts without changing controller identity, retry, Git, result-schema, or lifecycle authority. |
+
+### Chat prompts
+
+- `chat-coder` 1.12.0 -> 1.13.0 adds the two-sided deterministic-control/semantic-delegation criterion to terminal Development review, requiring concrete risk and a simpler responsibility boundary without another gate.
+- `chat-reviewer` 1.1.0 -> 1.2.0 applies the same criterion to exact-delta independent review while remaining read-only and preserving existing readiness semantics.
+
+### Repository and protocol
+
+- Names **Deterministic Control & Semantic Delegation** in README operating philosophy and makes `the-architect` discoverable from AGENTS as its single canonical architecture owner.
+- Extends shared skill/prompt quality standards and the independent-review contract with concise responsibility-placement guidance rather than a parallel policy or mission artifact.
+- Adds explicit pressure cases for controller-known identity, unrestricted free-text semantics, valid closed formal contracts, valid hybrid semantic-proposal/deterministic-execution, and ordinary non-agentic work.
+- Preserves the frozen #119 experiment variants, fixtures, scoring and identity-mismatch evidence; the actual orchestrator identity correction remains separate work.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.27.2 to v2.28.0 for the new compatible cross-cutting architecture and review capability.
+
+### Migration or compatibility
+
+- No new Architecture, Development, Review, Qualification, Integration, release, or deployment gate is introduced.
+- Existing exact matching, regexes, schemas and finite vocabularies remain valid where the contract is genuinely closed and formal.
+- Consumers vendoring the affected surfaces should refresh `the-architect`, `software-development`, `project-orchestrator`, `chat-coder`, `chat-reviewer`, and shared review/quality protocol files together.
+
 ## v2.27.2 (2026-12-02)
 
 ### Skills
