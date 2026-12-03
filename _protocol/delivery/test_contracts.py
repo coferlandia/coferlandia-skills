@@ -187,7 +187,7 @@ class DeliveryContractTests(unittest.TestCase):
 
         for phrase in (
             "Synthetic external-controller conformance example",
-            "does not grant commit, push, merge, close, or Integration authority",
+            "do not grant commit, push, merge, close, or Integration authority",
             "Missing or ambiguous authority fails closed",
             "assigned workspace does not match",
             "reviewer is not independent",
