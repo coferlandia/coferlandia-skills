@@ -294,18 +294,31 @@ If the plan changes materially after approval — scope, architecture, dependenc
 contracts, security boundary, destructive behavior, or supported compatibility — stop and request a
 new approval.
 
-## Phase 5 — Mutation boundary
+## Phase 5 — Approved provisioning boundary
 
-After approval, use only a **currently verified provisioning procedure** for the selected mode.
+After explicit approval, versioned artifact mutation may proceed only through
+[PROVISIONING.md](./PROVISIONING.md).
 
-At the present integration stage, versioned provisioning, role/Kanban configuration, conformance
-checks, and clean-room acceptance are still being developed separately. If the repository does not
-yet contain an applicable verified next-stage procedure:
+Before entering that procedure:
 
-1. do not invent one;
+1. re-read the approved plan and exact source revision;
+2. re-read the selected Hermes profile and current `skills.external_dirs`;
+3. confirm no material scope, security, compatibility, or authority condition changed;
+4. stop for re-approval if any material condition changed.
+
+`PROVISIONING.md` owns source acquisition, source-integrity evidence, revision-specific Agent Skills
+materialization, activation, effective discovery checks, controller/delivery accessibility,
+reexecution, and rollback.
+
+It does **not** authorize role/Kanban configuration, runtime security claims, or clean-room support
+claims that belong to later integration stages.
+
+If `PROVISIONING.md` is missing or does not cover the selected environment safely:
+
+1. do not invent an installation procedure;
 2. do not modify the installation;
 3. return `PLANNED_PENDING_PROVISIONING`;
-4. include the approved plan and the exact missing procedure/capability.
+4. include the approved plan and exact missing capability.
 
 This boundary is intentional.
 
@@ -332,25 +345,34 @@ Return a concise machine- and human-readable result:
 
 ```text
 HERMES_INTEGRATION_PREFLIGHT
-status = CANDIDATE_COMPATIBLE | VERIFIED_COMPATIBLE | UNVERIFIED | INCOMPATIBLE | BLOCKED | PLANNED_PENDING_PROVISIONING
+status = CANDIDATE_COMPATIBLE | VERIFIED_COMPATIBLE | UNVERIFIED | INCOMPATIBLE | BLOCKED | PLANNED_PENDING_PROVISIONING | PROVISIONED_CANDIDATE
 mode = Human-supervised | Controller-supervised
 hermes_version = <exact>
 coferlandia_release = <release or NONE>
 coferlandia_revision = <sha or NONE>
+manifest_fingerprint = <sha256 or NONE>
 profiles = <relevant profiles>
 target_workspace = <local evidence or NONE>
+source_root = <local evidence or NONE>
+runtime_skills = <local evidence or NONE>
+controller_root = <local evidence or NONE>
+previous_revision = <sha or NONE>
 skill_discovery = PASS | FAIL | AMBIGUOUS
+controller_catalog = PASS | FAIL | UNVERIFIED
 collisions = <none | summary>
 security_boundary = PASS | FAIL | UNVERIFIED
 backup_plan = READY | NOT_REQUIRED | MISSING
 rollback_plan = READY | NOT_REQUIRED | MISSING
-mutations_performed = none
+rollback_verification = PASS | NOT_RUN | BLOCKED
+mutations_performed = none | provisioning-only
 approval = APPROVED | NOT_REQUESTED | NOT_APPROVED
 next_procedure = <public path or NONE>
 limitations = <summary>
 ```
 
-Before approval, `mutations_performed` must always be `none`.
+Before approval, `mutations_performed` must always be `none`. A successful run of
+[PROVISIONING.md](./PROVISIONING.md) may return `PROVISIONED_CANDIDATE`; that still does not mean
+clean-room runtime compatibility has been verified.
 
 ## Public evidence rule
 
