@@ -383,8 +383,9 @@ The reviewer must independently reconstruct:
 
 Publish the canonical review at its required destination.
 
-Only when the exact candidate passes with the canonical acceptance conditions may the reviewer finish
-the runtime review:
+Only when the exact candidate satisfies the canonical review contract — including Critical = 0,
+Important = 0, complete declared scope, and no contradiction with the current authoritative contract —
+may the reviewer finish the runtime review:
 
 ```text
 kanban_complete(
