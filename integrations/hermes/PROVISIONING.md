@@ -508,3 +508,11 @@ The candidate behavior used by this procedure is documented for Hermes Agent v0.
 
 This provisioning contract does not make v0.23.4 a universal compatibility claim. Exact runtime
 support remains tied to the integration's verified compatibility evidence.
+
+## Next stage
+
+After a `PROVISIONED_CANDIDATE` result, configure or execute the selected supervision mode only
+through [WORKFLOW.md](./WORKFLOW.md).
+
+Provisioning success does not itself authorize work admission, profile role assignment, Kanban task
+creation, Qualification, Integration, or work-item closeout.

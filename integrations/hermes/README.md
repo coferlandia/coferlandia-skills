@@ -42,10 +42,13 @@ The integration is split into small public contracts:
 - [AGENTS.md](./AGENTS.md) — read-only discovery, compatibility assessment, planning, approval, and
   fail-closed handoff;
 - [PROVISIONING.md](./PROVISIONING.md) — approved immutable-revision staging, source integrity,
-  Agent Skills activation, controller accessibility, reexecution, and rollback.
+  Agent Skills activation, controller accessibility, reexecution, and rollback;
+- [WORKFLOW.md](./WORKFLOW.md) — Human-supervised invocation and the persistent Controller-supervised
+  native-Kanban workflow, including review, deduplication, recovery, Qualification, and Integration
+  handoffs.
 
-Later stages define supervised role/Kanban configuration, security/conformance probes, clean-room
-acceptance, and final support/maintenance publication.
+Later stages define security/conformance probes, clean-room acceptance, and final support/maintenance
+publication.
 
 ## Architectural boundary
 
@@ -214,18 +217,24 @@ Installation-specific state belongs to the consuming environment.
 The public integration currently defines:
 
 - compatibility discovery and approval through [AGENTS.md](./AGENTS.md);
-- versioned source and Agent Skills provisioning through [PROVISIONING.md](./PROVISIONING.md).
+- versioned source and Agent Skills provisioning through [PROVISIONING.md](./PROVISIONING.md);
+- Human-supervised and persistent Controller-supervised execution through [WORKFLOW.md](./WORKFLOW.md).
 
 The provisioning contract uses immutable revision staging: exact public source checkout, source-byte
 manifest verification, a dedicated flattened Agent Skills runtime directory, preservation of existing
 Hermes external directories, explicit effective-discovery checks, and reference-based rollback.
 
-Role/Kanban configuration, full security/conformance probes, clean-room acceptance, and final public
-support status remain separate later stages. Until those stages are complete:
+The workflow contract uses explicit work admission, stable idempotency keys, bounded native Kanban
+coordination, Development-only `chat dev`, distinct `chat reviewer`, and a dependent
+`gh ci + merge` Delivery card. Kanban terminality never grants Git or work-item-closeout authority.
+
+Full security/conformance probes, clean-room acceptance, and final public support status remain
+separate later stages. Until those stages are complete:
 
 - treat v0.23.4 as a reviewed **candidate**, not a fully verified integration;
-- treat a successful provisioning result as `PROVISIONED_CANDIDATE`, not proof of clean-room support;
-- do not invent missing role/orchestration/security procedures;
+- treat successful provisioning/workflow configuration as candidate evidence, not proof of clean-room
+  support;
+- do not invent missing security/conformance guarantees;
 - do not claim an optional mode is supported merely because the required Hermes feature exists.
 
 ## Success criterion

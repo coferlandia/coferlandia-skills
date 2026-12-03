@@ -294,7 +294,7 @@ If the plan changes materially after approval — scope, architecture, dependenc
 contracts, security boundary, destructive behavior, or supported compatibility — stop and request a
 new approval.
 
-## Phase 5 — Approved provisioning boundary
+## Phase 5 — Approved provisioning and workflow boundary
 
 After explicit approval, versioned artifact mutation may proceed only through
 [PROVISIONING.md](./PROVISIONING.md).
@@ -310,14 +310,19 @@ Before entering that procedure:
 materialization, activation, effective discovery checks, controller/delivery accessibility,
 reexecution, and rollback.
 
-It does **not** authorize role/Kanban configuration, runtime security claims, or clean-room support
-claims that belong to later integration stages.
+After successful provisioning, execution configuration may proceed only through
+[WORKFLOW.md](./WORKFLOW.md):
 
-If `PROVISIONING.md` is missing or does not cover the selected environment safely:
+- Human-supervised mode uses explicit `chat dev -> chat reviewer -> gh ci + merge` execution;
+- Controller-supervised persistent mode uses the native two-card Kanban lifecycle defined there.
 
-1. do not invent an installation procedure;
-2. do not modify the installation;
-3. return `PLANNED_PENDING_PROVISIONING`;
+Neither procedure authorizes unproven runtime security claims or clean-room compatibility claims.
+
+If either public procedure is missing or does not cover the selected environment safely:
+
+1. do not invent an installation or orchestration mechanism;
+2. stop before the uncovered mutation/action;
+3. return the appropriate blocked/pending state;
 4. include the approved plan and exact missing capability.
 
 This boundary is intentional.
@@ -352,6 +357,8 @@ coferlandia_release = <release or NONE>
 coferlandia_revision = <sha or NONE>
 manifest_fingerprint = <sha256 or NONE>
 profiles = <relevant profiles>
+board = <selected-board or NONE>
+work_identity = <canonical-work-identity or NONE>
 target_workspace = <local evidence or NONE>
 source_root = <local evidence or NONE>
 runtime_skills = <local evidence or NONE>
@@ -359,12 +366,13 @@ controller_root = <local evidence or NONE>
 previous_revision = <sha or NONE>
 skill_discovery = PASS | FAIL | AMBIGUOUS
 controller_catalog = PASS | FAIL | UNVERIFIED
+workflow = CONFIGURED_CANDIDATE | NOT_CONFIGURED | NOT_REQUIRED | BLOCKED
 collisions = <none | summary>
 security_boundary = PASS | FAIL | UNVERIFIED
 backup_plan = READY | NOT_REQUIRED | MISSING
 rollback_plan = READY | NOT_REQUIRED | MISSING
 rollback_verification = PASS | NOT_RUN | BLOCKED
-mutations_performed = none | provisioning-only
+mutations_performed = none | provisioning-only | provisioning-and-workflow
 approval = APPROVED | NOT_REQUESTED | NOT_APPROVED
 next_procedure = <public path or NONE>
 limitations = <summary>
