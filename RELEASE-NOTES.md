@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## v2.30.1 (2026-12-03)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| project-orchestrator | 2.11 | 2.12 | Keeps exact reviewer candidate/base identity under deterministic controller ownership while preserving fail-closed semantic review validation. |
+
+### Repository and protocol
+
+- Fixes a #119 positive-control regression where a semantically correct holistic review could be rejected because the model was responsible for reproducing formal Git identity already known by the controller.
+- Keeps reviewer findings, tests and scope deviations model-produced while binding exact candidate/base identity from verified controller state before validation.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.30.0 to v2.30.1 for the compatible Project Orchestrator bug fix.
+
+### Migration or compatibility
+
+- No state-machine, schema, provider, lifecycle, gate, or contract-coverage migration is required.
+
 ## v2.30.0 (2026-12-02)
 
 ### Skills
