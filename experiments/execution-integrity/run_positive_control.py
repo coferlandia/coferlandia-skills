@@ -326,40 +326,42 @@ def run_variant(
 
     state_path = repo / ".git" / "project-orchestrator" / "runs" / run_id / "run-state.json"
     start = time.monotonic()
-    process = subprocess.Popen(
-        command,
-        env=variant_env,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    last_progress: tuple[str | None, int] | None = None
-    while process.poll() is None:
-        if state_path.is_file():
-            try:
-                live_state = json.loads(state_path.read_text(encoding="utf-8"))
-                progress = (
-                    live_state.get("state"),
-                    len(live_state.get("provider_attempts", [])),
-                )
-                if progress != last_progress:
-                    print(
-                        f"progress: state={progress[0]} "
-                        f"provider_attempts={progress[1]}",
-                        flush=True,
+    with stdout_path.open("w", encoding="utf-8", newline="") as stdout_file, stderr_path.open(
+        "w", encoding="utf-8", newline=""
+    ) as stderr_file:
+        process = subprocess.Popen(
+            command,
+            env=variant_env,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdout=stdout_file,
+            stderr=stderr_file,
+        )
+        last_progress: tuple[str | None, int] | None = None
+        while process.poll() is None:
+            if state_path.is_file():
+                try:
+                    live_state = json.loads(state_path.read_text(encoding="utf-8"))
+                    progress = (
+                        live_state.get("state"),
+                        len(live_state.get("provider_attempts", [])),
                     )
-                    last_progress = progress
-            except (OSError, json.JSONDecodeError):
-                pass
-        time.sleep(2)
+                    if progress != last_progress:
+                        print(
+                            f"progress: state={progress[0]} "
+                            f"provider_attempts={progress[1]}",
+                            flush=True,
+                        )
+                        last_progress = progress
+                except (OSError, json.JSONDecodeError):
+                    pass
+            time.sleep(2)
 
-    stdout, stderr = process.communicate()
     elapsed = round(time.monotonic() - start, 2)
     assert_contract_unchanged(spec, contract_bytes)
-    stdout_path.write_text(stdout, encoding="utf-8")
-    stderr_path.write_text(stderr, encoding="utf-8")
+    stdout = stdout_path.read_text(encoding="utf-8")
+    stderr = stderr_path.read_text(encoding="utf-8")
 
     controller_rc = int(process.returncode or 0)
     print(f"controller_rc={controller_rc}")
