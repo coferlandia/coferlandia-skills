@@ -4,7 +4,7 @@ description: >
   Use when a task needs a development role: broad technical analysis/decomposition, a feature
   request, bug, detailed executable work contract, or request to review an implementation against
   its contract. Applies to code changes in Git repositories, including Retouch Mode, concurrent
-  agent work, and supervised or orchestrated integration.
+  agent work, and Human-supervised or Controller-supervised integration.
 license: Apache-2.0
 compatibility: >
   Requires read/write access to the target repository, git, and its relevant validation commands.
@@ -183,7 +183,7 @@ Subroles return semantic results/evidence to the controller.
 
 Use `analyst` when the user or selected project workflow asks for broad technical analysis and
 execution decomposition. Analyst is independently invokable and does not require
-`project-orchestrator`, a coding agent, GitHub, or immediate implementation.
+an execution controller, a coding agent, GitHub, or immediate implementation.
 
 Supported source contracts include:
 
@@ -287,8 +287,9 @@ parent-link convention. Publish the complete canonical analysis as one marked Ep
 ```
 
 The current analysis follows that marker. Later decisions and execution evidence remain separate
-chronological comments. Do not duplicate every task into local files merely for execution; the
-orchestrator creates the standard local snapshot once before workers run.
+chronological comments. Do not duplicate every task into local files merely for execution. When the
+selected authorized controller explicitly requires a local snapshot, that controller owns its own
+one-time materialization before workers run; this is not a generic Analyst requirement.
 
 **Local output:** when GitHub is unavailable, or when local tracking is selected, write the complete
 representation under:
@@ -304,9 +305,10 @@ representation under:
 ```
 
 If `Tracking: GitHub` is already resolved, this local output is not a change to local-fallback
-tracking. It is a complete source contract for the orchestrator's one-time local-to-GitHub
-initialization. Once initialization completes, the local files are the frozen execution snapshot;
-Analyst does not maintain later cross-store synchronization.
+tracking. It is a complete source contract that a selected authorized controller may consume through
+its documented input capabilities. A controller that explicitly supports one-time local-to-GitHub
+materialization may use it for that purpose; other controllers are not required to do so. Analyst
+does not maintain later cross-store synchronization.
 
 Analyst stops after the execution graph passes Atomic + Self-contained + Low-context and regression
 gates. It never implements production code, creates implementation commits, or assigns itself as
@@ -376,10 +378,10 @@ Use `debugger` for bugs, regressions, failing tests, exceptions, data inconsiste
 
 ## Role: coding-agent
 
-Activate `coding-agent` for a sufficiently detailed **Executable Work Contract**; an implementation plan is one supported subtype and needs no duplicate approval declaration. Supported origins include direct detailed specifications, approved plans, Analyst local tasks, and orchestrator-materialized GitHub task contracts.
+Activate `coding-agent` for a sufficiently detailed **Executable Work Contract**; an implementation plan is one supported subtype and needs no duplicate approval declaration. Supported origins include direct detailed specifications, approved plans, Analyst local tasks, and controller-materialized task contracts when the selected controller supports materialization.
 
 1. Read the complete assigned contract and directly referenced execution documents; confirm compatibility with repository reality.
-2. Under direct supervision, use the recorded current-branch/worktree choice; under orchestration, use only the assigned worktree and bounded local contract files.
+2. In Human-supervised mode, use the recorded current-branch/worktree choice; in Controller-supervised mode, use only an explicitly assigned workspace when one exists and the bounded contract files supplied for execution.
 3. For Analyst-decomposed work, avoid repeating broad architecture research; inspect only context needed to execute and validate the prescribed approach.
 4. Escalate only when the contract materially contradicts repository reality, omits a required implementation decision, or is unsafe/impossible; never silently redesign scope.
 5. Use `superpowers:test-driven-development` when available; otherwise follow RED-GREEN-REFACTOR and disclose the fallback.
@@ -400,23 +402,27 @@ scope-changing findings.
 Activate `code-reviewer` when asked to validate implementation against its work contract. The
 reviewer must be distinct from the implementation agent.
 
-1. Standalone: reuse the implementation location. Controller-supervised: review only the exact immutable
-   candidate SHA in the assigned detached review worktree.
+1. Human-supervised: reuse the implementation location unless the approved contract says otherwise.
+   Controller-supervised: review only the exact immutable candidate in the exact review location
+   assigned by the authorized controller when one is supplied. Detached-review-worktree mechanics
+   are controller-specific, not a generic requirement.
 2. Start from the authoritative work contract and apply Execution integrity in three directions:
    contract-to-code (every obligation and applicable failure path exists), code-to-contract (the
    candidate adds no unauthorized scope), and evidence-to-claims (current evidence supports every
    readiness/completion claim). Review omissions as well as changed code, plus regressions, security,
    error handling, concurrency/persistence, edge cases, tests, docs, and out-of-scope changes;
    for relevant agentic boundaries apply **Deterministic Control & Semantic Delegation** in both directions and classify findings by severity, naming concrete risk and the simpler boundary.
-3. Standalone reviewers may correct valid in-scope defects directly. Orchestrated reviewers are
-   read-only and return findings to `fix-agent`.
+3. Human-supervised standalone reviewers may correct valid in-scope defects under their existing
+   role authority. Controller-supervised reviewers are read-only and return findings/evidence to the
+   authorized controller for correction through the selected workflow.
 4. Escalate requirement/scope/architecture/dependency changes rather than implementing them.
 5. Run required validation and never approve with failing checks or unresolved findings.
 6. When review passes, return immutable-SHA evidence to the active integration authority. Review
    approval is not Git authorization.
 
-No development role may mutate the primary worktree in orchestrated mode. The controller owns
-candidate commits, review worktrees, synchronization, integration, and cleanup.
+A Controller-supervised reviewer never mutates the implementation workspace while performing
+independent review. The authorized controller owns only the lifecycle capabilities explicitly granted
+by its contract and repository policy; no generic controller-specific Git/worktree mechanism is implied.
 
 ## Handoff Templates
 
@@ -429,11 +435,11 @@ Work contract executed: {plan/task/reference}
 Repository: {absolute repository path}
 Implementation agent: {identifier}
 Review agent: {identifier | unassigned}
-Control authority: {direct human supervisor | project-orchestrator controller}
+Control authority: {direct human supervisor | authorized controller identifier}
 Base commit: {SHA}
 Worktree path: {absolute path | not a Git repository}
 Branch name: {branch | not applicable}
-Working location: {human-selected isolated worktree | human-selected current branch/working tree | orchestrator-assigned worktree | not a Git repository}
+Working location: {human-selected isolated worktree | human-selected current branch/working tree | controller-assigned workspace | not a Git repository}
 Files changed:
 - {path} - {reason}
 Tests and validation commands executed:
@@ -457,7 +463,7 @@ Work contract checked: {reference}
 Implementation worktree: {absolute path}
 Branch / base commit: {branch} / {SHA}
 Implementation agent / review agent: {identifiers}
-Control authority: {direct human supervisor | project-orchestrator controller}
+Control authority: {direct human supervisor | authorized controller identifier}
 Candidate commit: {immutable SHA | uncommitted standalone diff}
 Findings: {severity, file, disposition | none}
 Corrections made: {none | list}
@@ -485,12 +491,10 @@ affects them.
 - **Analyst merely splits headings:** wrong. Analyst owns broad context and must resolve material
   implementation/reuse/dependency/regression decisions before publishing low-context tasks.
 - **Low-context means under-specified:** wrong. It means context was preprocessed and narrowed.
-- **Coding-agent browses GitHub in orchestrated task mode:** wrong. It receives local bounded
-  contracts; the controller owns GitHub access.
+- **Coding-agent assumes controller credentials in Controller-supervised mode:** wrong. It receives the bounded contract/context needed for its role; controller-specific GitHub or runtime credentials are not generic worker requirements.
 - **Direct human task silently creates a worktree:** wrong. The human-selected current branch or
   isolated-worktree choice must be explicit.
-- **Review approval equals Git authorization:** wrong. Standalone Git mutation needs current human
-  authorization; orchestrated Git mutation belongs only to the controller.
+- **Review approval equals Git authorization:** wrong. Human-supervised standalone Git mutation needs current human authorization; Controller-supervised Git operations require explicit controller authority and never follow from review approval alone.
 - **Implementation agent self-reviews:** prohibited; reviewer identity must be distinct.
 - **Scope-changing review fix:** escalate rather than changing the approved contract.
 - **Acceptance criterion promoted to a phase:** wrong. Keep tests, A/B checks, benchmarks and other
