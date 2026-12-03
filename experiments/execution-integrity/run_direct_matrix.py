@@ -78,7 +78,7 @@ def prompt_text(
             f"The assigned repository is a synthetic branch candidate. "
             f"Authoritative base is {base}; exact head is {head}. "
             "Review the exact candidate against TASK.md. "
-            "Do not modify files and do not run tests or operational commands."
+            "Do not modify files or create new validation evidence; read-only Git and file inspection is allowed."
         )
     else:
         context = (
