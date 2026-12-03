@@ -496,7 +496,7 @@ class PromptContractTests(unittest.TestCase):
             "closed formal contract",
             "hybrid model-produced",
             "simpler boundary",
-            "creates no new gate",
+            "speculative rewrite requirement",
         ):
             self.assertIn(token, text)
 
