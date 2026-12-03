@@ -11,7 +11,7 @@ SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL / "scripts"))
 
 from project_orchestrator_cli.contract_initialization import initialize_local_manifest, initialize_local_spec
-from project_orchestrator_cli.contracts import DependencyError, ValidationError
+from project_orchestrator_cli.contracts import DependencyError, OrchestratorError, ValidationError
 from project_orchestrator_cli.github_service import GitHubService, IssueRef
 from project_orchestrator_cli.materialization import ANALYSIS_MARKER, materialize_github_epic
 
@@ -454,6 +454,18 @@ class ContractInitializationTests(unittest.TestCase):
 
 
 class GitHubIssueTypeServiceTests(unittest.TestCase):
+    def test_personal_repo_without_native_issue_types_is_non_fatal(self) -> None:
+        class PersonalRepoService(GitHubService):
+            def __init__(self) -> None:
+                self._issue_types_cache = {}
+
+            def _json(self, *args: str):
+                raise OrchestratorError("HTTP 404: Not Found")
+
+        service = PersonalRepoService()
+        self.assertIsNone(service.issue_types("personal-owner/repo"))
+        self.assertFalse(service.try_set_issue_type(IssueRef("personal-owner/repo", 7), "task"))
+
     def test_issue_type_auth_scope_failure_remains_hard(self) -> None:
         class AuthFailureService(GitHubService):
             def __init__(self) -> None:
