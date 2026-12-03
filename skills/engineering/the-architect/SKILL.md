@@ -15,10 +15,10 @@ compatibility: >
   not commit, push, merge, reset, or rewrite Git history without direct current authorization.
 metadata:
   author: coferlandia
-  version: "1.3.0"
+  version: "1.4.0"
   category: engineering
   status: active
-  tested: "2026-12-02 - Deterministic Control & Semantic Delegation governance, pressure cases, and cross-surface contract wiring covered by repository tests."
+  tested: "2026-12-02 - Runtime-neutral authorized-controller Architecture Gate handoffs and existing architecture governance covered by repository tests."
 ---
 
 ## Context

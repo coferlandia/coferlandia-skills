@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## v2.30.0 (2026-12-02)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.13 | 4.14 | Makes development execution depend on runtime-neutral authorized-control capabilities instead of Project Orchestrator-specific workspace/Git/materialization mechanics. |
+| coferlandia-project-manager | 0.10.0 | 0.11.0 | Separates Human-supervised/Controller-supervised execution mode from the selected controller implementation. |
+| the-architect | 1.3.0 | 1.4.0 | Generalizes Architecture Gate enforcement and managed-addendum handoff to any authorized execution controller. |
+
+### Repository and protocol
+
+- Defines one shared **Authorized control authority** contract with explicit Human-supervised and Controller-supervised modes and separate capability boundaries for plan/scope approval, workspace assignment, Git operations, candidate identity, independent review, Qualification evidence, and Integration authorization.
+- Adds fail-closed conformance for missing or ambiguous authority, wrong assigned workspace, non-independent review, stale candidate/evidence, and controller state that attempts to widen privileges.
+- Adds a synthetic external-controller conformance case proving that a controller can coordinate only the capabilities it was granted without implementing Project Orchestrator internals.
+- Updates README and Skills Guide so controllers consume the shared SDLC contracts while runtime credentials, queues, runners, deployment choices, and other instance policy remain in consuming repositories.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.29.0 to v2.30.0 for the new compatible runtime-neutral controller capability.
+
+### Migration or compatibility
+
+- Existing Human-supervised workflows remain supported, including the direct-current-human standalone-reviewer exception.
+- Project Orchestrator remains supported as the bundled explicit controller and keeps its existing state machine, claims, worktree, Git, materialization, recovery, and integration mechanics unchanged.
+- External controllers are not required to implement Project Orchestrator schemas or lifecycle internals; they must satisfy only the shared contracts and the explicit capabilities they own.
+- Direct-plan, Retouch, LOCAL/GITHUB_NATIVE strategy separation, exact-candidate independent review, and completed-development closeout at verified Integration remain unchanged.
+- The #119 evaluation baseline/harness and historical evidence are unchanged.
+
 ## v2.29.0 (2026-12-02)
 
 ### Skills

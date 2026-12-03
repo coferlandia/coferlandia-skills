@@ -181,11 +181,13 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.29.0 — 2026-12-02**
+**v2.30.0 — 2026-12-02**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| project-orchestrator | 2.11 | Adds deterministic Epic/Task/Bug GitHub work-item classification with safe native Issue Type fallback and the minimal append-only semantic execution chronology missing from GitHub-native history. |
+| software-development | 4.14 | Makes Human-supervised and Controller-supervised development depend on explicit runtime-neutral authority capabilities rather than controller internals. |
+| coferlandia-project-manager | 0.11.0 | Separates execution mode from the selected controller implementation and preserves explicit authority boundaries. |
+| the-architect | 1.4.0 | Applies Architecture Gate and addendum handoffs to any authorized execution controller without requiring Project Orchestrator mechanics. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

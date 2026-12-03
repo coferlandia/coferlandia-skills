@@ -13,10 +13,10 @@ compatibility: >
   local `.agent/work-items/` contracts when GitHub is unavailable or local tracking is selected.
 metadata:
   author: coferlandia
-  version: "0.10.0"
+  version: "0.11.0"
   category: ops
   status: active
-  tested: "2026-11-29 - External provider registry, read-only doctor/install handoff, Superpowers compatibility wrappers, and cross-role specialist boundaries covered by contract tests."
+  tested: "2026-12-02 - Runtime-neutral execution-mode/controller selection and existing project-planning boundaries covered by workflow contract tests."
 ---
 
 ## Context

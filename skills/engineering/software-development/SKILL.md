@@ -11,7 +11,7 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.13"
+  version: "4.14"
   category: engineering
   status: active
   tested: "2026-12-02 - KISS lifecycle, execution integrity, deterministic/semantic responsibility placement, reviewer boundaries, and pressure cases covered by contract tests."
