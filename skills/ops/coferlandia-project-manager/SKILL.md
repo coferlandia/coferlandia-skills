@@ -140,7 +140,7 @@ Record the resolved choice once so downstream roles do not repeatedly ask for it
 Tracking: GitHub | local fallback
 Decomposition: Analyst | none
 Execution mode: Human-supervised | Controller-supervised
-Controller implementation: Project Orchestrator | external authorized controller | none
+Controller implementation: Project Orchestrator | <authorized controller identifier> | none
 Worker profile: Basic coding agents | capable coding agent
 Review: Per-task + final Epic review | final independent review
 Integration: Single PR / squash merge | explicitly selected alternative
