@@ -13,6 +13,8 @@ from .contracts import DependencyError, OrchestratorError, ValidationError
 
 ISSUE_URL_RE = re.compile(r"^https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/issues/(?P<number>\d+)(?:/.*)?$")
 
+ISSUE_TYPE_API_VERSION = "2026-03-10"
+NATIVE_ISSUE_TYPES = {"epic": "Epic", "task": "Task", "bug": "Bug"}
 
 @dataclass(frozen=True)
 class IssueRef:
@@ -149,6 +151,8 @@ class GitHubService:
             raise
         except OrchestratorError as exc:
             lowered = str(exc).lower()
+            if "403" in lowered or "forbidden" in lowered or "resource not accessible" in lowered or "permission" in lowered:
+                raise DependencyError(str(exc)) from exc
             if "404" in lowered or "not found" in lowered:
                 self._issue_types_cache[repository] = None
                 return None
@@ -184,6 +188,8 @@ class GitHubService:
             raise
         except OrchestratorError as exc:
             lowered = str(exc).lower()
+            if "403" in lowered or "forbidden" in lowered or "resource not accessible" in lowered or "permission" in lowered:
+                raise DependencyError(str(exc)) from exc
             if "422" in lowered or "validation failed" in lowered:
                 return False
             raise
