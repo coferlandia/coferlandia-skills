@@ -185,9 +185,9 @@ AGENTS.md        Entry point for agents
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| software-development | 4.14 | Makes Human-supervised and Controller-supervised development depend on explicit runtime-neutral authority capabilities rather than controller internals. |
-| coferlandia-project-manager | 0.11.0 | Separates execution mode from the selected controller implementation and preserves explicit authority boundaries. |
-| the-architect | 1.4.0 | Applies Architecture Gate and addendum handoffs to any authorized execution controller without requiring Project Orchestrator mechanics. |
+| software-development | 4.14 | Makes development execution depend on runtime-neutral authorized-control capabilities instead of Project Orchestrator-specific workspace/Git/materialization mechanics. |
+| coferlandia-project-manager | 0.11.0 | Separates Human-supervised/Controller-supervised execution mode from the selected controller implementation. |
+| the-architect | 1.4.0 | Generalizes Architecture Gate enforcement and managed-addendum handoff to any authorized execution controller. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
