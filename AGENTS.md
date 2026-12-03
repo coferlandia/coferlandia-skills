@@ -89,6 +89,7 @@ Every rule has one owner. Other documents link to it instead of copying competin
 |---|---|
 | Naming, categories, commit convention, and skill version format | [`_protocol/NAMING_CONVENTIONS.md`](./_protocol/NAMING_CONVENTIONS.md) |
 | Quality and safety checklist | [`_protocol/QUALITY_STANDARDS.md`](./_protocol/QUALITY_STANDARDS.md) |
+| Deterministic Control & Semantic Delegation architecture principle | [`skills/engineering/the-architect/SKILL.md#deterministic-control--semantic-delegation`](./skills/engineering/the-architect/SKILL.md#deterministic-control--semantic-delegation) |
 | SKILL.md format and progressive disclosure | [agentskills.io/specification](https://agentskills.io/specification) |
 | Skill inventory and row format | [`skills/INDEX.md`](./skills/INDEX.md) |
 | Chat prompt identity/aliases/composition | [`prompts/registry.json`](./prompts/registry.json) |

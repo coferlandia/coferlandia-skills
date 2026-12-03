@@ -19,7 +19,7 @@ It is probably not the right fit when you only need isolated prompt snippets, ex
 
 - **Agent Skills are operational contracts, not prompt fragments.** Each skill defines activation conditions, authority, boundaries, outputs, and completion criteria.
 - **Chat delivery controllers are first-class but distinct.** `chat-coder`, `chat-reviewer`, `ci`, `merge`, `chat-release`, and `hotfix` are centrally maintained prompts for Chat execution surfaces; `local-ci` and `local-release` provide the corresponding LOCAL qualification surfaces.
-- **Semantic judgment and deterministic control are separated.** Models reason and produce domain work; code owns mechanical state, validation, and lifecycle operations where reliability matters.
+- **Deterministic Control & Semantic Delegation.** Deterministic code owns responsibilities that admit explicit, complete and maintainable formal contracts; models own open-ended contextual interpretation and judgment. Closed formal matching remains valid, while semantic outputs are bound to verified context and validated before deterministic execution.
 - **Every responsibility has one owner.** Planning, architecture, implementation, Qualification, Integration, release publication, emergency orchestration, and durable knowledge are not silently duplicated.
 - **Autonomy remains supervised and traceable.** Human or agentic control authorities may approve work, but consequential decisions and evidence remain inspectable.
 - **Controllers compose without becoming inseparable.** They support complete workflows while remaining independently useful.

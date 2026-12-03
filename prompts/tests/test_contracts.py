@@ -487,6 +487,19 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("Fail closed when the declaration is missing, ambiguous or contradicted by the candidate", text)
         self.assertIn("Never expose or request secret values as qualification evidence", text)
 
+    def test_chat_coder_reviews_deterministic_semantic_responsibility_placement(self):
+        text = (PROMPTS / "chat-coder.md").read_text(encoding="utf-8")
+        for token in (
+            "formally decidable",
+            "verified execution context",
+            "open-ended",
+            "closed formal contract",
+            "structured proposal",
+            "simpler boundary",
+            "creates no new gate",
+        ):
+            self.assertIn(token, text)
+
     def test_bootstrap_is_small(self):
         bootstrap = (PROMPTS / "BOOTSTRAP.md").read_text(encoding="utf-8")
         full = sum(
