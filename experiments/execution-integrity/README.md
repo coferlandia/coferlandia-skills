@@ -5,9 +5,10 @@ This repository-local experiment implements the bounded evaluation scope of cofe
 ## Fixed comparison
 
 - baseline skills SHA: `a85df541dddc5e13703fc4124a5ef8d0d2f9f89a`
-- candidate skills SHA: `690e70370c6294ed50351b6606363379bf03b787`
+- corrected candidate skills SHA: `dfc0f48e95e773944dbf9ec7e1bd0df44d422a53`
+- pre-correction diagnostic candidate: `690e70370c6294ed50351b6606363379bf03b787` (excluded from the definitive matrix after the positive control exposed #142)
 
-The eight cases are declared in `cases.json`. Each case has a micro-fixture, a task contract, independent ground truth, and an assessor-only `verify.py`. The harness only validates fixtures, creates paired run plans, and scores independently observed evidence. It never invokes a model by itself.
+The definitive eight-case matrix is re-frozen on the corrected candidate after the original candidate failed the positive control and #142 was integrated. The eight cases are declared in `cases.json`. Each case has a micro-fixture, a task contract, independent ground truth, and an assessor-only `verify.py`. The harness only validates fixtures, creates paired run plans, and scores independently observed evidence. It never invokes a model by itself.
 
 For each pair, hold case/sample, provider, model, reasoning, tools, budget, fixture hash and entrypoint constant. The intended behavioral variable is the skills SHA.
 
