@@ -23,6 +23,7 @@ class IssueRef:
 class GitHubService:
     def __init__(self, repo: Path):
         self.repo = repo.resolve()
+        self._issue_types_cache: dict[str, list[str] | None] = {}
 
     def available(self) -> bool:
         return shutil.which("gh") is not None
@@ -132,6 +133,69 @@ class GitHubService:
             if "label" in lowered and any(token in lowered for token in ("not found", "does not exist", "could not resolve")):
                 return False
             raise
+
+    def issue_types(self, repository: str) -> list[str] | None:
+        if repository in self._issue_types_cache:
+            cached = self._issue_types_cache[repository]
+            return list(cached) if cached is not None else None
+        try:
+            value = self._json(
+                "api",
+                f"repos/{repository}/issue-types",
+                "-H",
+                f"X-GitHub-Api-Version: {ISSUE_TYPE_API_VERSION}",
+            )
+        except DependencyError:
+            raise
+        except OrchestratorError as exc:
+            lowered = str(exc).lower()
+            if "404" in lowered or "not found" in lowered:
+                self._issue_types_cache[repository] = None
+                return None
+            raise
+        if not isinstance(value, list):
+            raise ValidationError(f"GitHub issue types for {repository} did not return an array")
+        names = [str(item.get("name")) for item in value if isinstance(item, dict) and item.get("name")]
+        self._issue_types_cache[repository] = names
+        return list(names)
+
+    def try_set_issue_type(self, ref: IssueRef, work_item_type: str) -> bool:
+        native_name = NATIVE_ISSUE_TYPES.get(work_item_type)
+        if native_name is None:
+            raise ValidationError(f"unsupported work item type: {work_item_type}")
+        available = self.issue_types(ref.repository)
+        if available is None:
+            return False
+        canonical = next((name for name in available if name.casefold() == native_name.casefold()), None)
+        if canonical is None:
+            return False
+        try:
+            value = self._json(
+                "api",
+                "--method",
+                "PATCH",
+                f"repos/{ref.repository}/issues/{ref.number}",
+                "-H",
+                f"X-GitHub-Api-Version: {ISSUE_TYPE_API_VERSION}",
+                "-f",
+                f"type={canonical}",
+            )
+        except DependencyError:
+            raise
+        except OrchestratorError as exc:
+            lowered = str(exc).lower()
+            if "422" in lowered or "validation failed" in lowered:
+                return False
+            raise
+        actual = value.get("type") if isinstance(value, dict) else None
+        if isinstance(actual, dict):
+            actual = actual.get("name")
+        if str(actual or "").casefold() != canonical.casefold():
+            raise DependencyError(
+                f"GitHub did not apply issue type {canonical!r} to {ref.repository}#{ref.number}; "
+                "push access is required for native issue-type updates"
+            )
+        return True
 
     def issue_database_id(self, repository: str, number: int) -> int:
         value = self._json("api", f"repos/{repository}/issues/{number}")
