@@ -1,5 +1,12 @@
 # Changelog — project-orchestrator
 
+## 2.12 — 2026-12-03
+
+### Fixed
+
+- Binds reviewer `candidate_commit` and `base_commit` from controller-owned Git state before schema and semantic validation, so exact review identity remains fail-closed without requiring the model to infer formal repository identity.
+- Preserves reviewer semantic authority for findings, tests and scope deviations, with regression coverage for wrong or omitted model-supplied identity.
+
 ## 2.11 — 2026-12-02
 
 ### Added

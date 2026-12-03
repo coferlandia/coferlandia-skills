@@ -181,13 +181,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.30.0 — 2026-12-02**
+**v2.30.1 — 2026-12-03**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| software-development | 4.14 | Makes development execution depend on runtime-neutral authorized-control capabilities instead of Project Orchestrator-specific workspace/Git/materialization mechanics. |
-| coferlandia-project-manager | 0.11.0 | Separates Human-supervised/Controller-supervised execution mode from the selected controller implementation. |
-| the-architect | 1.4.0 | Generalizes Architecture Gate enforcement and managed-addendum handoff to any authorized execution controller. |
+| project-orchestrator | 2.12 | Keeps exact reviewer candidate/base identity under deterministic controller ownership while preserving fail-closed semantic review validation. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

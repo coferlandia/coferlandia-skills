@@ -336,6 +336,23 @@ def normalize_provider_result(role: str, value: dict[str, Any]) -> dict[str, Any
     return result
 
 
+def _bind_controller_owned_review_identity(
+    role: str,
+    result: dict[str, Any],
+    state: dict[str, Any],
+    candidate: str | None,
+) -> dict[str, Any]:
+    if role != "code-reviewer":
+        return result
+    bound = dict(result)
+    if candidate is not None:
+        bound["candidate_commit"] = candidate
+    base_commit = state.get("resources", {}).get("epic_base_commit")
+    if base_commit is not None:
+        bound["base_commit"] = base_commit
+    return bound
+
+
 def _blocking_finding(value: Any) -> bool:
     if not isinstance(value, dict):
         return bool(value)
@@ -552,6 +569,7 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
                 if client == "codex":
                     raw_result = normalize_codex_transport_result(raw_result, schema)
                 result = normalize_provider_result(role, raw_result)
+                result = _bind_controller_owned_review_identity(role, result, state, candidate)
                 result["protocol_version"] = "1.0"
                 result["run_id"] = state["run_id"]
                 result["phase_id"] = work_item_id

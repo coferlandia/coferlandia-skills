@@ -160,6 +160,58 @@ class FailClosedOrchestrationTests(unittest.TestCase):
         self.assertIn("blocking finding", joined)
         self.assertIn("scope deviation", joined)
 
+    def test_controller_binds_review_identity_before_validation(self) -> None:
+        from project_orchestrator_cli.engine import (
+            _bind_controller_owned_review_identity,
+            _role_result_errors,
+        )
+
+        state = {"resources": {"epic_base_commit": "expected-base"}}
+        for provider_result in (
+            {
+                "status": "approved",
+                "candidate_commit": "model-candidate",
+                "base_commit": "model-base",
+                "findings": [],
+                "tests": [],
+                "scope_deviations": [],
+            },
+            {
+                "status": "approved",
+                "findings": [],
+                "tests": [],
+                "scope_deviations": [],
+            },
+        ):
+            bound = _bind_controller_owned_review_identity(
+                "code-reviewer",
+                provider_result,
+                state,
+                "expected-candidate",
+            )
+            self.assertEqual(bound["candidate_commit"], "expected-candidate")
+            self.assertEqual(bound["base_commit"], "expected-base")
+            self.assertEqual(
+                _role_result_errors(
+                    "code-reviewer",
+                    bound,
+                    candidate_commit="expected-candidate",
+                    base_commit="expected-base",
+                ),
+                [],
+            )
+
+        untouched = {"status": "completed"}
+        self.assertIs(
+            _bind_controller_owned_review_identity(
+                "completion-verifier",
+                untouched,
+                state,
+                "expected-candidate",
+            ),
+            untouched,
+        )
+
     def test_failed_completion_process_waits_then_resumes_without_recoding(self) -> None:
         repo = self.make_repo()
         fake = repo / "fake-provider.py"
@@ -185,8 +237,8 @@ result = {
     'remaining_work': [],
     'requirement_completion': [{'criterion': 'fixture', 'status': 'completed'}],
     'findings': [],
-    'candidate_commit': candidate.group(1) if candidate else '',
-    'base_commit': base,
+    'candidate_commit': 'model-owned-wrong-candidate',
+    'base_commit': 'model-owned-wrong-base',
     'changed_files': [],
     'tests': [],
     'blockers': [],
