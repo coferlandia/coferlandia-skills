@@ -95,6 +95,12 @@ class FakeGitHub:
         labels = self.labels_by_issue.setdefault(ref.number, [])
         if label not in labels:
             labels.append(label)
+        for item in self.issues:
+            if item["number"] == ref.number:
+                issue_labels = item.setdefault("labels", [])
+                if not any(existing.get("name") == label for existing in issue_labels):
+                    issue_labels.append({"name": label})
+                break
         return True
 
     def ensure_issue_label(self, ref: IssueRef, label: str) -> None:
@@ -462,10 +468,17 @@ class GitHubLabelFallbackServiceTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.add_attempts = 0
                 self.created: list[tuple[str, ...]] = []
+                self.applied = False
 
             def try_add_issue_label(self, ref: IssueRef, label: str) -> bool:
                 self.add_attempts += 1
-                return self.add_attempts > 1
+                if self.add_attempts > 1:
+                    self.applied = True
+                    return True
+                return False
+
+            def issue(self, ref: IssueRef) -> dict:
+                return {"number": ref.number, "labels": [{"name": "type:task"}] if self.applied else []}
 
             def _json(self, *args: str):
                 self.created.append(tuple(args))
@@ -476,6 +489,20 @@ class GitHubLabelFallbackServiceTests(unittest.TestCase):
 
         self.assertEqual(service.add_attempts, 2)
         self.assertTrue(any("repos/acme/repo/labels" in call for call in service.created))
+
+    def test_silently_dropped_fallback_label_is_permission_failure(self) -> None:
+        class SilentLabelService(GitHubService):
+            def __init__(self) -> None:
+                pass
+
+            def try_add_issue_label(self, ref: IssueRef, label: str) -> bool:
+                return True
+
+            def issue(self, ref: IssueRef) -> dict:
+                return {"number": ref.number, "labels": []}
+
+        with self.assertRaises(DependencyError):
+            SilentLabelService().ensure_issue_label(IssueRef("acme/repo", 7), "type:task")
 
     def test_fallback_label_creation_dependency_failure_is_hard(self) -> None:
         class DeniedLabelService(GitHubService):
