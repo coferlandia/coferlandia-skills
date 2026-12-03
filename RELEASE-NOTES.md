@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## v2.29.0 (2026-12-02)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| project-orchestrator | 2.10 | 2.11 | Adds deterministic Epic/Task/Bug GitHub work-item classification with safe native Issue Type fallback and the minimal append-only semantic execution chronology missing from GitHub-native history. |
+
+### Repository and protocol
+
+- Local-origin GitHub materialization now applies stable `type:epic`, `type:task`, or `type:bug` fallback labels and opportunistically applies repository-native `Epic`, `Task`, or `Bug` Issue Types when available.
+- Manifest children default to `task`; only explicit `work_item_type: bug` selects bug classification. Titles and bodies are never used as classification heuristics.
+- Recovery reuses stable contract markers, can add newly available native classification without duplicating Issues, and retains textual `Parent Epic: #N` when native sub-Issues are unavailable.
+- GitHub traceability gains only task-start, accepted validation, material deviation/escalation, and holistic Epic review comments with stable append-only markers; existing commit/review/ready evidence and GitHub-native PR/merge/closure history remain authoritative in their current surfaces.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.28.0 to v2.29.0 for the new compatible GitHub-native orchestration capability.
+
+### Migration or compatibility
+
+- Existing manifests remain compatible because child `work_item_type` defaults to `task`; local tracking remains GitHub-independent.
+- Repositories without native Issue Types continue through deterministic labels. Authentication or permission failures are not downgraded to capability absence.
+- Existing Epic Planner, Analyst, direct-plan, one-Epic-branch, immutable review, squash integration, and work-item closure semantics are unchanged.
+
 ## v2.28.0 (2026-12-02)
 
 ### Skills

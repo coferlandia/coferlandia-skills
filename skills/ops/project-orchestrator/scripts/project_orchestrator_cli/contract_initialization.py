@@ -14,7 +14,11 @@ from .materialization import ANALYSIS_MARKER, analysis_with_contract_coverage, n
 from .work_items import direct_plan_manifest, parse_execution_strategy, sha256_text, validate_manifest
 
 CONTRACT_MARKER_PREFIX = "coferlandia-contract-id"
-EPIC_LABEL = "type:epic"
+WORK_ITEM_LABELS = {
+    "epic": "type:epic",
+    "task": "type:task",
+    "bug": "type:bug",
+}
 
 
 def _atomic_json(path: Path, value: Any) -> None:
@@ -134,6 +138,33 @@ def _ensure_issue(
     created = service.create_issue(repository, title=title, body=body, labels=labels)
     issues.append(created)
     return created, True
+
+
+def _ensure_work_item_classification(service: GitHubService, ref: IssueRef, work_item_type: str) -> None:
+    label = WORK_ITEM_LABELS.get(work_item_type)
+    if label is None:
+        raise ValidationError(f"unsupported work item type: {work_item_type}")
+    service.ensure_issue_label(ref, label)
+    service.try_set_issue_type(ref, work_item_type)
+
+
+def _reconcile_local_origin_classification(manifest: dict[str, Any], service: GitHubService) -> None:
+    source = manifest.get("source") or {}
+    if str(source.get("origin") or source.get("kind") or "github") != "local":
+        return
+    repository = str(source.get("repository") or "")
+    epic_number = source.get("epic_issue") or manifest.get("epic", {}).get("issue")
+    if not repository or epic_number is None:
+        raise ValidationError("GitHub-backed local manifest requires repository and Epic Issue identity")
+    _ensure_work_item_classification(service, IssueRef(repository, int(epic_number)), "epic")
+    for task in manifest.get("tasks", []):
+        if task.get("id") == "DIRECT-PLAN" or task.get("issue") is None:
+            continue
+        _ensure_work_item_classification(
+            service,
+            IssueRef(repository, int(task["issue"])),
+            str(task.get("work_item_type") or "task"),
+        )
 
 
 def _parent_matches(issue: dict[str, Any], epic_number: int) -> bool:
@@ -263,6 +294,7 @@ def initialize_local_manifest(
     service = service or GitHubService(repo)
     if source.get("kind") == "github":
         _validate_existing_mapping(repo, manifest, service)
+        _reconcile_local_origin_classification(manifest, service)
         changed = not bool(source.get("initial_materialization_complete"))
         source["initial_materialization_complete"] = True
         source.setdefault("initialized_at", now())
@@ -282,10 +314,11 @@ def initialize_local_manifest(
         marker=epic_marker,
         title=_title(local["epic_text"], epic_id),
         body=epic_body,
-        labels=[EPIC_LABEL],
+        labels=[WORK_ITEM_LABELS["epic"]],
     )
     epic_number = int(epic["number"])
     epic_ref = IssueRef(repository, epic_number)
+    _ensure_work_item_classification(service, epic_ref, "epic")
 
     analysis_created = False
     if analysis_body is not None:
@@ -302,6 +335,7 @@ def initialize_local_manifest(
         task_id = str(task["id"])
         task_marker = _marker("task", task_id)
         task_body = _with_marker(local["task_texts"][task_id], task_marker, parent_epic=epic_number)
+        work_item_type = str(task.get("work_item_type") or "task")
         issue, created = _ensure_issue(
             service,
             repository,
@@ -309,8 +343,10 @@ def initialize_local_manifest(
             marker=task_marker,
             title=_title(local["task_texts"][task_id], task_id),
             body=task_body,
+            labels=[WORK_ITEM_LABELS[work_item_type]],
         )
         issue_number = int(issue["number"])
+        _ensure_work_item_classification(service, IssueRef(repository, issue_number), work_item_type)
         if not created and not _parent_matches(issue, epic_number):
             raise ValidationError(f"recovered task marker {task_marker} is not linked to Epic #{epic_number}")
         if created:

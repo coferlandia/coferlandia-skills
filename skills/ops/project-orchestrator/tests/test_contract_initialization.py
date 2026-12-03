@@ -11,8 +11,8 @@ SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL / "scripts"))
 
 from project_orchestrator_cli.contract_initialization import initialize_local_manifest, initialize_local_spec
-from project_orchestrator_cli.contracts import ValidationError
-from project_orchestrator_cli.github_service import IssueRef
+from project_orchestrator_cli.contracts import DependencyError, OrchestratorError, ValidationError
+from project_orchestrator_cli.github_service import GitHubService, IssueRef
 from project_orchestrator_cli.materialization import ANALYSIS_MARKER, materialize_github_epic
 
 GITHUB_STRATEGY = """## Execution Strategy
@@ -42,6 +42,10 @@ class FakeGitHub:
         self.next_number = 40
         self.native_links: list[tuple] = []
         self.project_items: list[int] = []
+        self.labels_by_issue: dict[int, list[str]] = {}
+        self.native_types_by_issue: dict[int, str] = {}
+        self.available_native_types: set[str] | None = {"Epic", "Task", "Bug"}
+        self.sub_issue_supported = True
         self.issue_calls = 0
         self.repository_calls = 0
 
@@ -83,9 +87,35 @@ class FakeGitHub:
             "parent": None,
         }
         self.next_number += 1
+        if labels:
+            self.labels_by_issue[item["number"]] = list(labels)
         return item
 
+    def try_add_issue_label(self, ref: IssueRef, label: str) -> bool:
+        labels = self.labels_by_issue.setdefault(ref.number, [])
+        if label not in labels:
+            labels.append(label)
+        for item in self.issues:
+            if item["number"] == ref.number:
+                issue_labels = item.setdefault("labels", [])
+                if not any(existing.get("name") == label for existing in issue_labels):
+                    issue_labels.append({"name": label})
+                break
+        return True
+
+    def ensure_issue_label(self, ref: IssueRef, label: str) -> None:
+        self.try_add_issue_label(ref, label)
+
+    def try_set_issue_type(self, ref: IssueRef, work_item_type: str) -> bool:
+        native = {"epic": "Epic", "task": "Task", "bug": "Bug"}[work_item_type]
+        if self.available_native_types is None or native not in self.available_native_types:
+            return False
+        self.native_types_by_issue[ref.number] = native
+        return True
+
     def try_add_sub_issue(self, repository: str, epic_number: int, task_number: int) -> bool:
+        if not self.sub_issue_supported:
+            return False
         self.native_links.append((repository, epic_number, task_number))
         return True
 
@@ -187,6 +217,83 @@ class ContractInitializationTests(unittest.TestCase):
         self.assertIsNotNone(service.existing_comment_with_marker(IssueRef("acme/repo", 40), ANALYSIS_MARKER))
         self.assertTrue(result["performed"])
         self.assertTrue(result["created_analysis"])
+
+    def test_local_to_github_classifies_epic_and_default_task(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        path = write_local(repo)
+        service = FakeGitHub()
+
+        initialize_local_manifest(repo, path, service=service)
+
+        self.assertEqual(service.labels_by_issue[40], ["type:epic"])
+        self.assertEqual(service.labels_by_issue[41], ["type:task"])
+        self.assertEqual(service.native_types_by_issue, {40: "Epic", 41: "Task"})
+
+    def test_explicit_child_bug_classification_is_not_inferred_from_title(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        path = write_local(repo)
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["tasks"][0]["title"] = "Ordinary maintenance"
+        manifest["tasks"][0]["work_item_type"] = "bug"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        service = FakeGitHub()
+
+        initialize_local_manifest(repo, path, service=service)
+
+        self.assertEqual(service.labels_by_issue[41], ["type:bug"])
+        self.assertEqual(service.native_types_by_issue[41], "Bug")
+
+    def test_native_issue_type_unavailable_preserves_label_fallback(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        path = write_local(repo)
+        service = FakeGitHub()
+        service.available_native_types = None
+
+        initialize_local_manifest(repo, path, service=service)
+
+        self.assertEqual(service.labels_by_issue[40], ["type:epic"])
+        self.assertEqual(service.labels_by_issue[41], ["type:task"])
+        self.assertEqual(service.native_types_by_issue, {})
+
+    def test_recovery_applies_new_native_capability_without_duplicate_issues(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        path = write_local(repo)
+        service = FakeGitHub()
+        service.available_native_types = None
+        initialize_local_manifest(repo, path, service=service)
+        issue_numbers = [item["number"] for item in service.issues]
+
+        service.available_native_types = {"Epic", "Task", "Bug"}
+        result = initialize_local_manifest(repo, path, service=service)
+
+        self.assertFalse(result["performed"])
+        self.assertEqual([item["number"] for item in service.issues], issue_numbers)
+        self.assertEqual(service.native_types_by_issue, {40: "Epic", 41: "Task"})
+
+    def test_native_sub_issue_unavailable_keeps_textual_parent_link(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        path = write_local(repo)
+        service = FakeGitHub()
+        service.sub_issue_supported = False
+
+        initialize_local_manifest(repo, path, service=service)
+
+        task = next(item for item in service.issues if item["number"] == 41)
+        self.assertIn("Parent Epic: #40", task["body"])
+        self.assertEqual(service.native_links, [])
+
+    def test_invalid_child_work_item_type_fails_before_github_mutation(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        path = write_local(repo)
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["tasks"][0]["work_item_type"] = "epic"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        service = FakeGitHub()
+
+        with self.assertRaisesRegex(ValidationError, "work_item_type"):
+            initialize_local_manifest(repo, path, service=service)
+
+        self.assertEqual(service.issues, [])
 
     def test_local_contract_coverage_projects_into_canonical_analysis_comment(self) -> None:
         repo = Path(tempfile.mkdtemp())
@@ -353,6 +460,102 @@ class ContractInitializationTests(unittest.TestCase):
         self.assertTrue(result["required"])
         self.assertNotIn("epic_issue", result["manifest"]["source"])
         self.assertFalse((repo / ".agent").exists())
+
+
+class GitHubLabelFallbackServiceTests(unittest.TestCase):
+    def test_missing_fallback_label_is_created_then_applied(self) -> None:
+        class MissingLabelService(GitHubService):
+            def __init__(self) -> None:
+                self.add_attempts = 0
+                self.created: list[tuple[str, ...]] = []
+                self.applied = False
+
+            def try_add_issue_label(self, ref: IssueRef, label: str) -> bool:
+                self.add_attempts += 1
+                if self.add_attempts > 1:
+                    self.applied = True
+                    return True
+                return False
+
+            def issue(self, ref: IssueRef) -> dict:
+                return {"number": ref.number, "labels": [{"name": "type:task"}] if self.applied else []}
+
+            def _json(self, *args: str):
+                self.created.append(tuple(args))
+                return {"name": "type:task"}
+
+        service = MissingLabelService()
+        service.ensure_issue_label(IssueRef("acme/repo", 7), "type:task")
+
+        self.assertEqual(service.add_attempts, 2)
+        self.assertTrue(any("repos/acme/repo/labels" in call for call in service.created))
+
+    def test_silently_dropped_fallback_label_is_permission_failure(self) -> None:
+        class SilentLabelService(GitHubService):
+            def __init__(self) -> None:
+                pass
+
+            def try_add_issue_label(self, ref: IssueRef, label: str) -> bool:
+                return True
+
+            def issue(self, ref: IssueRef) -> dict:
+                return {"number": ref.number, "labels": []}
+
+        with self.assertRaises(DependencyError):
+            SilentLabelService().ensure_issue_label(IssueRef("acme/repo", 7), "type:task")
+
+    def test_fallback_label_creation_dependency_failure_is_hard(self) -> None:
+        class DeniedLabelService(GitHubService):
+            def __init__(self) -> None:
+                pass
+
+            def try_add_issue_label(self, ref: IssueRef, label: str) -> bool:
+                return False
+
+            def _json(self, *args: str):
+                raise DependencyError("missing scope")
+
+        with self.assertRaises(DependencyError):
+            DeniedLabelService().ensure_issue_label(IssueRef("acme/repo", 7), "type:task")
+
+
+class GitHubIssueTypeServiceTests(unittest.TestCase):
+    def test_personal_repo_without_native_issue_types_is_non_fatal(self) -> None:
+        class PersonalRepoService(GitHubService):
+            def __init__(self) -> None:
+                self._issue_types_cache = {}
+
+            def _json(self, *args: str):
+                raise OrchestratorError("HTTP 404: Not Found")
+
+        service = PersonalRepoService()
+        self.assertIsNone(service.issue_types("personal-owner/repo"))
+        self.assertFalse(service.try_set_issue_type(IssueRef("personal-owner/repo", 7), "task"))
+
+    def test_issue_type_auth_scope_failure_remains_hard(self) -> None:
+        class AuthFailureService(GitHubService):
+            def __init__(self) -> None:
+                pass
+
+            def issue_types(self, repository: str):
+                raise DependencyError("missing scope")
+
+        with self.assertRaises(DependencyError):
+            AuthFailureService().try_set_issue_type(IssueRef("acme/repo", 7), "task")
+
+    def test_silently_dropped_issue_type_is_treated_as_permission_failure(self) -> None:
+        class SilentDropService(GitHubService):
+            def __init__(self) -> None:
+                pass
+
+            def issue_types(self, repository: str):
+                return ["Task"]
+
+            def _json(self, *args: str):
+                return {"number": 7, "type": None}
+
+        with self.assertRaises(DependencyError):
+            SilentDropService().try_set_issue_type(IssueRef("acme/repo", 7), "task")
 
 
 if __name__ == "__main__":

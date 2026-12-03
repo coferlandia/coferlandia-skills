@@ -166,13 +166,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.28.0 — 2026-12-02**
+**v2.29.0 — 2026-12-02**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| the-architect | 1.3.0 | Establishes Deterministic Control & Semantic Delegation as the canonical architecture principle and applies it to materially relevant agentic Preflight/Assessment through the existing Materiality Gate. |
-| software-development | 4.13 | Applies the two-sided responsibility-placement criterion to analysis, implementation, and independent review while preserving valid closed formal and hybrid designs. |
-| project-orchestrator | 2.10 | Delivers the responsibility-placement criterion to effective orchestrated worker prompts without changing controller identity, retry, Git, result-schema, or lifecycle authority. |
+| project-orchestrator | 2.11 | Adds deterministic Epic/Task/Bug GitHub work-item classification with safe native Issue Type fallback and the minimal append-only semantic execution chronology missing from GitHub-native history. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

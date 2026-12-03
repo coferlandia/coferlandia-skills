@@ -13,6 +13,8 @@ from .contracts import DependencyError, OrchestratorError, ValidationError
 
 ISSUE_URL_RE = re.compile(r"^https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/issues/(?P<number>\d+)(?:/.*)?$")
 
+ISSUE_TYPE_API_VERSION = "2026-03-10"
+NATIVE_ISSUE_TYPES = {"epic": "Epic", "task": "Task", "bug": "Bug"}
 
 @dataclass(frozen=True)
 class IssueRef:
@@ -23,6 +25,7 @@ class IssueRef:
 class GitHubService:
     def __init__(self, repo: Path):
         self.repo = repo.resolve()
+        self._issue_types_cache: dict[str, list[str] | None] = {}
 
     def available(self) -> bool:
         return shutil.which("gh") is not None
@@ -132,6 +135,119 @@ class GitHubService:
             if "label" in lowered and any(token in lowered for token in ("not found", "does not exist", "could not resolve")):
                 return False
             raise
+
+    def _issue_has_label(self, ref: IssueRef, label: str) -> bool:
+        issue = self.issue(ref)
+        labels = issue.get("labels") if isinstance(issue, dict) else None
+        if not isinstance(labels, list):
+            return False
+        return any(
+            (str(item.get("name") or "") if isinstance(item, dict) else str(item)).casefold()
+            == label.casefold()
+            for item in labels
+        )
+
+    def ensure_issue_label(self, ref: IssueRef, label: str) -> None:
+        if self.try_add_issue_label(ref, label):
+            if self._issue_has_label(ref, label):
+                return
+            raise DependencyError(
+                f"GitHub did not apply fallback label {label!r} to {ref.repository}#{ref.number}; "
+                "sufficient Issue label permission is required"
+            )
+        try:
+            self._json(
+                "api",
+                f"repos/{ref.repository}/labels",
+                "-f",
+                f"name={label}",
+                "-f",
+                "color=ededed",
+                "-f",
+                f"description=Coferlandia work-item classification: {label}",
+            )
+        except DependencyError:
+            raise
+        except OrchestratorError as exc:
+            lowered = str(exc).lower()
+            if "422" not in lowered and "already_exists" not in lowered and "already exists" not in lowered:
+                raise
+        if not self.try_add_issue_label(ref, label):
+            raise OrchestratorError(
+                f"GitHub fallback label {label!r} could not be applied to {ref.repository}#{ref.number}"
+            )
+        if not self._issue_has_label(ref, label):
+            raise DependencyError(
+                f"GitHub did not apply fallback label {label!r} to {ref.repository}#{ref.number}; "
+                "sufficient Issue label permission is required"
+            )
+
+    def issue_types(self, repository: str) -> list[str] | None:
+        if repository in self._issue_types_cache:
+            cached = self._issue_types_cache[repository]
+            return list(cached) if cached is not None else None
+        try:
+            value = self._json(
+                "api",
+                f"repos/{repository}/issue-types",
+                "-H",
+                f"X-GitHub-Api-Version: {ISSUE_TYPE_API_VERSION}",
+            )
+        except DependencyError:
+            raise
+        except OrchestratorError as exc:
+            lowered = str(exc).lower()
+            if "403" in lowered or "forbidden" in lowered or "resource not accessible" in lowered or "permission" in lowered:
+                raise DependencyError(str(exc)) from exc
+            if "404" in lowered or "not found" in lowered:
+                self._issue_types_cache[repository] = None
+                return None
+            raise
+        if not isinstance(value, list):
+            raise ValidationError(f"GitHub issue types for {repository} did not return an array")
+        names = [str(item.get("name")) for item in value if isinstance(item, dict) and item.get("name")]
+        self._issue_types_cache[repository] = names
+        return list(names)
+
+    def try_set_issue_type(self, ref: IssueRef, work_item_type: str) -> bool:
+        native_name = NATIVE_ISSUE_TYPES.get(work_item_type)
+        if native_name is None:
+            raise ValidationError(f"unsupported work item type: {work_item_type}")
+        available = self.issue_types(ref.repository)
+        if available is None:
+            return False
+        canonical = next((name for name in available if name.casefold() == native_name.casefold()), None)
+        if canonical is None:
+            return False
+        try:
+            value = self._json(
+                "api",
+                "--method",
+                "PATCH",
+                f"repos/{ref.repository}/issues/{ref.number}",
+                "-H",
+                f"X-GitHub-Api-Version: {ISSUE_TYPE_API_VERSION}",
+                "-f",
+                f"type={canonical}",
+            )
+        except DependencyError:
+            raise
+        except OrchestratorError as exc:
+            lowered = str(exc).lower()
+            if "403" in lowered or "forbidden" in lowered or "resource not accessible" in lowered or "permission" in lowered:
+                raise DependencyError(str(exc)) from exc
+            if "422" in lowered or "validation failed" in lowered:
+                return False
+            raise
+        actual = value.get("type") if isinstance(value, dict) else None
+        if isinstance(actual, dict):
+            actual = actual.get("name")
+        if str(actual or "").casefold() != canonical.casefold():
+            raise DependencyError(
+                f"GitHub did not apply issue type {canonical!r} to {ref.repository}#{ref.number}; "
+                "push access is required for native issue-type updates"
+            )
+        return True
 
     def issue_database_id(self, repository: str, number: int) -> int:
         value = self._json("api", f"repos/{repository}/issues/{number}")

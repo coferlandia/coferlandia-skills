@@ -69,7 +69,7 @@ class CrossSkillIntegrationTests(unittest.TestCase):
         versions = {
             "skills/ops/coferlandia-project-manager/SKILL.md": 'version: "0.10.0"',
             "skills/engineering/software-development/SKILL.md": 'version: "4.13"',
-            "skills/ops/project-orchestrator/SKILL.md": 'version: "2.10"',
+            "skills/ops/project-orchestrator/SKILL.md": 'version: "2.11"',
             "skills/content/project-documentation-archivist/SKILL.md": 'version: "3.1.0"',
             "skills/engineering/the-architect/SKILL.md": 'version: "1.3.0"',
         }

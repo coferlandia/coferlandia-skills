@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.10"
+  version: "2.11"
   category: ops
   status: active
-  tested: "2026-12-02 - Deterministic/semantic responsibility-placement worker wiring plus Codex/OpenCode transport and orchestration contracts covered across repository CI."
+  tested: "2026-12-02 - GitHub work-item classification, semantic audit chronology, deterministic/semantic responsibility placement, and provider transport covered across repository CI."
 ---
 
 ## Context
@@ -133,11 +133,19 @@ The local tree is:
 ```
 
 Stable contract markers make interrupted local-to-GitHub initialization retry-safe and prevent
-Issue duplication. Source hashes, timestamps, and revisions remain passive provenance. After
-initialization, the local tree is the frozen contract snapshot for that run: the controller does not
-re-fetch, compare, refresh, merge, or propagate later contract-body changes. Issue comments,
-Project status, commit linkage, the final PR, closure, and archival remain active operational
-traceability and are not contract synchronization.
+Issue duplication. Local-origin GitHub materialization classifies the Epic as `epic` and each child
+as `task` by default or `bug` only when its manifest explicitly declares
+`work_item_type: bug`. The controller always applies the corresponding `type:epic`,
+`type:task`, or `type:bug` fallback label and opportunistically applies the repository's native
+GitHub `Epic`, `Task`, or `Bug` Issue Type when that capability is available. It never infers a
+bug classification from title/body text. Capability absence is non-fatal; authentication or
+permission failure remains a dependency error.
+
+Source hashes, timestamps, and revisions remain passive provenance. After initialization, the local
+tree is the frozen contract snapshot for that run: the controller does not re-fetch, compare,
+refresh, merge, or propagate later contract-body changes. Issue comments, Project status, commit
+linkage, the final PR, closure, and archival remain active operational traceability; they are
+operational evidence, not contract synchronization.
 
 ## Execution lifecycle
 
@@ -210,6 +218,11 @@ Review: round 1
 
 Task commits never use `Closes`, `Fixes`, or `Resolves`. The final PR owns delivery closure.
 Machine-generated Issue comments use stable markers so retry/resume does not duplicate evidence.
+The custom append-only audit trail records only semantic execution evidence that GitHub's native
+timeline cannot reconstruct: task claim/start, the deterministic validation result used to accept a
+task candidate, material deviation/escalation evidence when present, and every holistic Epic review
+result. Commit/review/ready evidence remains on its existing markers, while PR creation, merge and
+Issue closure remain GitHub-native history rather than duplicated ceremonial comments.
 
 ## Durable claims
 

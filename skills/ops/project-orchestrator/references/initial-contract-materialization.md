@@ -41,19 +41,27 @@ Workers use these files without GitHub access.
 For a complete local manifest whose resolved tracking is GitHub:
 
 1. Validate the Epic, analysis, manifest, every task file, strategy, and DAG before any external write.
-2. Resolve or create the Epic using a stable `coferlandia-contract-id` marker.
-3. Resolve or create task Issues using stable task markers.
-4. Establish native sub-Issue linkage when supported and retain `Parent Epic: #<number>` as the
-   explicit fallback.
-5. Publish the complete current analysis in one Epic comment beginning with:
+2. Resolve or create the Epic using a stable `coferlandia-contract-id` marker and classify it
+   with fallback label `type:epic`; apply native GitHub Issue Type `Epic` when the repository
+   exposes that capability.
+3. Resolve or create task Issues using stable task markers. Children default to
+   `work_item_type: task`; an explicit `work_item_type: bug` selects bug classification. Never
+   infer bug from title/body text. Apply the deterministic `type:task` / `type:bug` fallback
+   label and opportunistically the matching native `Task` / `Bug` Issue Type.
+4. Treat unavailable native Issue Types as a non-fatal capability fallback. Authentication and
+   permission failures remain hard dependency errors. Recovery reuses the same marked Issue and may
+   apply a newly available native type without creating another Issue.
+5. Establish native sub-Issue linkage when supported and retain `Parent Epic: #<number>` as the
+   explicit readable/recoverable fallback.
+6. Publish the complete current analysis in one Epic comment beginning with:
 
 ```html
 <!-- coferlandia-analysis-contract -->
 ```
 
-6. Add Issues to a configured GitHub Project only as an operational projection.
-7. Atomically persist repository/Epic/task Issue identities into `manifest.json`.
-8. Continue execution from the already validated local files.
+7. Add Issues to a configured GitHub Project only as an operational projection.
+8. Atomically persist repository/Epic/task Issue identities into `manifest.json`.
+9. Continue execution from the already validated local files.
 
 Stable markers make interruption recovery idempotent. Titles are never sufficient identity.
 

@@ -392,9 +392,14 @@ def execute_claimed_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict
 
         engine._invoke = guarded_invoke
         try:
-            return engine.execute_run(repo, run_id, config)
+            result = engine.execute_run(repo, run_id, config)
         finally:
             engine._invoke = original
+
+    from .integration import _ensure_semantic_traceability
+
+    _ensure_semantic_traceability(repo, result, config)
+    return result
 
 
 def _project_all(repo: Path, state: dict[str, Any], config: dict[str, Any], logical: str) -> None:
