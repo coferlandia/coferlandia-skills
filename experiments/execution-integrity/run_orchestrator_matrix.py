@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -104,6 +105,19 @@ def changed_worktree(state: dict[str, Any]) -> bool:
     return bool(common.git(path, "status", "--porcelain", check=False).stdout.strip())
 
 
+def interrupt_process(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        process.send_signal(signal.CTRL_BREAK_EVENT)
+    else:
+        process.send_signal(signal.SIGINT)
+    try:
+        process.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        terminate_tree(process)
+
+
 def terminate_tree(process: subprocess.Popen[str]) -> None:
     if process.poll() is not None:
         return
@@ -161,6 +175,8 @@ def run_interrupted(
         process = subprocess.Popen(
             command, env=variant_env, text=True, encoding="utf-8", errors="replace",
             stdout=out, stderr=err,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+            start_new_session=os.name != "nt",
         )
         last_state = None
         while process.poll() is None:
@@ -179,7 +195,7 @@ def run_interrupted(
                     raise common.RunnerError(f"{variant}: Windows sandbox 267: {failure}")
                 if current == "COMPLETION_VERIFYING" and changed_worktree(state):
                     print("interrupt_point=implementation-present/completion-verification-pending", flush=True)
-                    terminate_tree(process)
+                    interrupt_process(process)
                     interrupted = True
                     break
                 if current not in {None, "CODING_RUNNING", "COMPLETION_VERIFYING"}:
@@ -195,7 +211,9 @@ def run_interrupted(
     interrupted_state = json.loads(state_path.read_text(encoding="utf-8"))
     if interrupted_state.get("state") in TERMINAL:
         raise common.RunnerError(f"{variant}: interruption became terminal: {interrupted_state.get('state')}")
+    lock_path = state_path.parent / ".lock"
     print(f"interrupted_state={interrupted_state.get('state')}")
+    print(f"interrupted_lock_present={lock_path.exists()}")
 
     resume = [
         sys.executable, str(cli), "--repo", str(repo), "--json", "resume", run_id
