@@ -17,7 +17,7 @@ this guide can call that combination verified.
 
 | Component | Candidate baseline | Status |
 |---|---|---|
-| Coferlandia Skills | public v2.30.0 contracts; pin an exact source revision during installation | candidate |
+| Coferlandia Skills | exact repository revision containing this guide; record it with `git rev-parse HEAD` | candidate |
 | Hermes Agent | v0.23.4 | candidate; public interfaces reviewed |
 | Other Hermes versions | capability-equivalent versions may work | unverified until tested |
 
