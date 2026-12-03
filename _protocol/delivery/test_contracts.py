@@ -195,8 +195,9 @@ class DeliveryContractTests(unittest.TestCase):
         ):
             self.assertIn(phrase, protocol)
 
-        self.assertIn("Direct human exceptions remain human-only", skill)
-        self.assertIn("never widens authority merely because a controller is external", skill)
+        normalized_skill = " ".join(skill.replace("**", "").split())
+        self.assertIn("Direct human exceptions remain human-only", normalized_skill)
+        self.assertIn("never widens authority merely because a controller is external", normalized_skill)
 
 if __name__ == "__main__":
     unittest.main()
