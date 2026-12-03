@@ -144,7 +144,7 @@ def _ensure_work_item_classification(service: GitHubService, ref: IssueRef, work
     label = WORK_ITEM_LABELS.get(work_item_type)
     if label is None:
         raise ValidationError(f"unsupported work item type: {work_item_type}")
-    service.try_add_issue_label(ref, label)
+    service.ensure_issue_label(ref, label)
     service.try_set_issue_type(ref, work_item_type)
 
 
