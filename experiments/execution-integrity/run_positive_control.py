@@ -463,7 +463,9 @@ def main() -> int:
     if "0.173.0" not in version:
         raise RunnerError(f"expected frozen Codex CLI 0.173.0, got: {version}")
 
-    root = Path(tempfile.mkdtemp(prefix="issue119-positive-")).resolve()
+    root = Path(
+        tempfile.mkdtemp(prefix="issue119-positive-", dir=str(repo.parent))
+    ).resolve()
     base_skills = root / "skills-baseline"
     cand_skills = root / "skills-candidate"
     harness = root / "harness"
