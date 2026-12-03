@@ -154,5 +154,50 @@ class DeliveryContractTests(unittest.TestCase):
         changed["github"]["gates"][0]["allowed_conclusions"].append("neutral")
         self.assertNotEqual(base, mod.profile_fingerprint(changed))
 
+    def test_authorized_control_authority_contract_is_runtime_neutral(self):
+        protocol = (Path(__file__).parent / "DELIVERY_PROTOCOL.md").read_text(encoding="utf-8")
+        skill = (ROOT / "skills" / "engineering" / "software-development" / "SKILL.md").read_text(encoding="utf-8")
+        manager = (ROOT / "skills" / "ops" / "coferlandia-project-manager" / "SKILL.md").read_text(encoding="utf-8")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+
+        for phrase in (
+            "Authorized control authority",
+            "Human-supervised",
+            "Controller-supervised",
+            "controller identity or runtime status",
+            "plan or scope approval",
+            "workspace assignment",
+            "Git operations",
+            "candidate identity",
+            "independent review",
+            "Integration authorization",
+        ):
+            self.assertIn(phrase, protocol)
+
+        self.assertIn("authorized controller", skill)
+        self.assertNotIn("In orchestrated mode, `project-orchestrator` owns", skill)
+        self.assertNotIn("`project-orchestrator` assigns its own mandatory workspace in orchestrated mode", skill)
+        self.assertIn("Execution mode: Human-supervised | Controller-supervised", manager)
+        self.assertIn("Controller implementation: Project Orchestrator | <authorized controller identifier> | none", manager)
+        self.assertIn("controllers consume the shared SDLC contracts", readme)
+
+    def test_synthetic_external_controller_fails_closed_without_explicit_capabilities(self):
+        protocol = (Path(__file__).parent / "DELIVERY_PROTOCOL.md").read_text(encoding="utf-8")
+        skill = (ROOT / "skills" / "engineering" / "software-development" / "SKILL.md").read_text(encoding="utf-8")
+
+        for phrase in (
+            "Synthetic external-controller conformance example",
+            "do not grant commit, push, merge, close, or Integration authority",
+            "Missing or ambiguous authority fails closed",
+            "assigned workspace does not match",
+            "reviewer is not independent",
+            "candidate or required evidence is stale",
+        ):
+            self.assertIn(phrase, protocol)
+
+        normalized_skill = " ".join(skill.replace("**", "").split())
+        self.assertIn("Direct human exceptions remain human-only", normalized_skill)
+        self.assertIn("never widens authority merely because a controller is external", normalized_skill)
+
 if __name__ == "__main__":
     unittest.main()

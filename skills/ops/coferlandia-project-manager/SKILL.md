@@ -13,10 +13,10 @@ compatibility: >
   local `.agent/work-items/` contracts when GitHub is unavailable or local tracking is selected.
 metadata:
   author: coferlandia
-  version: "0.10.0"
+  version: "0.11.0"
   category: ops
   status: active
-  tested: "2026-11-29 - External provider registry, read-only doctor/install handoff, Superpowers compatibility wrappers, and cross-role specialist boundaries covered by contract tests."
+  tested: "2026-12-02 - Runtime-neutral execution-mode/controller selection and existing project-planning boundaries covered by workflow contract tests."
 ---
 
 ## Context
@@ -121,7 +121,8 @@ Resolve only the dimensions that remain materially ambiguous:
 - whether the plan should go through `analyst` decomposition or directly to a capable
   `coding-agent`;
 - whether operational tracking uses GitHub or local fallback;
-- whether execution uses `project-orchestrator` or standalone development roles.
+- whether execution is Human-supervised or Controller-supervised;
+- when Controller-supervised, which authorized controller implementation is selected.
 
 Two execution strategies are first-class:
 
@@ -138,14 +139,19 @@ Record the resolved choice once so downstream roles do not repeatedly ask for it
 
 Tracking: GitHub | local fallback
 Decomposition: Analyst | none
-Execution: Project Orchestrator | standalone development roles
+Execution mode: Human-supervised | Controller-supervised
+Controller implementation: Project Orchestrator | <authorized controller identifier> | none
 Worker profile: Basic coding agents | capable coding agent
 Review: Per-task + final Epic review | final independent review
 Integration: Single PR / squash merge | explicitly selected alternative
 ```
 
-The PM chooses or confirms the workflow. The orchestrator executes the selected strategy and
-must not silently redesign it.
+The PM chooses or confirms the workflow. Human-supervised execution uses `none` as the controller
+implementation. Controller-supervised execution requires one explicitly authorized controller.
+Project Orchestrator is the bundled implementation; an external authorized controller consumes the
+same shared SDLC contracts but is not required to implement Project Orchestrator internals. Selecting
+a controller never grants implicit Git, review, Qualification, Integration, or work-item-closeout
+authority. The selected execution authority must not silently redesign the approved strategy.
 
 ### Architecture Gate
 
@@ -219,12 +225,13 @@ Epic Planner writes exactly one complete representation per invocation. It does 
 continuously synchronize GitHub and `.agent/work-items/`.
 
 When the resolved strategy is `Tracking: GitHub` but the active Planner lacks usable GitHub write
-capability, it may emit the complete standard local Epic contract and hand it to
-`project-orchestrator`. Before execution, the orchestrator performs one-time Initial Contract
-Materialization to create the missing GitHub counterpart. When Planner writes the Epic directly to
-GitHub, the orchestrator performs the inverse one-time materialization into local execution files.
-After that boundary, the local files are the frozen contract snapshot for the run; later contract
-changes are not propagated automatically in either direction.
+capability, it may emit the complete standard local Epic contract for the selected execution
+authority. When **Project Orchestrator** is the selected controller, its own contract performs
+one-time Initial Contract Materialization to create the missing GitHub counterpart; when Planner
+writes the Epic directly to GitHub, Project Orchestrator performs the inverse one-time materialization
+into local execution files. After that controller-specific boundary, those local files are its frozen
+contract snapshot for the run. External authorized controllers use their own documented input
+capabilities and are not required to reproduce this materialization mechanism.
 
 ### 2. Portfolio management
 

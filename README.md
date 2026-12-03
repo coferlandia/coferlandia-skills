@@ -24,6 +24,16 @@ It is probably not the right fit when you only need isolated prompt snippets, ex
 - **Autonomy remains supervised and traceable.** Human or agentic control authorities may approve work, but consequential decisions and evidence remain inspectable.
 - **Controllers compose without becoming inseparable.** They support complete workflows while remaining independently useful.
 
+### Runtime-neutral control authority
+
+Coferlandia's **controllers consume the shared SDLC contracts** rather than defining those contracts
+through their own runtime mechanics. Execution can be Human-supervised or Controller-supervised.
+Project Orchestrator is the bundled explicit controller implementation, while another authorized
+controller may provide the capabilities its own contract actually grants. Controller identity,
+workspace state, or a “ready” status never implies Git, review, Qualification, Integration, or
+work-item-closeout authority. Runtime credentials, queues, runners, deployment choices, and other
+instance policy belong in the consuming repository.
+
 ## Natural skill families
 
 | Family | Purpose |
@@ -110,7 +120,7 @@ A temporary mitigation must create a distinct permanent-fix Issue before it can 
 
 Qualification surfaces consume repository-owned CI/release policy such as `.coferlandia/ci/profile.json` where applicable. LOCAL and GITHUB_NATIVE are alternatives, not fallback paths.
 
-## Typical orchestrated software-delivery flow
+## Typical controller-supervised software-delivery flow
 
 ```text
 Idea, requirement, or bug cluster
@@ -126,7 +136,8 @@ Optional Architecture Gate
 Analyst decomposition or direct executable plan
                 |
                 v
-Project Orchestrator
+Authorized Controller
+(Project Orchestrator or another explicitly authorized implementation)
                 |
                 v
 Coding Agent -> Independent Review -> Fixes
@@ -135,7 +146,11 @@ Coding Agent -> Independent Review -> Fixes
 Holistic Review -> Pull Request -> Explicit Integration
 ```
 
-The workflows are modular. The Project Manager, Architect, development roles, Archivist, Orchestrator, Chat prompts, CI/release strategies, hotfix controller, and release publisher can be invoked independently when the task requires only one responsibility.
+The workflows are modular. The Project Manager, Architect, development roles, Archivist, Project
+Orchestrator, external authorized controllers, Chat prompts, CI/release strategies, hotfix controller,
+and release publisher can be invoked independently when the task requires only one responsibility.
+The generic SDLC does not require external controllers to implement Project Orchestrator's state,
+worktree, provider, materialization, or recovery internals.
 
 ## Documentation map
 
@@ -166,11 +181,13 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.29.0 — 2026-12-02**
+**v2.30.0 — 2026-12-02**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| project-orchestrator | 2.11 | Adds deterministic Epic/Task/Bug GitHub work-item classification with safe native Issue Type fallback and the minimal append-only semantic execution chronology missing from GitHub-native history. |
+| software-development | 4.14 | Makes development execution depend on runtime-neutral authorized-control capabilities instead of Project Orchestrator-specific workspace/Git/materialization mechanics. |
+| coferlandia-project-manager | 0.11.0 | Separates Human-supervised/Controller-supervised execution mode from the selected controller implementation. |
+| the-architect | 1.4.0 | Generalizes Architecture Gate enforcement and managed-addendum handoff to any authorized execution controller. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

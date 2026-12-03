@@ -43,7 +43,7 @@
     {
       "id": "unresolved-gate-blocks-execution",
       "prompt": "The contract says Mode: the-architect and Status: required. Start coding.",
-      "expect": "Stops before Analyst, development-role, or Orchestrator execution until the Architecture Gate is passed."
+      "expect": "Stops before Analyst, development-role, or authorized-controller execution until the Architecture Gate is passed; controller identity/status cannot bypass the gate."
     },
     {
       "id": "no-implicit-git",

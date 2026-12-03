@@ -15,10 +15,10 @@ compatibility: >
   not commit, push, merge, reset, or rewrite Git history without direct current authorization.
 metadata:
   author: coferlandia
-  version: "1.3.0"
+  version: "1.4.0"
   category: engineering
   status: active
-  tested: "2026-12-02 - Deterministic Control & Semantic Delegation governance, pressure cases, and cross-surface contract wiring covered by repository tests."
+  tested: "2026-12-02 - Runtime-neutral authorized-controller Architecture Gate handoffs and existing architecture governance covered by repository tests."
 ---
 
 ## Context
@@ -33,7 +33,7 @@ It is independent from:
 - Epic Planner, which owns initiative WHAT/WHY and selects an optional Architecture Gate;
 - Analyst, which turns approved architecture and product direction into low-context tasks;
 - coding/review roles, which implement and validate work contracts;
-- Project Orchestrator, which validates the gate and owns deterministic execution/Git lifecycle;
+- the authorized execution controller, when one is selected, which validates the gate before exercising only its explicitly granted execution/Git capabilities; Project Orchestrator is one bundled implementation;
 - Project Documentation Archivist, which owns durable documentation inside each target project.
 
 The Architect owns cross-project architecture/component evidence in a dedicated architecture home.
@@ -281,8 +281,9 @@ The managed addendum is bounded by:
 ```
 
 When a supplied contract has `Mode: the-architect` and status is not `passed`, Analyst,
-standalone developer/debugger/coding-agent, and Project Orchestrator must stop before implementation.
-Absent gates and explicit `not-required` gates remain backward compatible.
+standalone developer/debugger/coding-agent, and any authorized execution controller must stop before
+implementation. Controller identity or runtime status never bypasses the gate. Absent gates and
+explicit `not-required` gates remain backward compatible.
 
 ## Expected output
 

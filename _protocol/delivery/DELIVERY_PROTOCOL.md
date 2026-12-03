@@ -58,6 +58,52 @@ Durable state defaults to managed GitHub comments/records with exact candidate i
 
 Ordinary controller composition is left-to-right and exact. A controller verifies its own precondition and stops if it is not satisfied. No controller inserts a missing stage. The explicitly invoked `hotfix` controller is a declared higher-level orchestration surface and therefore owns only the emergency lifecycle described by `_protocol/delivery/HOTFIX.md`.
 
+## Authorized control authority and execution modes
+
+The framework is runtime-neutral. An **Authorized control authority** is the explicitly selected human
+or controller that may make only the decisions granted by the current work contract, controller
+contract, and repository policy. A controller identity or runtime status is evidence of identity/state,
+not authorization by itself.
+
+Development uses one explicit execution mode:
+
+- **Human-supervised** — the human supervisor owns reserved approvals and may grant only the direct,
+  current exceptions that a role contract explicitly permits.
+- **Controller-supervised** — an authorized controller coordinates the work using only capabilities
+  explicitly granted to it. Project Orchestrator is one bundled implementation; an external authorized
+  controller does not need to reproduce Project Orchestrator state, worktree, provider, materialization,
+  or recovery internals.
+
+The shared SDLC contract separates these capability boundaries:
+
+- **plan or scope approval** — authorizes only the bounded implementation decision;
+- **workspace assignment** — binds a role only when the authority explicitly assigns a workspace;
+- **Git operations** — stage/commit/amend/rebase/reset/cherry-pick/push/merge remain separately
+  authorized and never flow implicitly from controller selection;
+- **candidate identity** — an exact candidate/base binding identifies what was validated or reviewed;
+- **independent review** — the reviewer must remain distinct from the implementation actor and bound
+  to the exact reviewed candidate;
+- **Qualification evidence** — proves only the selected Qualification strategy for the exact candidate;
+- **Integration authorization** — remains explicit and includes the applicable work-item closeout
+  policy; readiness evidence alone never grants it.
+
+Missing or ambiguous authority fails closed. The same applies when an assigned workspace does not match,
+the reviewer is not independent, or the candidate or required evidence is stale. No execution mode may
+silently widen another role's authority.
+
+### Synthetic external-controller conformance example
+
+A synthetic external controller may be authorized to approve the bounded plan, assign a workspace,
+bind an exact candidate, and request independent review. Those capabilities alone do not grant commit, push, merge, close, or Integration authority. If Git or Integration authority is absent, the
+controller must stop or hand off to the authority that owns that operation. Conversely, a controller
+explicitly granted a Git operation may perform only that operation under the repository policy; its
+workers do not inherit the capability merely from being controller-supervised.
+
+This conformance model is intentionally capability-based rather than a universal controller schema.
+Controllers consume the shared SDLC contracts; controller-specific mechanics stay in the controller,
+and credentials, runners, queues, deployment policy, and other instance configuration stay in the
+consuming repository.
+
 ## Immutable development closure rule
 
 **Completed development work items close at verified Integration, before release or deployment. Never wait for release, deployment, or post-deployment validation to close a completed development issue or development Epic.** Required Development, review, Qualification and Integration evidence still applies.

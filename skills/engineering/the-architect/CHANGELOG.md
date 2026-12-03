@@ -1,5 +1,12 @@
 # Changelog — the-architect
 
+## 1.4.0 — 2026-12-02
+
+### Changed
+
+- Generalizes Architecture Gate enforcement and managed-addendum handoff to any authorized execution controller.
+- Preserves Project Orchestrator materialization as one bundled implementation without making its worktree/state mechanics mandatory for external controllers.
+
 ## 1.3.0 — 2026-12-02
 
 ### Changed

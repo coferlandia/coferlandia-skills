@@ -1,5 +1,12 @@
 # Changelog — software-development
 
+## 4.14 — 2026-12-02
+
+### Changed
+
+- Makes Human-supervised and Controller-supervised execution runtime-neutral through the shared authorized-control-authority contract.
+- Removes Project Orchestrator-specific workspace, Git, materialization, and review mechanics from generic development roles while preserving direct-human exceptions, exact-candidate independent review, fail-closed evidence, and the bundled Orchestrator's existing behavior.
+
 ## 4.13 — 2026-12-02
 
 ### Changed

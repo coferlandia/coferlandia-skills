@@ -1,5 +1,12 @@
 # Changelog — coferlandia-project-manager
 
+## 0.11.0 — 2026-12-02
+
+### Changed
+
+- Makes execution strategy explicitly Human-supervised or Controller-supervised and records the selected controller implementation separately.
+- Keeps Project Orchestrator as the bundled optional implementation while allowing external authorized controllers to consume the same SDLC contracts without inheriting Orchestrator-specific materialization or Git authority.
+
 ## 0.10.0 — 2026-11-29
 
 ### Added

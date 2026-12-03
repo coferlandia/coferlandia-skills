@@ -67,11 +67,11 @@ class CrossSkillIntegrationTests(unittest.TestCase):
             "| project-documentation-archivist | 3.0.0 | 3.1.0 |", notes
         )
         versions = {
-            "skills/ops/coferlandia-project-manager/SKILL.md": 'version: "0.10.0"',
-            "skills/engineering/software-development/SKILL.md": 'version: "4.13"',
+            "skills/ops/coferlandia-project-manager/SKILL.md": 'version: "0.11.0"',
+            "skills/engineering/software-development/SKILL.md": 'version: "4.14"',
             "skills/ops/project-orchestrator/SKILL.md": 'version: "2.11"',
             "skills/content/project-documentation-archivist/SKILL.md": 'version: "3.1.0"',
-            "skills/engineering/the-architect/SKILL.md": 'version: "1.3.0"',
+            "skills/engineering/the-architect/SKILL.md": 'version: "1.4.0"',
         }
         for path, version in versions.items():
             self.assertIn(version, self.text(path), path)
