@@ -48,6 +48,18 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
             self.assertIn(token, prompt)
         self.assertIn("external_skill_recommendations", prompt)
 
+    def test_effective_worker_prompt_carries_responsibility_placement_boundary(self) -> None:
+        prompt = self.prompt("coding-agent")
+        for token in (
+            "formally decidable",
+            "verified execution context",
+            "open-ended semantic",
+            "Closed formal contracts",
+            "deterministic validation/authorization/execution",
+            "adds no gate",
+        ):
+            self.assertIn(token, prompt)
+
     def test_effective_reviewer_prompt_is_read_only_and_checks_three_relations(self) -> None:
         prompt = self.prompt("code-reviewer")
         for token in (

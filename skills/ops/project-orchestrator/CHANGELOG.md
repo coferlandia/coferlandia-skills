@@ -1,5 +1,12 @@
 # Changelog — project-orchestrator
 
+## 2.10 — 2026-12-02
+
+### Changed
+
+- Carries the canonical deterministic-control/semantic-delegation responsibility criterion into effective coding, verification, review and fix worker prompts because those orchestrated workers consume compact controller prompts rather than the public development skill body.
+- Preserves controller-owned identity, retry, result-schema, Git and lifecycle semantics; this is worker guidance only and does not implement the separate #119 identity mismatch correction.
+
 ## 2.9 — 2026-12-02
 
 ### Changed
