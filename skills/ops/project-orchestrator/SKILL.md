@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.11"
+  version: "2.12"
   category: ops
   status: active
-  tested: "2026-12-02 - GitHub work-item classification, semantic audit chronology, deterministic/semantic responsibility placement, and provider transport covered across repository CI."
+  tested: "2026-12-03 - controller-owned reviewer identity binding plus existing orchestration regression suite covered by repository CI."
 ---
 
 ## Context
