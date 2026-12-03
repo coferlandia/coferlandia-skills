@@ -19,7 +19,7 @@ class ProjectManagerWorkflowContractTests(unittest.TestCase):
         self.assertIn("## Execution Strategy", self.text)
         self.assertIn("Decomposition: Analyst | none", self.text)
         self.assertIn("Execution mode: Human-supervised | Controller-supervised", self.text)
-        self.assertIn("Controller implementation: Project Orchestrator | external authorized controller | none", self.text)
+        self.assertIn("Controller implementation: Project Orchestrator | <authorized controller identifier> | none", self.text)
 
     def test_direct_capable_agent_path_does_not_require_analyst(self) -> None:
         self.assertIn("Direct capable-agent execution", self.text)
