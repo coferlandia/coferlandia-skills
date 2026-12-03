@@ -136,6 +136,31 @@ class GitHubService:
                 return False
             raise
 
+    def ensure_issue_label(self, ref: IssueRef, label: str) -> None:
+        if self.try_add_issue_label(ref, label):
+            return
+        try:
+            self._json(
+                "api",
+                f"repos/{ref.repository}/labels",
+                "-f",
+                f"name={label}",
+                "-f",
+                "color=ededed",
+                "-f",
+                f"description=Coferlandia work-item classification: {label}",
+            )
+        except DependencyError:
+            raise
+        except OrchestratorError as exc:
+            lowered = str(exc).lower()
+            if "422" not in lowered and "already_exists" not in lowered and "already exists" not in lowered:
+                raise
+        if not self.try_add_issue_label(ref, label):
+            raise OrchestratorError(
+                f"GitHub fallback label {label!r} could not be applied to {ref.repository}#{ref.number}"
+            )
+
     def issue_types(self, repository: str) -> list[str] | None:
         if repository in self._issue_types_cache:
             cached = self._issue_types_cache[repository]
