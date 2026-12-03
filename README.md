@@ -170,9 +170,9 @@ AGENTS.md        Entry point for agents
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| the-architect | 1.3.0 | Establishes Deterministic Control & Semantic Delegation as the canonical architecture responsibility-placement principle. |
-| software-development | 4.13 | Applies the principle to agentic analysis, implementation, and independent review without adding a gate. |
-| project-orchestrator | 2.10 | Carries the criterion into effective orchestrated worker prompts while preserving controller lifecycle semantics. |
+| the-architect | 1.3.0 | Establishes Deterministic Control & Semantic Delegation as the canonical architecture principle and applies it to materially relevant agentic Preflight/Assessment through the existing Materiality Gate. |
+| software-development | 4.13 | Applies the two-sided responsibility-placement criterion to analysis, implementation, and independent review while preserving valid closed formal and hybrid designs. |
+| project-orchestrator | 2.10 | Delivers the responsibility-placement criterion to effective orchestrated worker prompts without changing controller identity, retry, Git, result-schema, or lifecycle authority. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
