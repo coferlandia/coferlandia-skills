@@ -136,9 +136,25 @@ class GitHubService:
                 return False
             raise
 
+    def _issue_has_label(self, ref: IssueRef, label: str) -> bool:
+        issue = self.issue(ref)
+        labels = issue.get("labels") if isinstance(issue, dict) else None
+        if not isinstance(labels, list):
+            return False
+        return any(
+            (str(item.get("name") or "") if isinstance(item, dict) else str(item)).casefold()
+            == label.casefold()
+            for item in labels
+        )
+
     def ensure_issue_label(self, ref: IssueRef, label: str) -> None:
         if self.try_add_issue_label(ref, label):
-            return
+            if self._issue_has_label(ref, label):
+                return
+            raise DependencyError(
+                f"GitHub did not apply fallback label {label!r} to {ref.repository}#{ref.number}; "
+                "sufficient Issue label permission is required"
+            )
         try:
             self._json(
                 "api",
@@ -159,6 +175,11 @@ class GitHubService:
         if not self.try_add_issue_label(ref, label):
             raise OrchestratorError(
                 f"GitHub fallback label {label!r} could not be applied to {ref.repository}#{ref.number}"
+            )
+        if not self._issue_has_label(ref, label):
+            raise DependencyError(
+                f"GitHub did not apply fallback label {label!r} to {ref.repository}#{ref.number}; "
+                "sufficient Issue label permission is required"
             )
 
     def issue_types(self, repository: str) -> list[str] | None:
