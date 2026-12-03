@@ -494,7 +494,7 @@ class PromptContractTests(unittest.TestCase):
             "verified execution context",
             "open-ended",
             "closed formal contract",
-            "structured proposal",
+            "hybrid model-produced",
             "simpler boundary",
             "creates no new gate",
         ):
