@@ -127,7 +127,7 @@ requirements for that task. It does not supersede the active role's Git authorit
 If a mandatory exclusion appears, stop before broadening scope, preserve safe work uncommitted,
 identify the exact exclusion, and continue only through the standard workflow.
 
-## Shared Worktree and Traceability Rules
+## Shared Workspace and Traceability Rules
 
 For Human-supervised implementation, the plan/work contract must record one working-location choice before files are modified: **an isolated task worktree or the current branch/working tree**. Do not infer it. In Controller-supervised execution, use the exact workspace assigned by the authorized controller when it assigns one; controller-specific workspace creation is not a generic requirement.
 
@@ -139,11 +139,11 @@ For Human-supervised implementation, the plan/work contract must record one work
    worktree as a workaround.
 5. Controller-supervised roles use only an exact workspace assigned by the authorized controller; a mismatch fails closed.
 
-### Assigned-worktree precedence
+### Assigned-workspace precedence
 
-An explicitly assigned existing worktree from the user, human supervisor, or authorized controller
-overrides default worktree creation. Before modifying files, verify the current directory and branch
-match the assignment. On mismatch, stop; do not switch/create another workspace.
+An explicitly assigned existing workspace from the user, human supervisor, or authorized controller
+overrides default workspace creation. Before modifying files, verify the current directory and branch
+match the assignment when those identities apply. On mismatch, stop; do not switch/create another workspace.
 
 ### Commit-message proposal at every handoff
 
@@ -362,9 +362,9 @@ Activate `coding-agent` for a sufficiently detailed **Executable Work Contract**
 4. Escalate only when the contract materially contradicts repository reality, omits a required implementation decision, or is unsafe/impossible; never silently redesign scope.
 5. Use `superpowers:test-driven-development` when available; otherwise follow RED-GREEN-REFACTOR and disclose the fallback.
 6. Execute one bounded implementation loop, keeping acceptance criteria as evidence rather than phases; batch related corrections.
-7. Freeze the completed candidate/diff, run required terminal validation, update only in-scope traceability, and hand off once to a distinct reviewer. In Controller-supervised mode, emit protocol output and leave commits/reviews to the controller.
+7. Freeze the completed candidate/diff, run required terminal validation, update only in-scope traceability, and hand off once to a distinct reviewer. In Controller-supervised mode, emit protocol output and leave Git/review coordination only to explicitly authorized controller capabilities; the reviewer remains distinct from the implementation agent.
 
-The coding agent must not create a replacement plan, duplicate planning/approval, review its own implementation, commit, push, merge, alter unrelated code, or claim final delivery while review/integration is pending. A Controller-supervised coding agent needs no `gh`, GitHub credentials, Project access, Issue browsing, or original planning conversation beyond its assigned worktree and contract.
+The coding agent must not create a replacement plan, duplicate planning/approval, review its own implementation, commit, push, merge, alter unrelated code, or claim final delivery while review/integration is pending. A Controller-supervised coding agent needs no `gh`, GitHub credentials, Project access, Issue browsing, or original planning conversation beyond its assigned execution context and contract.
 
 ## Role: fix-agent
 
@@ -429,7 +429,7 @@ Suggested commit message: `{repository-conformant message | not applicable}`
 ## Review and supervised integration: {task title}
 
 Work contract checked: {reference}
-Implementation worktree: {absolute path}
+Implementation location: {absolute path}
 Branch / base commit: {branch} / {SHA}
 Implementation agent / review agent: {identifiers}
 Control authority: {direct human supervisor | authorized controller identifier}
