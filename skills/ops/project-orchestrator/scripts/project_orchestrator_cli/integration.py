@@ -40,9 +40,128 @@ def _github_refs(state: dict[str, Any]) -> tuple[str, int]:
     return str(repository), int(epic)
 
 
+def _task_trace_ref(state: dict[str, Any], repository: str, epic_number: int, task_id: str | None) -> IssueRef:
+    if task_id:
+        for task in state.get("manifest", {}).get("tasks", []):
+            if str(task.get("id")) == task_id and task.get("issue") is not None:
+                return IssueRef(repository, int(task["issue"]))
+    return IssueRef(repository, epic_number)
+
+
+def _format_validation_evidence(evidence: dict[str, Any]) -> str:
+    lines = [
+        f"- Result: \x60{evidence.get('status')}\x60",
+        f"- Diff hash: \x60{evidence.get('diff_hash') or 'unknown'}\x60",
+    ]
+    reason = str(evidence.get("reason") or "").strip()
+    if reason:
+        lines.append(f"- Reason: {reason}")
+    checks = evidence.get("checks") or []
+    if checks:
+        lines.append("- Checks:")
+        for check in checks:
+            if not isinstance(check, dict):
+                continue
+            command = check.get("command") or []
+            rendered = " ".join(str(item) for item in command) if isinstance(command, list) else str(command)
+            lines.append(f"  - \x60{rendered}\x60 -> \x60{check.get('returncode')}\x60")
+    return "\n".join(lines)
+
+
+def _ensure_semantic_traceability(repo: Path, state: dict[str, Any], config: dict[str, Any]) -> None:
+    del config
+    if state.get("manifest", {}).get("source", {}).get("kind") != "github":
+        return
+    service = GitHubService(repo)
+    repository, epic_number = _github_refs(state)
+    run_id = str(state["run_id"])
+    started: set[str] = set()
+
+    for index, event in enumerate(state.get("events", []), start=1):
+        if not isinstance(event, dict):
+            continue
+        detail = event.get("detail") if isinstance(event.get("detail"), dict) else {}
+        task_id = str(detail.get("task") or detail.get("phase_id") or "").strip() or None
+
+        if event.get("type") == "TASK_CLAIM_ACQUIRED" and task_id and task_id not in started:
+            started.add(task_id)
+            ref = _task_trace_ref(state, repository, epic_number, task_id)
+            marker = f"<!-- coferlandia-orchestrator:{run_id}:started:{task_id} -->"
+            body = (
+                "## Task execution started\n\n"
+                f"- Task: \x60{task_id}\x60\n"
+                f"- At: \x60{event.get('at') or 'unknown'}\x60\n"
+                f"- Claim: \x60{detail.get('claim_key') or 'unknown'}\x60"
+            )
+            service.ensure_issue_comment(ref, marker, body)
+
+        evidence = detail.get("test_evidence") if isinstance(detail.get("test_evidence"), dict) else None
+        if event.get("to") in {"CANDIDATE_PREPARING", "FIX_COMMIT_PREPARING"} and task_id and evidence and evidence.get("passed") is True:
+            ref = _task_trace_ref(state, repository, epic_number, task_id)
+            marker = f"<!-- coferlandia-orchestrator:{run_id}:validation:{task_id}:{index} -->"
+            body = (
+                "## Task validation evidence\n\n"
+                f"- Task: \x60{task_id}\x60\n"
+                f"- At: \x60{event.get('at') or 'unknown'}\x60\n"
+                f"{_format_validation_evidence(evidence)}"
+            )
+            service.ensure_issue_comment(ref, marker, body)
+
+        deviations = detail.get("scope_deviations") if isinstance(detail.get("scope_deviations"), list) else []
+        if deviations:
+            from .engine import _material_scope_deviation
+
+            material = [item for item in deviations if _material_scope_deviation(item)]
+            if material:
+                ref = _task_trace_ref(state, repository, epic_number, task_id)
+                identity = task_id or "EPIC"
+                marker = f"<!-- coferlandia-orchestrator:{run_id}:deviation:{identity}:{index} -->"
+                lines = [
+                    "## Material deviation / escalation evidence",
+                    "",
+                    f"- At: \x60{event.get('at') or 'unknown'}\x60",
+                    f"- Phase: \x60{task_id or 'EPIC'}\x60",
+                    f"- Role: \x60{detail.get('role') or 'unknown'}\x60",
+                    f"- Result: \x60{detail.get('status') or event.get('to') or 'unknown'}\x60",
+                    "- Deviations:",
+                ]
+                for item in material:
+                    if isinstance(item, dict):
+                        summary = item.get("reason") or item.get("description") or item.get("summary") or str(item)
+                    else:
+                        summary = str(item)
+                    lines.append(f"  - {summary}")
+                service.ensure_issue_comment(ref, marker, "\n".join(lines))
+
+    epic_ref = IssueRef(repository, epic_number)
+    for index, review in enumerate(state.get("holistic_reviews", []), start=1):
+        if not isinstance(review, dict):
+            continue
+        candidate = str(review.get("candidate_commit") or "")
+        marker = f"<!-- coferlandia-orchestrator:{run_id}:holistic:{index}:{candidate} -->"
+        findings = review.get("findings") if isinstance(review.get("findings"), list) else []
+        lines = [
+            "## Holistic Epic review evidence",
+            "",
+            f"- Candidate: \x60{candidate or 'unknown'}\x60",
+            f"- Round: {index}",
+            f"- Result: \x60{review.get('status') or 'unknown'}\x60",
+            f"- Findings: {len(findings)}",
+        ]
+        for finding in findings:
+            if isinstance(finding, dict):
+                severity = str(finding.get("severity") or "finding")
+                summary = finding.get("reason") or finding.get("description") or finding.get("summary") or str(finding)
+                lines.append(f"  - \x60{severity}\x60 — {summary}")
+            else:
+                lines.append(f"  - {finding}")
+        service.ensure_issue_comment(epic_ref, marker, "\n".join(lines))
+
+
 def _ensure_task_traceability(repo: Path, state: dict[str, Any], config: dict[str, Any]) -> None:
     if state.get("manifest", {}).get("source", {}).get("kind") != "github":
         return
+    _ensure_semantic_traceability(repo, state, config)
     service = GitHubService(repo)
     repository, epic_number = _github_refs(state)
     project = _project_cfg(config)
