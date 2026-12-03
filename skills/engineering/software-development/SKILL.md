@@ -14,7 +14,7 @@ metadata:
   version: "4.14"
   category: engineering
   status: active
-  tested: "2026-12-02 - KISS lifecycle, execution integrity, deterministic/semantic responsibility placement, reviewer boundaries, and pressure cases covered by contract tests."
+  tested: "2026-12-02 - Runtime-neutral control-authority modes, fail-closed external-controller boundaries, execution integrity, and reviewer invariants covered by repository contract tests."
 ---
 
 ## Context
