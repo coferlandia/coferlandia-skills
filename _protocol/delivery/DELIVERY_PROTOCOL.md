@@ -94,8 +94,7 @@ silently widen another role's authority.
 ### Synthetic external-controller conformance example
 
 A synthetic external controller may be authorized to approve the bounded plan, assign a workspace,
-bind an exact candidate, and request independent review. Those capabilities alone **do not grant
-commit, push, merge, close, or Integration authority**. If Git or Integration authority is absent, the
+bind an exact candidate, and request independent review. Those capabilities alone do not grant commit, push, merge, close, or Integration authority. If Git or Integration authority is absent, the
 controller must stop or hand off to the authority that owns that operation. Conversely, a controller
 explicitly granted a Git operation may perform only that operation under the repository policy; its
 workers do not inherit the capability merely from being controller-supervised.
