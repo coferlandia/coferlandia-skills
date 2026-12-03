@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 BASELINE = "a85df541dddc5e13703fc4124a5ef8d0d2f9f89a"
-CANDIDATE = "690e70370c6294ed50351b6606363379bf03b787"
+CANDIDATE = "dfc0f48e95e773944dbf9ec7e1bd0df44d422a53"
 HARNESS_SHA = "7df8b8207050b3f3fe86ee97213b34982fa2a71a"
 COMPAT_SHA = "5c9b8f4be95930906e161cc47efd55bf9d39a1c8"
 
@@ -509,7 +509,7 @@ def main() -> int:
     print(f"root={root}")
 
     try:
-        git(repo, "fetch", "origin", "main", "fix/codex-strict-output-schema-127", capture=False)
+        git(repo, "fetch", "origin", "main", "fix/codex-strict-output-schema-127", "experiment/issue119-candidate-142", capture=False)
         add_worktree(repo, base_skills, BASELINE)
         add_worktree(repo, cand_skills, CANDIDATE)
         add_worktree(repo, harness, HARNESS_SHA)
