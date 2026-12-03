@@ -26,7 +26,7 @@ MODEL = "gpt-6-luna"
 REASONING = "medium"
 CASE = "ordinary-success"
 SAMPLE = 1
-TOOL_PROFILE = "project-orchestrator-local-git-python-unittest"
+TOOL_PROFILE = "project-orchestrator-local-git-python-unittest-codex-windows-mxc"
 
 PROVIDERS_REL = Path(
     "skills/ops/project-orchestrator/scripts/project_orchestrator_cli/providers.py"
@@ -129,6 +129,8 @@ def apply_compat(skills: Path, compat: Path) -> None:
     provider_replacement = (
         '        if reasoning:\n'
         '            command += ["-c", f"model_reasoning_effort={reasoning}"]\n'
+        '        if os.name == "nt":\n'
+        '            command += ["-c", "features.prefer_mxc=true"]\n'
         '        experiment_contract_dir = os.environ.get("COFERLANDIA_EXPERIMENT_CONTRACT_DIR")\n'
         '        if experiment_contract_dir:\n'
         '            command += ["--add-dir", experiment_contract_dir]\n'
@@ -257,6 +259,18 @@ def write_config(source: Path, target: Path, codex: Path) -> None:
     target.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
 
 
+def windows_sandbox_267(run_root: Path) -> Path | None:
+    for path in sorted(run_root.rglob("execution.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        text = (data.get("stderr") or "") + "\n" + (data.get("stdout") or "")
+        if "CreateProcessWithLogonW failed: 267" in text:
+            return path
+    return None
+
+
 def print_provider_failures(run_root: Path) -> None:
     failures = 0
     for path in sorted(run_root.rglob("execution.json")):
@@ -356,6 +370,18 @@ def run_variant(
                         last_progress = progress
                 except (OSError, json.JSONDecodeError):
                     pass
+            sandbox_failure = windows_sandbox_267(state_path.parent)
+            if sandbox_failure is not None:
+                process.terminate()
+                try:
+                    process.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=30)
+                raise RunnerError(
+                    "Codex Windows sandbox failed with CreateProcessWithLogonW error 267 "
+                    f"({sandbox_failure}); experiment attempt is invalid"
+                )
             time.sleep(2)
 
     elapsed = round(time.monotonic() - start, 2)
@@ -463,9 +489,11 @@ def main() -> int:
     if "0.173.0" not in version:
         raise RunnerError(f"expected frozen Codex CLI 0.173.0, got: {version}")
 
-    root = Path(
-        tempfile.mkdtemp(prefix="issue119-positive-", dir=str(repo.parent))
+    root_parent = Path(
+        os.environ.get("COFERLANDIA_EVAL_ROOT") or (Path.home() / ".coferlandia-eval")
     ).resolve()
+    root_parent.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="i119-", dir=str(root_parent))).resolve()
     base_skills = root / "skills-baseline"
     cand_skills = root / "skills-candidate"
     harness = root / "harness"
@@ -477,6 +505,7 @@ def main() -> int:
     print(login.stdout.strip() or login.stderr.strip())
     print(f"model={MODEL}")
     print(f"reasoning={REASONING}")
+    print("windows_sandbox_backend=mxc (forced per Codex invocation)")
     print(f"root={root}")
 
     try:
@@ -624,6 +653,7 @@ def main() -> int:
             "client_version": version,
             "model": MODEL,
             "reasoning": REASONING,
+            "windows_sandbox_backend": "mxc",
             "compat_sha": COMPAT_SHA,
             "contract_transport": "isolated TASK.md via Codex --add-dir; assessor files not exposed",
             "baseline": baseline_result,
