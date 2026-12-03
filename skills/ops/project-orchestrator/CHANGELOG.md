@@ -1,5 +1,16 @@
 # Changelog — project-orchestrator
 
+## 2.11 — 2026-12-02
+
+### Added
+
+- Classifies local-origin GitHub work items deterministically as Epic/Task/Bug with stable fallback labels and opportunistic native GitHub Issue Types, using explicit `work_item_type: bug` only when declared and defaulting children to task.
+- Projects only the missing semantic execution evidence to GitHub with stable append-only markers: task start, accepted task validation, material deviation/escalation, and holistic Epic review results.
+
+### Changed
+
+- Reconciles classification on recovered materializations without duplicating Issues, keeps native sub-Issue linkage optional with textual parent fallback, and preserves authentication/permission failures as hard dependencies.
+
 ## 2.10 — 2026-12-02
 
 ### Changed
