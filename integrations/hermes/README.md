@@ -37,7 +37,15 @@ The integration defines how an operator or agent can:
 7. validate discovery, authority, isolation, recovery, and end-to-end delivery;
 8. report the exact resulting versions, evidence, limitations, and maintenance procedure.
 
-The agent-executable preflight and planning procedure is in [AGENTS.md](./AGENTS.md).
+The integration is split into small public contracts:
+
+- [AGENTS.md](./AGENTS.md) — read-only discovery, compatibility assessment, planning, approval, and
+  fail-closed handoff;
+- [PROVISIONING.md](./PROVISIONING.md) — approved immutable-revision staging, source integrity,
+  Agent Skills activation, controller accessibility, reexecution, and rollback.
+
+Later stages define supervised role/Kanban configuration, security/conformance probes, clean-room
+acceptance, and final support/maintenance publication.
 
 ## Architectural boundary
 
@@ -203,16 +211,22 @@ Installation-specific state belongs to the consuming environment.
 
 ## Current implementation boundary
 
-This phase defines compatibility, discovery, planning, approval, and safety boundaries.
+The public integration currently defines:
 
-Versioned artifact provisioning, role/Kanban configuration, conformance probes, clean-room acceptance,
-and final public support status are separate integration stages. Until those stages are complete:
+- compatibility discovery and approval through [AGENTS.md](./AGENTS.md);
+- versioned source and Agent Skills provisioning through [PROVISIONING.md](./PROVISIONING.md).
+
+The provisioning contract uses immutable revision staging: exact public source checkout, source-byte
+manifest verification, a dedicated flattened Agent Skills runtime directory, preservation of existing
+Hermes external directories, explicit effective-discovery checks, and reference-based rollback.
+
+Role/Kanban configuration, full security/conformance probes, clean-room acceptance, and final public
+support status remain separate later stages. Until those stages are complete:
 
 - treat v0.23.4 as a reviewed **candidate**, not a fully verified integration;
-- do not invent missing provisioning steps;
-- do not claim an optional mode is supported merely because the required Hermes feature exists;
-- stop at the boundary described by [AGENTS.md](./AGENTS.md) when no verified next-stage procedure is
-  available.
+- treat a successful provisioning result as `PROVISIONED_CANDIDATE`, not proof of clean-room support;
+- do not invent missing role/orchestration/security procedures;
+- do not claim an optional mode is supported merely because the required Hermes feature exists.
 
 ## Success criterion
 
