@@ -861,7 +861,10 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     if state["state"] in TERMINAL:
                         break
                     continue
-                state = store.transition("CANDIDATE_PREPARING")
+                state = store.transition(
+                    "CANDIDATE_PREPARING",
+                    {"task": task["id"], "test_evidence": evidence},
+                )
 
             if state["state"] in {"CANDIDATE_PREPARING", "FIX_COMMIT_PREPARING"}:
                 task = task_by_id(state["manifest"], state["current_task_id"])
@@ -964,7 +967,10 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 if not evidence["passed"]:
                     state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "post-fix deterministic validation failed", "test_evidence": evidence})
                     break
-                state = store.transition("FIX_COMMIT_PREPARING")
+                state = store.transition(
+                    "FIX_COMMIT_PREPARING",
+                    {"task": task["id"], "test_evidence": evidence},
+                )
 
             if state["state"] == "REVIEW_PASSED":
                 task = task_by_id(state["manifest"], state["current_task_id"])
