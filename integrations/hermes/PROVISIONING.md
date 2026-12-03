@@ -298,6 +298,11 @@ For every Coferlandia skill expected from the pinned source revision, prove:
 - no higher-precedence project, local, or `skills.create_dir` copy shadows it;
 - no same-tier ambiguous duplicate exists.
 
+When the Hermes skills tool surface is available, call `skill_view(name)` for the required skills and
+inspect its deterministic JSON result. In Hermes v0.23.4 the result includes `skill_dir`; that path
+must resolve inside the exact `$RUNTIME_SKILLS` revision directory. A different path is a failed
+activation even when the skill name and content appear correct.
+
 Hermes v0.23.4 resolves names in this order:
 
 ```text
