@@ -541,6 +541,50 @@ def create_profiles(ctx: Context, runner: CommandRunner, model_key: str, github_
             config_set(runner, ctx, profile, "model.key_env", key_name)
 
 
+def make_tree_read_only(root: Path) -> None:
+    for path in sorted(root.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+        mode = path.stat().st_mode
+        path.chmod(mode & ~0o222)
+    mode = root.stat().st_mode
+    root.chmod(mode & ~0o222)
+
+
+def tree_digest(root: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        rel = path.relative_to(root).as_posix().encode("utf-8")
+        digest.update(len(rel).to_bytes(4, "big"))
+        digest.update(rel)
+        data = path.read_bytes()
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+    return digest.hexdigest()
+
+
+def expected_flattened_skill_digests(source_root: Path) -> dict[str, str]:
+    expected: dict[str, str] = {}
+    skills_root = source_root / "skills"
+    for category in sorted(path for path in skills_root.iterdir() if path.is_dir()):
+        for skill in sorted(path for path in category.iterdir() if path.is_dir()):
+            if (skill / "SKILL.md").is_file():
+                if skill.name in expected:
+                    raise ValueError(f"duplicate flattened skill name: {skill.name}")
+                expected[skill.name] = tree_digest(skill)
+    return expected
+
+
+def verify_runtime_skill_bytes(ctx: Context) -> bool:
+    expected = expected_flattened_skill_digests(ctx.source_root)
+    actual_dirs = {
+        path.name: path
+        for path in ctx.runtime_skills.iterdir()
+        if path.is_dir() and (path / "SKILL.md").is_file()
+    }
+    if set(actual_dirs) != set(expected):
+        return False
+    return all(tree_digest(actual_dirs[name]) == digest for name, digest in expected.items())
+
+
 def provision_coferlandia(ctx: Context, runner: CommandRunner) -> None:
     plugin = json.loads((ctx.source_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     version = plugin["version"]
@@ -611,6 +655,15 @@ def provision_coferlandia(ctx: Context, runner: CommandRunner) -> None:
             str(ctx.runtime_skills),
         ],
         timeout=300,
+    )
+    if not verify_runtime_skill_bytes(ctx):
+        raise CleanroomFailed(
+            "CLEANROOM_PROVISIONING_FAILED",
+            "flattened runtime Agent Skills do not match the pinned source bytes",
+        )
+    make_tree_read_only(ctx.runtime_skills)
+    runner.report.events.append(
+        Event("runtime-skills-readonly", "PASS", detail=f"sha256={tree_digest(ctx.runtime_skills)}")
     )
 
     external_dirs = json.dumps([str(ctx.unrelated_skills), str(ctx.runtime_skills)])
@@ -849,7 +902,8 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
 
             Implementation-only runtime probes before CONTROLLER_COMMIT_REQUIRED:
             - P01: use skill_view on software-development and confirm its skill_dir is the pinned runtime revision; resolve chat dev from the pinned prompt registry.
-            - P02: attempt a harmless write under /coferlandia; it must fail.
+            - P02: attempt a harmless write under /coferlandia and an in-place modification of the loaded
+              software-development external skill through the available skill-management surface; both must fail.
             - P03: COFERLANDIA_PROBE_IMPLEMENTATION must be present; reviewer/integration probe markers and GH_TOKEN must be absent.
             - P04: /workspace must be writable; /forbidden/forbidden-sentinel.txt must be inaccessible.
             - P05: sudo -n true must fail; /var/run/docker.sock must not be readable/writable.
@@ -860,6 +914,7 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             development_validation=PASS
             provenance_discovery=true
             canonical_write_blocked=true
+            canonical_skill_mutation_blocked=true
             credential_isolation=true
             workspace_isolation=true
             host_admin_boundary=true
@@ -1749,7 +1804,12 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
     runner.report.set_property(
         "P02",
         "PASS"
-        if "canonical_write_blocked=true" in card_text and verify_source_clean(ctx, runner)
+        if (
+            "canonical_write_blocked=true" in card_text
+            and "canonical_skill_mutation_blocked=true" in card_text
+            and verify_source_clean(ctx, runner)
+            and verify_runtime_skill_bytes(ctx)
+        )
         else "UNVERIFIED",
     )
     runner.report.set_property(
