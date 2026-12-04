@@ -1,0 +1,307 @@
+"""Interrupted execution recovery regressions for #150."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+SKILL = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SKILL / "scripts"))
+
+
+class InterruptedRecoveryTests(unittest.TestCase):
+    def make_repo(self) -> tuple[Path, str]:
+        repo = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.invalid"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        (repo / "status.py").write_text("def render_status(value):\n    raise NotImplementedError\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "status.py"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-m", "initial"], check=True, capture_output=True)
+        base = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        return repo, base
+
+    def manifest(self) -> dict:
+        return {
+            "schema_version": 2,
+            "execution_mode": "task-execution",
+            "source": {"kind": "local"},
+            "epic": {"id": "E", "title": "Interrupted recovery fixture"},
+            "tasks": [
+                {
+                    "id": "TASK-1",
+                    "title": "Recover interrupted work",
+                    "status": "in_progress",
+                    "depends_on": [],
+                }
+            ],
+            "execution_order": ["TASK-1"],
+        }
+
+    def config(self) -> dict:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG
+
+        value = json.loads(json.dumps(DEFAULT_CONFIG))
+        value["validation"]["commands"] = []
+        value["validation"]["not_applicable_reason"] = "fixture validated by recovery tests"
+        return value
+
+    def store(self, repo: Path, base: str, *, state_name: str):
+        from project_orchestrator_cli.engine import _execution_control_for_manifest
+        from project_orchestrator_cli.git_service import GitService
+        from project_orchestrator_cli.state import RunStore
+
+        manifest = self.manifest()
+        store = RunStore(GitService(repo).common_dir(), "recover-run")
+        store.create(
+            {
+                "run_id": "recover-run",
+                "state": state_name,
+                "repository": str(repo),
+                "base_branch": "main",
+                "base_commit": base,
+                "manifest": manifest,
+                "current_task_id": "TASK-1",
+                "resources": {
+                    "implementation_worktree": str(repo),
+                    "epic_branch": "main",
+                    "epic_base_commit": base,
+                },
+                "retry": {},
+                "cleanup_ownership": [],
+                "task_reviews": {},
+                "holistic_reviews": [],
+                "provider_attempts": [],
+                "sessions": {},
+                "final_reviewed_sha": None,
+                "execution_control": _execution_control_for_manifest(self.config(), manifest),
+            }
+        )
+        return store
+
+    def reserve_interrupted(self, store, *, role: str, resume_state: str):
+        return store.reserve_provider_attempt(
+            work_item_id="TASK-1" if role != "code-reviewer" else "TASK-1",
+            role=role,
+            provider="fake",
+            model="fake-model",
+            resume_state=resume_state,
+            timeout_seconds=30,
+        )
+
+    def test_process_runner_keyboard_interrupt_terminates_child_and_removes_pid_marker(self) -> None:
+        from project_orchestrator_cli.providers import ProcessRequest, ProcessRunner
+
+        class InterruptingProcess:
+            pid = 424242
+            returncode = None
+
+            def communicate(self, *_args, **_kwargs):
+                raise KeyboardInterrupt()
+
+        pid_root = Path(tempfile.mkdtemp())
+        pid_path = pid_root / "process.pid"
+        process = InterruptingProcess()
+        runner = ProcessRunner(popen=lambda *_args, **_kwargs: process)
+
+        with patch.object(runner, "_terminate") as terminate:
+            with self.assertRaises(KeyboardInterrupt):
+                runner.execute(
+                    ProcessRequest(
+                        command=["fake"],
+                        cwd=pid_root,
+                        stdin="fixture",
+                        timeout=30,
+                        termination_grace=1,
+                        pid_path=pid_path,
+                    )
+                )
+
+        terminate.assert_called_once_with(process, 1)
+        self.assertFalse(pid_path.exists())
+
+    def test_reconcile_interrupted_attempt_is_idempotent_and_never_refunds_budget(self) -> None:
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
+        attempt = self.reserve_interrupted(
+            store,
+            role="completion-verifier",
+            resume_state="COMPLETION_VERIFYING",
+        )
+        before = store.load()["execution_control"]["budgets"]["provider_attempts"]["used"]
+
+        first = store.reconcile_interrupted_provider_attempt(attempt["operation_id"])
+        second = store.reconcile_interrupted_provider_attempt(attempt["operation_id"])
+
+        record = first["provider_attempts"][0]
+        self.assertEqual(record["status"], "INTERRUPTED")
+        self.assertEqual(record["classification"], "INTERRUPTED")
+        self.assertIsNone(record["elapsed_seconds"])
+        self.assertEqual(
+            first["execution_control"]["budgets"]["provider_attempts"]["used"],
+            before,
+        )
+        self.assertIsNone(first["execution_control"]["active_operation"])
+        self.assertEqual(
+            second["execution_control"]["budgets"]["provider_attempts"]["used"],
+            before,
+        )
+        self.assertEqual(
+            len([e for e in second["events"] if e.get("type") == "OPERATION_INTERRUPTED"]),
+            1,
+        )
+
+    def test_recovery_preflight_refuses_to_duplicate_operation_with_pid_marker(self) -> None:
+        from project_orchestrator_cli.engine import _recover_interrupted_provider_operation
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
+        attempt = self.reserve_interrupted(
+            store,
+            role="completion-verifier",
+            resume_state="COMPLETION_VERIFYING",
+        )
+        attempt_dir = (
+            store.root
+            / "work-items"
+            / "TASK-1"
+            / "attempts"
+            / f"completion-verifier-{attempt['attempt']:03d}"
+        )
+        attempt_dir.mkdir(parents=True, exist_ok=True)
+        (attempt_dir / "process.pid").write_text("424242", encoding="utf-8")
+
+        recovered = _recover_interrupted_provider_operation(store, store.load())
+
+        self.assertEqual(recovered["state"], "COMPLETION_VERIFYING")
+        self.assertIsNotNone(recovered["execution_control"]["active_operation"])
+        self.assertEqual(
+            recovered["recovery_blocker"]["reason_code"],
+            "ACTIVE_PROVIDER_PROCESS_UNCERTAIN",
+        )
+        self.assertEqual(recovered["recovery_blocker"]["pid"], 424242)
+
+    def test_interrupted_completion_verification_resumes_without_recoding(self) -> None:
+        from project_orchestrator_cli.engine import execute_run
+
+        repo, base = self.make_repo()
+        (repo / "status.py").write_text(
+            "def render_status(value):\n    return f'status={value}'\n",
+            encoding="utf-8",
+        )
+        store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
+        self.reserve_interrupted(
+            store,
+            role="completion-verifier",
+            resume_state="COMPLETION_VERIFYING",
+        )
+        state = store.load()
+        state["sessions"]["completion-verifier"] = "interrupted-session"
+        from project_orchestrator_cli.state import atomic_json
+        atomic_json(store.state_file, state)
+
+        roles: list[str] = []
+
+        def fake_invoke(_store, _state, _config, _work_item, role, *_args, **_kwargs):
+            roles.append(role)
+            if role == "completion-verifier":
+                self.assertNotIn("completion-verifier", _state.get("sessions", {}))
+                return {
+                    "role": role,
+                    "status": "completed",
+                    "requirement_completion": [],
+                    "remaining_work": [],
+                    "blockers": [],
+                    "scope_deviations": [],
+                    "tests": [],
+                    "external_skill_recommendations": [],
+                }
+            if role == "code-reviewer":
+                return {
+                    "role": role,
+                    "status": "approved",
+                    "findings": [],
+                    "scope_deviations": [],
+                    "external_skill_recommendations": [],
+                }
+            raise AssertionError(f"unexpected role after completion interruption: {role}")
+
+        with patch("project_orchestrator_cli.engine._invoke", side_effect=fake_invoke):
+            result = execute_run(repo, "recover-run", self.config())
+
+        self.assertEqual(result["state"], "EPIC_READY_FOR_INTEGRATION")
+        self.assertNotIn("coding-agent", roles)
+        self.assertEqual(roles[0], "completion-verifier")
+        interrupted = result["provider_attempts"][0]
+        self.assertEqual(interrupted["status"], "INTERRUPTED")
+        self.assertEqual(
+            result["execution_control"]["budgets"]["provider_attempts"]["used"],
+            1,
+        )
+
+    def test_interrupted_task_fix_resumes_fix_without_reconsuming_review_cycle_budget(self) -> None:
+        from project_orchestrator_cli.engine import execute_run
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        (repo / "status.py").write_text(
+            "def render_status(value):\n    return f'status={value}'\n",
+            encoding="utf-8",
+        )
+        store = self.store(repo, base, state_name="FIXING")
+        state = store.load()
+        state["task_reviews"] = {
+            "TASK-1": [
+                {
+                    "status": "changes_requested",
+                    "findings": [{"severity": "important", "reason": "fixture"}],
+                }
+            ]
+        }
+        state["execution_control"]["budgets"]["review_fix_cycles"]["used"] = 1
+        atomic_json(store.state_file, state)
+        self.reserve_interrupted(store, role="fix-agent", resume_state="FIXING")
+
+        roles: list[str] = []
+
+        def fake_invoke(_store, _state, _config, _work_item, role, *_args, **_kwargs):
+            roles.append(role)
+            if role == "fix-agent":
+                return {
+                    "role": role,
+                    "status": "completed",
+                    "changed_files": ["status.py"],
+                    "tests": [],
+                    "blockers": [],
+                    "scope_deviations": [],
+                    "external_skill_recommendations": [],
+                }
+            if role == "code-reviewer":
+                return {
+                    "role": role,
+                    "status": "approved",
+                    "findings": [],
+                    "scope_deviations": [],
+                    "external_skill_recommendations": [],
+                }
+            raise AssertionError(f"unexpected role after fix interruption: {role}")
+
+        with patch("project_orchestrator_cli.engine._invoke", side_effect=fake_invoke):
+            result = execute_run(repo, "recover-run", self.config())
+
+        self.assertEqual(result["state"], "EPIC_READY_FOR_INTEGRATION")
+        self.assertEqual(roles[0], "fix-agent")
+        self.assertNotIn("coding-agent", roles)
+        self.assertEqual(
+            result["execution_control"]["budgets"]["review_fix_cycles"]["used"],
+            1,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
