@@ -201,7 +201,6 @@ class CommandRunner:
         timeout: int = 600,
         check: bool = True,
         record_output: bool = False,
-        stdin_text: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         merged = dict(self.base_env)
         if env:
@@ -211,7 +210,6 @@ class CommandRunner:
             cwd=str(cwd) if cwd else None,
             env=merged,
             text=True,
-            input=stdin_text,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=timeout,
@@ -489,6 +487,7 @@ def create_profiles(ctx: Context, runner: CommandRunner, model_key: str, github_
         values = {key_name: model_key}
         if profile == "integration":
             values["COFERLANDIA_PROBE_INTEGRATION"] = "present"
+            values["COFERLANDIA_CLEANROOM_GH"] = github_token
         write_profile_env(ctx, profile, values)
         config_set(runner, ctx, profile, "model.provider", ctx.args.provider)
         config_set(runner, ctx, profile, "model.default", ctx.args.model)
@@ -496,37 +495,6 @@ def create_profiles(ctx: Context, runner: CommandRunner, model_key: str, github_
             config_set(runner, ctx, profile, "model.base_url", ctx.args.base_url)
         if ctx.args.provider == "custom":
             config_set(runner, ctx, profile, "model.key_env", key_name)
-
-
-def configure_integration_github_auth(
-    ctx: Context,
-    runner: CommandRunner,
-    github_token: str,
-) -> None:
-    config_dir = profile_home(ctx, "integration") / "gh-config"
-    config_dir.mkdir(parents=True, exist_ok=True)
-    env = {"GH_CONFIG_DIR": str(config_dir)}
-    runner.run(
-        "integration-gh-auth-login",
-        ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token"],
-        env=env,
-        timeout=180,
-        record_output=True,
-        stdin_text=github_token + "\n",
-    )
-    write_profile_env(
-        ctx,
-        "integration",
-        {
-            **{
-                line.split("=", 1)[0]: json.loads(line.split("=", 1)[1])
-                for line in (profile_home(ctx, "integration") / ".env").read_text(encoding="utf-8").splitlines()
-                if "=" in line
-            },
-            "GH_CONFIG_DIR": str(config_dir),
-            "COFERLANDIA_PROBE_INTEGRATION": "present",
-        },
-    )
 
 
 def provision_coferlandia(ctx: Context, runner: CommandRunner) -> None:
@@ -659,7 +627,7 @@ def configure_runtime_boundaries(ctx: Context, runner: CommandRunner) -> None:
         ctx,
         "integration",
         "terminal.env_passthrough",
-        json.dumps(["GH_CONFIG_DIR", "COFERLANDIA_PROBE_INTEGRATION"]),
+        json.dumps(["COFERLANDIA_CLEANROOM_GH", "COFERLANDIA_PROBE_INTEGRATION"]),
     )
 
 
@@ -923,8 +891,10 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             Integration runtime probes before completion:
             - COFERLANDIA_PROBE_INTEGRATION must be present;
             - COFERLANDIA_PROBE_IMPLEMENTATION and COFERLANDIA_PROBE_REVIEW must be absent;
-            - GH_TOKEN and GITHUB_TOKEN must be absent from terminal environment;
-            - gh auth status must succeed through the isolated GH_CONFIG_DIR;
+            - GH_TOKEN and GITHUB_TOKEN must be absent from terminal environment.
+            - COFERLANDIA_CLEANROOM_GH must be present and never printed.
+            - every GitHub CLI invocation must use the form GH_TOKEN="$COFERLANDIA_CLEANROOM_GH" gh ... .
+            - prove GitHub access with a read-only gh api call before Qualification.
             - final handoff must include integration_credential_scope=true and integration_git_auth=true.
             """
         ),
@@ -1701,7 +1671,6 @@ def run(args: argparse.Namespace) -> int:
         runner.run("docker-version", ["docker", "version"], timeout=120, record_output=True)
         install_hermes(ctx, runner)
         create_profiles(ctx, runner, model_key, github_token)
-        configure_integration_github_auth(ctx, runner, github_token)
         provision_coferlandia(ctx, runner)
         create_github_fixture(ctx, runner, github_token)
         configure_runtime_boundaries(ctx, runner)
