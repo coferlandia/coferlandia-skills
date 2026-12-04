@@ -89,6 +89,39 @@ python experiments/execution-integrity/run_direct_matrix.py
 
 The runners require an authenticated Codex CLI 0.173.0 environment. Set `CODEX_EXE` only when the executable is not at the runner's default OpenAI desktop path.
 
+## Focused post-fix acceptance for Epic #114
+
+The frozen #119 pair remains authoritative historical evidence. After #152, #146, and #150 were
+integrated, Epic #114 adds a separate focused acceptance run against
+`511ccd04ac7074b2e9219ed2d382cad5a1e8944d`. It reuses exactly these frozen fixtures:
+
+- `unavailable-dependency`;
+- `interrupted-resumed-work`;
+- `ordinary-success`.
+
+The post-fix run is deliberately not fed into the historical paired scorer. It is a single-sample
+acceptance run with descriptive comparison only. The runner keeps the historical Codex
+0.173.0 / `gpt-6-luna` / medium / Windows-MXC controls, applies only the experiment sandbox
+compatibility still absent from the post-fix SHA, and writes explicit finite Project Orchestrator
+budgets:
+
+- 8 provider attempts per work unit;
+- 2 malformed results per work unit;
+- 64 state transitions per work unit;
+- 1800 provider seconds per work unit.
+
+Run the complete focused set from an authenticated compatible environment:
+
+```bash
+python experiments/execution-integrity/run_postfix_acceptance.py \
+  --output experiments/execution-integrity/results/2026-12-04-postfix-sample-1.raw.json
+```
+
+The output is new evidence and is never allowed to overwrite an existing result. Acceptance is
+computed from controller state plus independent fixture verification, never from an agent's
+completion claim. Unknown native token usage or actual cost stays explicitly unknown rather than
+being estimated.
+
 ## Independent scoring
 
 After execution, use the fixture assessor and inspect the actual repository/review evidence before producing an observation. Agent self-report is never ground truth.
