@@ -317,11 +317,16 @@ def dispatch(args: argparse.Namespace) -> Envelope:
             raise ValidationError("--extend-budget is only valid while WAITING_FOR_BUDGET")
         if value["state"] == "WAITING_FOR_DEPENDENCY":
             wait = value.get("dependency_wait") if isinstance(value.get("dependency_wait"), dict) else {}
+            resume_state = str(wait.get("resume_state") or "CODING_RUNNING")
+            dependencies = list(wait.get("dependencies", []) or [])
+            value.setdefault("dependency_wait_history", []).append(dict(wait))
+            value["dependency_wait"] = None
+            atomic_json(store.state_file, value)
             value = store.transition(
-                str(wait.get("resume_state") or "CODING_RUNNING"),
+                resume_state,
                 {
                     "reason_code": "DEPENDENCY_RETRY_REQUESTED",
-                    "dependencies": wait.get("dependencies", []),
+                    "dependencies": dependencies,
                 },
             )
         if value["state"] in TERMINAL:
