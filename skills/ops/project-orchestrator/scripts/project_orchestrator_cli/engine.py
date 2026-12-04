@@ -20,7 +20,7 @@ from .providers import ProcessRequest, extract_agent_result, extract_provider_us
 from .state import ExecutionBudgetExceeded, RunStore, TERMINAL, atomic_json
 from .work_items import direct_plan_manifest, load_manifest, next_ready_task, record_commit, requirements_for_task, task_by_id
 
-PROJECT_ORCHESTRATOR_SKILL_VERSION = "2.13"
+PROJECT_ORCHESTRATOR_SKILL_VERSION = "2.15"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "version": 2,
