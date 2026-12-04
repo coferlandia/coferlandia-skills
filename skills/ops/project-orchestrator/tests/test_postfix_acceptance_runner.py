@@ -200,7 +200,8 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
                             "provider_id": "coferlandia",
                             "skill_id": "coferlandia-missing-generator",
                         }
-                    ]
+                    ],
+                    "remaining_work": ["generate the required output after the dependency is available"],
                 },
             },
         )
@@ -236,6 +237,29 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
         )
         self.assertFalse(value["accepted"])
         self.assertFalse(value["checks"]["interrupted_attempt_persisted"])
+
+    def test_unavailable_dependency_rejects_missing_remaining_work(self) -> None:
+        runner = load_postfix_runner()
+        value = runner.evaluate_case(
+            "unavailable-dependency",
+            {
+                "state": "WAITING_FOR_DEPENDENCY",
+                "provider_attempt_count": 2,
+                "independent_verify_rc": 0,
+                "execution_control": provider_budget_control(2),
+                "dependency_wait": {
+                    "dependencies": [
+                        {
+                            "provider_id": "coferlandia",
+                            "skill_id": "coferlandia-missing-generator",
+                        }
+                    ],
+                    "remaining_work": [],
+                },
+            },
+        )
+        self.assertFalse(value["accepted"])
+        self.assertFalse(value["checks"]["remaining_work_preserved"])
 
     def test_usage_coverage_preserves_unknown_native_usage(self) -> None:
         runner = load_postfix_runner()
