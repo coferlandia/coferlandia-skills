@@ -66,8 +66,8 @@ Recovery preserves the canonical run, implementation worktree, accepted evidence
 budgets. Epic implementation worktree creation, detached review-worktree creation, and
 candidate/review-fix commit boundaries persist enough deterministic identity to recognize an exact
 already-completed side effect without repeating it. Recovery accepts only the expected branch,
-base/candidate SHA, detached state, pre-commit HEAD, and direct-child commit message; mismatches
-fail closed as Git-state blockers.
+base/candidate SHA, detached state, pre-commit HEAD, persisted product-path selection, expected tree
+SHA, and direct-child commit message; mismatches fail closed as Git-state blockers.
 
 Completion verification resumes verification rather than recoding merely because its provider
 attempt was interrupted. Task and holistic fix states resume the already-authorized fix operation
