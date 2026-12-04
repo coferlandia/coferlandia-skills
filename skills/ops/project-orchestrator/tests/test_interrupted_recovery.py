@@ -493,9 +493,7 @@ class InterruptedRecoveryTests(unittest.TestCase):
         history = list(blocked["coding_progress_checkpoints"])
         cycles = blocked["coding_no_progress_cycles"]
 
-        resumed_state = store.extend_budget("state_transitions", 1, authority="test")
-        self.assertEqual(resumed_state["state"], "CODING_INCOMPLETE")
-        resumed = _retry_coding(store, resumed_state, config, detail, repo)
+        resumed = store.extend_budget("state_transitions", 1, authority="test")
 
         self.assertEqual(resumed["state"], "CODING_RUNNING")
         self.assertEqual(resumed["coding_progress_checkpoints"], history)
@@ -701,6 +699,130 @@ class InterruptedRecoveryTests(unittest.TestCase):
         self.assertIn(
             "candidate commit recovery failed",
             result["events"][-1].get("detail", {}).get("reason", ""),
+        )
+
+
+    def test_commit_recovery_resumes_after_staging_before_commit(self) -> None:
+        from project_orchestrator_cli.engine import _commit_with_recovery
+        from project_orchestrator_cli.git_service import GitService
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="CANDIDATE_PREPARING")
+        git = GitService(repo)
+        (repo / "status.py").write_text(
+            "def render_status(value):\n    return f'status={value}'\n",
+            encoding="utf-8",
+        )
+        message = "feat: staged recovery"
+
+        with patch.object(git, "commit", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                _commit_with_recovery(
+                    store,
+                    store.load(),
+                    git,
+                    repo,
+                    message=message,
+                    operation_kind="candidate",
+                    include_work_items=False,
+                )
+
+        interrupted = store.load()
+        self.assertEqual(interrupted["commit_recovery"]["selected_paths"], ["status.py"])
+        self.assertEqual(
+            git.run("diff", "--cached", "--name-only", "HEAD", cwd=repo),
+            "status.py",
+        )
+        self.assertEqual(git.head("HEAD", cwd=repo), base)
+
+        recovered = _commit_with_recovery(
+            store,
+            interrupted,
+            git,
+            repo,
+            message=message,
+            operation_kind="candidate",
+            include_work_items=False,
+        )
+
+        self.assertNotEqual(recovered, base)
+        self.assertTrue(git.clean(repo))
+        self.assertEqual(
+            int(subprocess.check_output(["git", "-C", str(repo), "rev-list", "--count", "HEAD"], text=True)),
+            2,
+        )
+
+    def test_persisted_incomplete_coding_report_resumes_coding_decision_not_completion(self) -> None:
+        from project_orchestrator_cli.engine import execute_run
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="CODING_REPORTED")
+        state = store.load()
+        state["events"].append(
+            {
+                "at": "2026-12-04T12:00:00+00:00",
+                "from": "CODING_RUNNING",
+                "to": "CODING_REPORTED",
+                "detail": {
+                    "role": "coding-agent",
+                    "status": "incomplete",
+                    "blockers": ["fixture remains incomplete"],
+                    "remaining_work": ["finish fixture"],
+                    "requirement_completion": [],
+                },
+            }
+        )
+        atomic_json(store.state_file, state)
+        config = self.config()
+        config["loops"]["max_no_progress_cycles"] = 0
+
+        with patch(
+            "project_orchestrator_cli.engine._invoke",
+            side_effect=AssertionError("persisted incomplete report must be applied before another provider call"),
+        ):
+            result = execute_run(repo, "recover-run", config)
+
+        self.assertEqual(result["state"], "BLOCKED_BY_NO_PROGRESS")
+        self.assertEqual(len(result["coding_progress_checkpoints"]), 1)
+
+    def test_fix_cycle_transition_budget_resume_does_not_reconsume_review_budget(self) -> None:
+        from project_orchestrator_cli.engine import execute_run
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="FIXES_REQUIRED")
+        state = store.load()
+        state["task_reviews"] = {
+            "TASK-1": [
+                {
+                    "status": "changes_requested",
+                    "findings": [{"severity": "important", "reason": "fixture"}],
+                }
+            ]
+        }
+        state["execution_control"]["budgets"]["state_transitions"]["used"] = 0
+        state["execution_control"]["budgets"]["state_transitions"]["limit"] = 0
+        atomic_json(store.state_file, state)
+
+        blocked = execute_run(repo, "recover-run", self.config())
+
+        self.assertEqual(blocked["state"], "WAITING_FOR_BUDGET")
+        self.assertEqual(
+            blocked["execution_control"]["budgets"]["review_fix_cycles"]["used"],
+            1,
+        )
+        self.assertEqual(
+            blocked["execution_control"]["budget_blocker"]["detail"]["requested_target"],
+            "FIXING",
+        )
+
+        resumed = store.extend_budget("state_transitions", 1, authority="test")
+
+        self.assertEqual(resumed["state"], "FIXING")
+        self.assertEqual(
+            resumed["execution_control"]["budgets"]["review_fix_cycles"]["used"],
+            1,
         )
 
 
