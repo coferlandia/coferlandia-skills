@@ -50,8 +50,10 @@ consumed attempt budget and explicit unknown usage rather than losing or estimat
 
 Budget exhaustion enters WAITING_FOR_BUDGET and preserves work/evidence. Resume/retry requires an
 explicit positive --extend-budget NAME=AMOUNT; the extension is audited in the same event history.
-CURRENT-STATUS.md and INCIDENT.md are deterministic projections of run-state.json, not secondary
-state. Active states without an execution handler safe-stop visibly rather than spinning.
+CURRENT-STATUS.md, INCIDENT.md, and successful closeout output are deterministic projections of
+run-state.json, not secondary state. Structured provider token counters are captured from native
+events when present; unknown usage and monetary cost remain null rather than estimated. Active
+states without an execution handler safe-stop visibly rather than spinning.
 
 ### Provider result transport
 
