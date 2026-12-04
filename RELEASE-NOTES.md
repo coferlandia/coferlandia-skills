@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## v2.31.3 (2026-12-04)
+
+### Skills
+
+No public skill contract version changes.
+
+### Repository and protocol
+
+- Adds the Epic #114 focused post-fix execution-integrity runner for `unavailable-dependency`, `interrupted-resumed-work`, and `ordinary-success` against the integrated post-fix SHA `511ccd04ac7074b2e9219ed2d382cad5a1e8944d`.
+- Reuses the frozen #119 fixtures and historical environment controls while writing explicit finite #152 controller budgets and deriving acceptance from controller state plus independent verification.
+- Applies only the experiment-only Codex sandbox compatibility still absent from the post-fix SHA; native strict-output normalization remains part of the treatment code and is not patched by the runner.
+- Keeps all #119 baseline/candidate observations and scoring immutable. Post-fix results are standalone single-sample evidence and comparisons remain descriptive.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.31.2 to v2.31.3 for the new distributed evaluation runner and documentation.
+
+### Migration or compatibility
+
+- No public skill, prompt, state-machine, schema, provider, lifecycle, or consumer migration is required.
+- `project-orchestrator` remains at 2.15. The runner requires the historical authenticated Codex CLI 0.173.0 environment when producing real-model acceptance evidence.
+
 ## v2.31.2 (2026-12-04)
 
 ### Skills
