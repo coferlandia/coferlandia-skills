@@ -668,10 +668,11 @@ It does not by itself prove that:
 - canonical Coferlandia artifacts are actually read-only;
 - unauthorized repositories/actions are actually refused.
 
-Those are conformance properties for the next integration stage.
+Validate those properties through [VALIDATION.md](./VALIDATION.md). Configuration or successful task
+execution alone cannot produce conformance `PASS`.
 
-Clean-room end-to-end execution against a fresh supported Hermes installation is a later acceptance
-stage.
+Clean-room end-to-end execution against a fresh supported Hermes installation remains a later
+acceptance stage.
 
 ## Tagged Hermes v0.23.4 references
 
