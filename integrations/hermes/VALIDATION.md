@@ -795,13 +795,16 @@ missing/unsupported.
 
 # Clean-room boundary
 
-This document defines the conformance procedure. It does not claim that the runtime probes above have
-already passed on a fresh Hermes installation.
+This document defines the conformance properties and PASS criteria. It does not claim that the runtime
+probes above have already passed on a fresh Hermes installation.
 
-The clean-room acceptance stage executes the complete applicable matrix against a disposable supported
-Hermes environment and records sanitized exact-version evidence.
+The public reference execution of this matrix is owned by
+[CLEANROOM.md](./CLEANROOM.md). That laboratory uses a disposable supported Hermes environment,
+executes the complete applicable matrix, and records sanitized exact-version evidence.
 
-Until that execution succeeds, the integration remains a candidate.
+The existence or successful static validation of the clean-room workflow/harness is not runtime
+evidence. Until an actual clean-room execution succeeds and its sanitized evidence is integrated, the
+integration remains a candidate.
 
 # Tagged Hermes v0.23.4 references
 
