@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.14"
+  version: "2.15"
   category: ops
   status: active
-  tested: "2026-12-04 - objective coding-progress checkpoints, structured dependency waits, bounded execution, and existing orchestration regression suite covered by repository CI."
+  tested: "2026-12-04 - interrupted provider/state/Git recovery, objective coding-progress checkpoints, bounded execution, and existing orchestration regression suite covered by repository CI."
 ---
 
 ## Context
@@ -45,15 +45,37 @@ wall-clock time, provider waits, and review/fix cycles. Limits scale from the ap
 work graph where appropriate and never reset across fallback, retry, or resume.
 
 Immediately before a provider process starts, the controller persists a STARTED attempt and active
-operation. Terminal outcomes reconcile that same record. An interruption therefore preserves
-consumed attempt budget and explicit unknown usage rather than losing or estimating it.
+operation. Terminal outcomes reconcile that same record. Clean controller interruption terminates
+the owned child process and removes its attempt PID marker. On resume, a matching STARTED attempt
+with no surviving PID marker is reconciled exactly once as INTERRUPTED, keeps unknown usage
+explicit, preserves consumed budget, invalidates only the interrupted role session, and re-enters
+the same semantic state. A surviving PID marker or inconsistent operation identity produces a
+visible recovery blocker instead of launching a duplicate process.
 
 Budget exhaustion enters WAITING_FOR_BUDGET and preserves work/evidence. Resume/retry requires an
 explicit positive --extend-budget NAME=AMOUNT; the extension is audited in the same event history.
 CURRENT-STATUS.md, INCIDENT.md, and successful closeout output are deterministic projections of
 run-state.json, not secondary state. Structured provider token counters are captured from native
-events when present; unknown usage and monetary cost remain null rather than estimated. Active
-states without an execution handler safe-stop visibly rather than spinning.
+events when present; unknown usage and monetary cost remain null rather than estimated. Persisted
+coding-incomplete, fix, and holistic-fix states resume idempotently from their durable boundary;
+malformed or unsupported active state remains an explicit safe-stop rather than a spin.
+
+### Interrupted execution recovery
+
+Recovery preserves the canonical run, implementation worktree, accepted evidence, and cumulative
+budgets. Epic implementation worktree creation, detached review-worktree creation, and
+candidate/review-fix commit boundaries persist enough deterministic identity to recognize an exact
+already-completed side effect without repeating it. Recovery accepts only the expected branch,
+base/candidate SHA, detached state, pre-commit HEAD, and direct-child commit message; mismatches
+fail closed as Git-state blockers.
+
+Completion verification resumes verification rather than recoding merely because its provider
+attempt was interrupted. Task and holistic fix states resume the already-authorized fix operation
+without consuming another review/fix-cycle budget. Current deterministic validation evidence is
+reused only through the existing diff-hash validity rule; missing or stale semantic/review evidence
+is reacquired normally. Automatic deletion of an uncertain stale controller lock or arbitrary
+surviving provider PID is intentionally outside this recovery contract because process ownership
+cannot be proven safely from those artifacts alone.
 
 ### Objective progress and dependency waits
 
