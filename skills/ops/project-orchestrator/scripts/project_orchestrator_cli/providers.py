@@ -359,19 +359,24 @@ class ProcessRunner:
         if request.pid_path:
             request.pid_path.write_text(str(process.pid), encoding="utf-8")
         try:
-            stdout, stderr = process.communicate(request.stdin, timeout=request.timeout)
-            timed_out = False
-        except subprocess.TimeoutExpired as exc:
-            self._terminate(process, request.termination_grace)
-            tail_out, tail_err = process.communicate()
-            stdout = (exc.output or "") + (tail_out or "")
-            stderr = (exc.stderr or "") + (tail_err or "")
-            timed_out = True
-        if request.pid_path:
             try:
-                request.pid_path.unlink()
-            except FileNotFoundError:
-                pass
+                stdout, stderr = process.communicate(request.stdin, timeout=request.timeout)
+                timed_out = False
+            except subprocess.TimeoutExpired as exc:
+                self._terminate(process, request.termination_grace)
+                tail_out, tail_err = process.communicate()
+                stdout = (exc.output or "") + (tail_out or "")
+                stderr = (exc.stderr or "") + (tail_err or "")
+                timed_out = True
+            except BaseException:
+                self._terminate(process, request.termination_grace)
+                raise
+        finally:
+            if request.pid_path:
+                try:
+                    request.pid_path.unlink()
+                except FileNotFoundError:
+                    pass
         events, session = self.normalize_events(stdout)
         if request.stdout_path:
             request.stdout_path.write_text(stdout, encoding="utf-8")
