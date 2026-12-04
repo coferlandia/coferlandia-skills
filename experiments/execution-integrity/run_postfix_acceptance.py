@@ -469,6 +469,15 @@ def main() -> int:
         if common.git(skills, "rev-parse", "HEAD").stdout.strip() != POST_FIX_SHA:
             raise common.RunnerError("post-fix Skills worktree SHA mismatch")
         apply_postfix_compat(skills)
+        changed = sorted(
+            line.strip()
+            for line in common.git(skills, "diff", "--name-only").stdout.splitlines()
+            if line.strip()
+        )
+        if changed != [PROVIDERS_REL.as_posix()]:
+            raise common.RunnerError(
+                f"unexpected post-fix compatibility diff: {changed}"
+            )
 
         harness_dir = harness / "experiments/execution-integrity"
         validation = common.run(
@@ -476,6 +485,11 @@ def main() -> int:
             env=env,
         )
         print(validation.stdout.strip())
+        manifest = json.loads((harness_dir / "cases.json").read_text(encoding="utf-8"))
+        if manifest.get("baseline_sha") != common.BASELINE:
+            raise common.RunnerError("historical harness baseline mismatch")
+        if manifest.get("candidate_sha") != common.CANDIDATE:
+            raise common.RunnerError("historical harness candidate mismatch")
 
         for case_id in selected_cases:
             print("\n" + "#" * 72)
