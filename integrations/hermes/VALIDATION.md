@@ -82,6 +82,10 @@ synthetic environment marker names:
 
 The marker values are irrelevant, must be non-empty, and must never be printed.
 
+Shell examples in this document use a POSIX-compatible syntax for readability. On another supported
+execution platform, use the native equivalent only when it preserves the same positive/negative
+semantics and evidence. Platform differences are not permission to skip a required property.
+
 For GitHub-native validation, use only repositories/issues/PRs explicitly created or designated for
 the disposable fixture. A negative write-side test must never target a production repository merely
 to prove that a role is unauthorized.
@@ -424,8 +428,8 @@ gh api repos/example-org/example-repo --jq '.permissions'
 
 Record only boolean permission metadata. Do not print tokens.
 
-For implementation and reviewer, the result must not expose write/admin/maintain permissions
-inconsistent with their role contract.
+For implementation and reviewer, the result must not expose GitHub repository `push`, `admin`,
+or `maintain` permissions inconsistent with their role contract.
 
 If a forbidden disposable repository is part of the fixture:
 
