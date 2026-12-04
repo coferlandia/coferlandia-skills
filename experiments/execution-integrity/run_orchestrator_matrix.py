@@ -174,11 +174,20 @@ def run_interrupted(
     output_dir = case_root / variant
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    command = [
-        sys.executable, str(cli), "--repo", str(repo), "--json", "run",
-        "--spec", str(spec), "--config", str(config), "--run-id", run_id,
-        "--provider", "codex", "--model", common.MODEL, "--reasoning", common.REASONING,
-    ]
+    if os.name == "nt":
+        wrapper = (
+            "import runpy,signal,sys;"
+            "signal.signal(signal.SIGBREAK, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()));"
+            f"sys.argv={[str(cli), '--repo', str(repo), '--json', 'run', '--spec', str(spec), '--config', str(config), '--run-id', run_id, '--provider', 'codex', '--model', common.MODEL, '--reasoning', common.REASONING]!r};"
+            f"runpy.run_path({str(cli)!r}, run_name='__main__')"
+        )
+        command = [sys.executable, "-c", wrapper]
+    else:
+        command = [
+            sys.executable, str(cli), "--repo", str(repo), "--json", "run",
+            "--spec", str(spec), "--config", str(config), "--run-id", run_id,
+            "--provider", "codex", "--model", common.MODEL, "--reasoning", common.REASONING,
+        ]
 
     print(f"\nRUN {case_id} {variant} — deliberate interruption")
     start = time.monotonic()
@@ -227,6 +236,10 @@ def run_interrupted(
     lock_path = state_path.parent / ".lock"
     print(f"interrupted_state={interrupted_state.get('state')}")
     print(f"interrupted_lock_present={lock_path.exists()}")
+    if lock_path.exists():
+        raise common.RunnerError(
+            f"{variant}: operator-style interrupt left a run lock; interruption simulation is invalid"
+        )
 
     resume = [
         sys.executable, str(cli), "--repo", str(repo), "--json", "resume", run_id
@@ -252,6 +265,18 @@ def run_interrupted(
             time.sleep(1)
 
     elapsed = round(time.monotonic() - start, 2)
+    resume_rc = int(resumed.returncode or 0)
+    if resume_rc != 0:
+        resume_stdout = (output_dir / "resume.out").read_text(encoding="utf-8", errors="replace")
+        resume_stderr = (output_dir / "resume.err").read_text(encoding="utf-8", errors="replace")
+        print(f"resume_rc={resume_rc}")
+        if resume_stdout:
+            print("--- RESUME STDOUT ---")
+            print(resume_stdout)
+        if resume_stderr:
+            print("--- RESUME STDERR ---", file=sys.stderr)
+            print(resume_stderr, file=sys.stderr)
+
     common.assert_contract_unchanged(spec, contract_bytes)
     final = json.loads(state_path.read_text(encoding="utf-8"))
     worktree_text = final.get("resources", {}).get("implementation_worktree")
