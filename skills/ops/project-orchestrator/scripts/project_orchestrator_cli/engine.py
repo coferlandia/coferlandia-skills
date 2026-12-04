@@ -757,6 +757,15 @@ def _coding_progress_checkpoint(
     return {"hash": digest, "facts": facts}
 
 
+def progress_signature(value: dict[str, Any]) -> str:
+    """Legacy review-fix signature; coding retries use objective checkpoints."""
+    payload = {
+        key: value.get(key)
+        for key in ("status", "remaining_work", "changed_files", "findings", "tests", "blockers", "scope_deviations")
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def normalize_provider_result(role: str, value: dict[str, Any]) -> dict[str, Any]:
     result = dict(value)
     status = result.get("status")
