@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.12"
+  version: "2.13"
   category: ops
   status: active
-  tested: "2026-12-03 - controller-owned reviewer identity binding plus existing orchestration regression suite covered by repository CI."
+  tested: "2026-12-04 - persistent bounded execution, pre-provider attempt reservation, operational/incident projections, and existing orchestration regression suite covered by repository CI."
 ---
 
 ## Context
@@ -36,6 +36,22 @@ execution context; workers retain contextual interpretation and judgment. Closed
 remain deterministic, while unrestricted semantics must not be approximated by accumulating
 lexical heuristics. This guidance changes no controller identity, retry, result-schema, Git, or
 lifecycle authority.
+
+### Bounded execution and operational state
+
+Each run persists one execution-control ledger inside canonical run-state.json. Finite cumulative
+budgets cover provider attempts, malformed semantic results, controller transitions, provider
+wall-clock time, provider waits, and review/fix cycles. Limits scale from the approved executable
+work graph where appropriate and never reset across fallback, retry, or resume.
+
+Immediately before a provider process starts, the controller persists a STARTED attempt and active
+operation. Terminal outcomes reconcile that same record. An interruption therefore preserves
+consumed attempt budget and explicit unknown usage rather than losing or estimating it.
+
+Budget exhaustion enters WAITING_FOR_BUDGET and preserves work/evidence. Resume/retry requires an
+explicit positive --extend-budget NAME=AMOUNT; the extension is audited in the same event history.
+CURRENT-STATUS.md and INCIDENT.md are deterministic projections of run-state.json, not secondary
+state. Active states without an execution handler safe-stop visibly rather than spinning.
 
 ### Provider result transport
 
