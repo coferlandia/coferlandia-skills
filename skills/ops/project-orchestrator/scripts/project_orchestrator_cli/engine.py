@@ -840,13 +840,14 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
                     execution.__dict__,
                     execution.events,
                 )
-                state = store.consume_budget(
+                store.consume_budget(
                     "malformed_results",
                     1,
                     resume_state=state["state"],
                     detail={"work_item_id": work_item_id, "role": role, "error": str(exc)},
                     work_item_id=work_item_id,
                 )
+                _sync_state(state, store)
                 continue
 
             store.finish_provider_attempt(
@@ -865,10 +866,6 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
                 work_item_id=work_item_id,
                 role=role,
             )
-            state = _sync_state(state, store) if not execution.session_id else state
-            if execution.session_id:
-                state.setdefault("sessions", {})[role] = execution.session_id
-            state.setdefault("external_skill_recommendations", state.get("external_skill_recommendations", []))
             atomic_json(store.state_file, state)
             result.setdefault("provider", client)
             result.setdefault("model", model)
