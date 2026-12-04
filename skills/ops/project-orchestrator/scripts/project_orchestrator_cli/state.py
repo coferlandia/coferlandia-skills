@@ -297,7 +297,11 @@ class RunStore:
             "usage": {
                 "input_tokens": None,
                 "output_tokens": None,
-                "cost_usd": None,
+                "cached_input_tokens": None,
+                "actual_cost_usd": None,
+                "equivalent_api_cost_usd": None,
+                "source": None,
+                "unit": None,
             },
         }
         value["provider_attempts"].append(record)
@@ -358,7 +362,11 @@ class RunStore:
                 "usage": {
                     "input_tokens": (usage or {}).get("input_tokens"),
                     "output_tokens": (usage or {}).get("output_tokens"),
-                    "cost_usd": (usage or {}).get("cost_usd"),
+                    "cached_input_tokens": (usage or {}).get("cached_input_tokens"),
+                    "actual_cost_usd": (usage or {}).get("actual_cost_usd"),
+                    "equivalent_api_cost_usd": (usage or {}).get("equivalent_api_cost_usd"),
+                    "source": (usage or {}).get("source"),
+                    "unit": (usage or {}).get("unit"),
                 },
             }
         )
