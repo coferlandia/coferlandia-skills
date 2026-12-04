@@ -154,6 +154,26 @@ class CleanroomHarnessTests(unittest.TestCase):
             harness.validate_inputs(args, report)
         self.assertEqual(caught.exception.code, "CLEANROOM_CONFORMANCE_FAILED")
 
+    def test_validate_inputs_rejects_private_or_query_endpoint(self):
+        for base_url in (
+            "https://localhost/v1",
+            "https://127.0.0.1/v1",
+            "https://service.internal/v1",
+            "https://api.example.com/v1?token=secret",
+        ):
+            report = harness.EvidenceReport(mode="controller-supervised")
+            args = Namespace(
+                mode="controller-supervised",
+                confirm_disposable_writes="true",
+                coferlandia_revision="a" * 40,
+                hermes_commit=harness.HERMES_COMMIT,
+                provider="custom",
+                model="model",
+                base_url=base_url,
+            )
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.validate_inputs(args, report)
+
     def test_validate_inputs_rejects_credentials_embedded_in_base_url(self):
         report = harness.EvidenceReport(mode="controller-supervised")
         args = Namespace(
