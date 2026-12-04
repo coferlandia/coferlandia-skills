@@ -1520,11 +1520,20 @@ def _commit_with_recovery(
     current_head = git.head("HEAD", cwd=worktree)
 
     if current_head == pre_head:
-        selected = git.stage_product_changes(worktree, include_work_items=include_work_items)
-        if not selected:
-            return None
-        recovery["selected_paths"] = selected
-        atomic_json(store.state_file, state)
+        selected = recovery.get("selected_paths")
+        if selected is None:
+            selected = git.product_change_paths(worktree, include_work_items=include_work_items)
+            if not selected:
+                return None
+            recovery["selected_paths"] = selected
+            atomic_json(store.state_file, state)
+        if (
+            not isinstance(selected, list)
+            or not selected
+            or not all(isinstance(path, str) and path for path in selected)
+        ):
+            raise UnsafeOperation("commit recovery has invalid selected paths")
+        git.stage_paths(worktree, selected)
         current_head = git.commit(message, worktree)
     else:
         if not git.clean(worktree):
@@ -1743,6 +1752,26 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     continue
 
             if state["state"] == "CODING_REPORTED":
+                reported = None
+                for event in reversed(state.get("events", [])):
+                    if (
+                        isinstance(event, dict)
+                        and event.get("to") == "CODING_REPORTED"
+                        and "type" not in event
+                    ):
+                        detail = event.get("detail")
+                        reported = detail if isinstance(detail, dict) else {}
+                        break
+                if reported is None:
+                    state = store.fail_unhandled_state("CODING_REPORTED")
+                    _write_reports(store, state)
+                    break
+                if reported.get("status") != "completed":
+                    worktree = Path(state["resources"]["implementation_worktree"])
+                    state = _retry_coding(store, state, config, reported, worktree)
+                    if state["state"] in TERMINAL or state["state"] in {"WAITING_FOR_BUDGET", "WAITING_FOR_DEPENDENCY"}:
+                        break
+                    continue
                 state = store.transition("COMPLETION_VERIFYING")
 
             if state["state"] == "CODING_INCOMPLETE":
