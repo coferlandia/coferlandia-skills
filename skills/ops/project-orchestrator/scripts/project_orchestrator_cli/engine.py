@@ -1571,7 +1571,11 @@ def _remove_review(git: GitService, state: dict[str, Any], config: dict[str, Any
 def _coding_incomplete_event(state: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     for index in range(len(state.get("events", [])) - 1, -1, -1):
         event = state["events"][index]
-        if isinstance(event, dict) and event.get("to") == "CODING_INCOMPLETE":
+        if (
+            isinstance(event, dict)
+            and event.get("to") == "CODING_INCOMPLETE"
+            and "type" not in event
+        ):
             detail = event.get("detail")
             return index, detail if isinstance(detail, dict) else {}
     raise ValidationError("CODING_INCOMPLETE has no persisted source event")
@@ -1742,8 +1746,13 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 state = store.transition("COMPLETION_VERIFYING")
 
             if state["state"] == "CODING_INCOMPLETE":
-                _, detail = _coding_incomplete_event(state)
-                worktree = Path(state["resources"]["implementation_worktree"])
+                try:
+                    _, detail = _coding_incomplete_event(state)
+                    worktree = Path(state["resources"]["implementation_worktree"])
+                except (ValidationError, KeyError):
+                    state = store.fail_unhandled_state("CODING_INCOMPLETE")
+                    _write_reports(store, state)
+                    break
                 state = _retry_coding(store, state, config, detail, worktree)
                 if state["state"] in TERMINAL or state["state"] in {"WAITING_FOR_BUDGET", "WAITING_FOR_DEPENDENCY"}:
                     break
