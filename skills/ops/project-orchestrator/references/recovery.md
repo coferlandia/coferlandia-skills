@@ -51,9 +51,9 @@ Git side effects use the same canonical state rather than a second journal. Epic
 accepts only the expected managed branch still at the recorded base; review worktree creation
 accepts only the expected detached candidate. Commit preparation persists the intended product
 paths before staging, so interruption between `git add` and `git commit` can restage the exact
-same set safely. Candidate, review-fix, and holistic-fix commit recovery accepts only the expected
-direct child of the recorded pre-commit HEAD with the exact controller-generated message and a
-clean worktree. Exact already-completed effects are recorded idempotently. Identity mismatch or
+same set safely. The staged index tree SHA is persisted before commit. Candidate, review-fix, and
+holistic-fix commit recovery accepts only the expected direct child of the recorded pre-commit HEAD
+with the exact controller-generated message, exact expected tree, and a clean worktree. Exact already-completed effects are recorded idempotently. Identity mismatch or
 unrelated Git movement persists `BLOCKED_BY_GIT_STATE`.
 
 Current deterministic validation evidence is reused only when the existing diff-hash validity
