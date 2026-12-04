@@ -908,5 +908,34 @@ class InterruptedRecoveryTests(unittest.TestCase):
             )
 
 
+    def test_interrupted_review_with_dirty_review_worktree_fails_closed(self) -> None:
+        from project_orchestrator_cli.engine import _ensure_review_worktree, _review_worktree_path, execute_run
+        from project_orchestrator_cli.git_service import GitService
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        git = GitService(repo)
+        store = self.store(repo, base, state_name="REVIEW_RUNNING")
+        state = store.load()
+        state["candidate_commit"] = base
+        review = _review_worktree_path(repo, "task", 1, base)
+        _ensure_review_worktree(git, review, base)
+        state["resources"]["review_worktree"] = str(review)
+        atomic_json(store.state_file, state)
+        (review / "dirty.txt").write_text("reviewer side effect\n", encoding="utf-8")
+
+        with patch(
+            "project_orchestrator_cli.engine._invoke",
+            side_effect=AssertionError("dirty review worktree must fail before provider invocation"),
+        ):
+            result = execute_run(repo, "recover-run", self.config())
+
+        self.assertEqual(result["state"], "BLOCKED_BY_GIT_STATE")
+        self.assertIn(
+            "task review worktree changed during recovery",
+            result["events"][-1].get("detail", {}).get("reason", ""),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
