@@ -20,6 +20,8 @@ from .providers import ProcessRequest, extract_agent_result, normalize_codex_tra
 from .state import ExecutionBudgetExceeded, RunStore, TERMINAL, atomic_json
 from .work_items import direct_plan_manifest, load_manifest, next_ready_task, record_commit, requirements_for_task, task_by_id
 
+PROJECT_ORCHESTRATOR_SKILL_VERSION = "2.13"
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "version": 2,
     "git": {
@@ -95,6 +97,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _config_fingerprint(config: dict[str, Any]) -> str:
+    payload = json.dumps(config, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
 def config_path(repo: Path) -> Path:
@@ -422,6 +429,8 @@ def prepare_run(
         "provider_attempts": [],
         "sessions": {},
         "final_reviewed_sha": None,
+        "controller": {"skill": "project-orchestrator", "revision": PROJECT_ORCHESTRATOR_SKILL_VERSION},
+        "config_fingerprint": _config_fingerprint(config),
         "execution_control": _execution_control_for_manifest(config, manifest),
     })
     atomic_json(store.root / "execution-manifest.json", manifest)
