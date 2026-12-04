@@ -62,8 +62,9 @@ The workflow runs on a fresh GitHub-hosted Ubuntu runner and uses finite job/run
 
 Credential for the exact model route selected by the run.
 
-The first reference path is provider=custom with an explicit OpenAI-compatible base URL. This keeps
-the public acceptance provider-neutral while still using a real tool-capable model.
+The first reference path is provider=custom with an explicit public HTTPS OpenAI-compatible base
+URL. The laboratory rejects credential-bearing URLs and plain HTTP endpoints. This keeps the public
+acceptance provider-neutral while still using a real tool-capable model.
 
 The harness also knows the exact v0.23.4 credential names for these built-in routes:
 
@@ -115,7 +116,8 @@ The manual workflow accepts:
 - hermes_commit — fixed/defaulted to the approved v0.23.4 commit;
 - provider — exact Hermes provider route;
 - model — exact tool-capable model identifier;
-- base_url — required for provider=custom; must not contain credentials;
+- base_url — required for provider=custom; must be a public HTTPS endpoint and must not contain
+  credentials;
 - mode — currently controller-supervised;
 - confirm_disposable_writes — must be true before any synthetic GitHub mutation.
 
