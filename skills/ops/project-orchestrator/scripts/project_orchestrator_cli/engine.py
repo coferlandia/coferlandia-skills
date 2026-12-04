@@ -494,21 +494,106 @@ def prepare_run(
 def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
     manifest = state.get("manifest", {})
     tasks = manifest.get("tasks", [])
+    operational = _operational_snapshot(state)
+    budget_lines = [
+        f"- {name}: {value.get('used')} / {value.get('limit')} (remaining {value.get('remaining')})"
+        for name, value in operational["budgets"].items()
+    ] or ["- none recorded"]
+    last_provider = operational.get("last_provider_operation")
+    provider_line = (
+        f"{last_provider.get('role')} via {last_provider.get('provider')} / {last_provider.get('model')} "
+        f"[{last_provider.get('status')}, {last_provider.get('classification')}]"
+        if last_provider
+        else "none"
+    )
+    blocker_text = (
+        json.dumps(operational.get("blocker"), ensure_ascii=False, sort_keys=True)
+        if operational.get("blocker")
+        else "none"
+    )
     files = {
-        "RUN.md": f"# Orchestration run {state['run_id']}\n\nBase: `{state.get('base_branch')}` / `{state.get('base_commit')}`\nMode: `{manifest.get('execution_mode')}`\n",
-        "WORK-ITEMS.md": "# Work items\n\n" + "\n".join(f"- {task['id']}: {task.get('status', 'pending')}" for task in tasks) + "\n",
+        "RUN.md": (
+            f"# Orchestration run {state['run_id']}\n\n"
+            f"Base: {state.get('base_branch')} / {state.get('base_commit')}\n"
+            f"Mode: {manifest.get('execution_mode')}\n"
+            f"Controller: {operational.get('controller')}\n"
+            f"Config: {operational.get('config_fingerprint')}\n"
+        ),
+        "WORK-ITEMS.md": "# Work items\n\n"
+        + "\n".join(f"- {task['id']}: {task.get('status', 'pending')}" for task in tasks)
+        + "\n",
         "CURRENT-STATUS.md": (
-            f"# Current status\n\n- Run: {state['run_id']}\n- State: {state['state']}\n"
-            f"- Task: {state.get('current_task_id') or 'none'}\n"
-            f"- Implementation worktree: {state.get('resources', {}).get('implementation_worktree', 'none')}\n"
-            f"- Final reviewed SHA: {state.get('final_reviewed_sha') or 'none'}\n"
+            "# Current status\n\n"
+            f"- Run: {state['run_id']}\n"
+            f"- State: {state['state']}\n"
+            f"- Epic issue: {operational.get('epic_issue') or 'none'}\n"
+            f"- Task: {operational.get('current_task') or 'none'}\n"
+            f"- Task issue: {operational.get('current_task_issue') or 'none'}\n"
+            f"- Next operation: {operational.get('next_operation')}\n"
+            f"- Candidate: {operational.get('candidate') or 'none'}\n"
+            f"- Last provider operation: {provider_line}\n"
+            f"- Deterministic validation: {operational['evidence'].get('deterministic_validation') or 'none'}\n"
+            f"- Implementation worktree: {operational['resources'].get('implementation_worktree') or 'none'}\n"
+            f"- Blocker: {blocker_text}\n\n"
+            "## Budgets\n\n"
+            + "\n".join(budget_lines)
+            + "\n"
         ),
     }
+
+    incident_states = set(TERMINAL) - {"PROJECT_COMPLETED"}
+    incident_active = state.get("state") in incident_states or state.get("state") in {
+        "WAITING_FOR_PROVIDER",
+        "WAITING_FOR_BUDGET",
+    }
+    incident_path = store.root / "INCIDENT.md"
+    if incident_active:
+        recent_transitions = [
+            event
+            for event in state.get("events", [])
+            if isinstance(event, dict) and (event.get("from") is not None or event.get("to") is not None)
+        ][-5:]
+        transitions = "\n".join(
+            f"- {item.get('at')}: {item.get('from', 'n/a')} -> {item.get('to', 'n/a')}"
+            for item in recent_transitions
+        ) or "- none recorded"
+        recovery = operational.get("next_operation")
+        if state.get("state") == "WAITING_FOR_BUDGET" and isinstance(operational.get("blocker"), dict):
+            blocked_budget = operational["blocker"].get("budget")
+            recovery = f"resume {state['run_id']} --extend-budget {blocked_budget}=<positive amount>"
+        files["INCIDENT.md"] = (
+            f"# Incident — {state['run_id']}\n\n"
+            "## Deterministic facts\n\n"
+            f"- State: {state.get('state')}\n"
+            f"- Epic issue: {operational.get('epic_issue') or 'none'}\n"
+            f"- Task: {operational.get('current_task') or 'none'}\n"
+            f"- Task issue: {operational.get('current_task_issue') or 'none'}\n"
+            f"- Controller: {json.dumps(operational.get('controller'), sort_keys=True)}\n"
+            f"- Config fingerprint: {operational.get('config_fingerprint') or 'unknown'}\n"
+            f"- Candidate: {operational.get('candidate') or 'none'}\n"
+            f"- Last provider operation: {provider_line}\n"
+            f"- Blocker: {blocker_text}\n"
+            f"- Usage: {json.dumps(operational.get('usage'), sort_keys=True)}\n"
+            f"- Evidence: {json.dumps(operational.get('evidence'), sort_keys=True)}\n\n"
+            "## Recent transitions\n\n"
+            + transitions
+            + "\n\n"
+            "## Recovery\n\n"
+            f"- Authorized next operation: {recovery}\n"
+            f"- Preserved implementation worktree: {operational['resources'].get('implementation_worktree') or 'none'}\n"
+            f"- Run state: {store.state_file}\n\n"
+            "## Interpretation boundary\n\n"
+            "The facts above are controller-observed. A deeper semantic/root cause is not inferred unless supported by persisted evidence.\n"
+        )
+    elif incident_path.exists():
+        incident_path.unlink()
+
     if state.get("state") == "PROJECT_COMPLETED":
-        files["FINAL-REPORT.md"] = f"# Final report\n\nRun `{state['run_id']}` completed at {state.get('updated_at')}.\n"
+        files["FINAL-REPORT.md"] = (
+            f"# Final report\n\nRun {state['run_id']} completed at {state.get('updated_at')}.\n"
+        )
     for name, content in files.items():
         (store.root / name).write_text(content, encoding="utf-8")
-
 
 def progress_signature(value: dict[str, Any]) -> str:
     payload = {key: value.get(key) for key in ("status", "remaining_work", "changed_files", "findings", "tests", "blockers", "scope_deviations")}
