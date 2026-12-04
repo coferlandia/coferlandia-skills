@@ -67,7 +67,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "retry": {
         "provider_wait_seconds": 300,
         "transient_attempts_per_provider": 2,
-        "max_provider_wait_cycles": None,
+        "max_provider_wait_cycles": 4,
         "persist_before_wait": True,
         "retry_jitter_seconds": 0,
     },
@@ -80,7 +80,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "test_seconds": 3600,
         "process_termination_grace_seconds": 30,
     },
-    "loops": {"max_no_progress_cycles": 3, "max_malformed_result_cycles": 3, "max_review_fix_cycles": None},
+    "loops": {"max_no_progress_cycles": 3, "max_malformed_result_cycles": 3, "max_review_fix_cycles": 4},
+    "budgets": {
+        "provider_attempts_per_work_unit": 24,
+        "malformed_results_per_work_unit": 6,
+        "state_transitions_per_work_unit": 96,
+        "provider_seconds_per_work_unit": 21600,
+    },
     "protocol": {"version": "1.0", "retain_full_event_streams": True, "retain_stdout": True, "retain_stderr": True, "redact_secrets": True},
     "validation": {"commands": []},
 }
@@ -133,7 +139,7 @@ def load_config(repo: Path, requested: str | None = None) -> tuple[Path, dict[st
 def validate_config(value: dict[str, Any]) -> None:
     if value.get("version") != 2:
         raise ValidationError("configuration version must be 2")
-    for key in ("git", "integration", "roles", "providers", "retry", "timeouts", "loops", "protocol", "validation"):
+    for key in ("git", "integration", "roles", "providers", "retry", "timeouts", "loops", "budgets", "protocol", "validation"):
         if not isinstance(value.get(key), dict):
             raise ValidationError(f"configuration requires object: {key}")
     for role in ("orchestrator", "coding_agent", "completion_verifier", "code_reviewer", "fix_agent"):
@@ -147,7 +153,130 @@ def validate_config(value: dict[str, Any]) -> None:
         raise ValidationError("validation.not_applicable_reason must be a non-empty string")
     if commands and reason:
         raise ValidationError("validation commands and not_applicable_reason are mutually exclusive")
+    for path, raw in (
+        ("retry.max_provider_wait_cycles", value["retry"].get("max_provider_wait_cycles")),
+        ("loops.max_review_fix_cycles", value["loops"].get("max_review_fix_cycles")),
+    ):
+        if not isinstance(raw, int) or isinstance(raw, bool) or raw <= 0:
+            raise ValidationError(f"{path} must be a positive integer")
+    for name, raw in value["budgets"].items():
+        if not isinstance(raw, (int, float)) or isinstance(raw, bool) or raw <= 0:
+            raise ValidationError(f"budgets.{name} must be a positive number")
     validate_integration_config(value)
+
+
+def _execution_control_for_manifest(config: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Any]:
+    """Build finite persisted run budgets from the approved executable work graph."""
+
+    work_units = max(1, len(manifest.get("tasks", []))) + 1  # task work plus holistic review
+    budget_config = config["budgets"]
+    limits = {
+        "provider_attempts": int(budget_config["provider_attempts_per_work_unit"] * work_units),
+        "malformed_results": int(budget_config["malformed_results_per_work_unit"] * work_units),
+        "state_transitions": int(budget_config["state_transitions_per_work_unit"] * work_units),
+        "provider_seconds": float(budget_config["provider_seconds_per_work_unit"] * work_units),
+        "provider_wait_cycles": int(config["retry"]["max_provider_wait_cycles"]),
+        "review_fix_cycles": int(config["loops"]["max_review_fix_cycles"]),
+    }
+    return {
+        "schema_version": 1,
+        "work_units": work_units,
+        "budgets": {
+            name: {"limit": limit, "used": 0, "by_work_item": {}}
+            for name, limit in limits.items()
+        },
+        "active_operation": None,
+        "budget_blocker": None,
+        "extensions": [],
+    }
+
+
+_NEXT_OPERATION = {
+    "INITIALIZED": "validate-config",
+    "CONFIG_VALIDATED": "resolve-contract",
+    "CONTRACT_RESOLVED": "create-epic-worktree",
+    "EPIC_WORKTREE_CREATING": "finish-epic-worktree",
+    "EPIC_WORKTREE_CREATED": "select-task-or-holistic-review",
+    "TASK_SELECTED": "run-coding-agent",
+    "CODING_RUNNING": "run-coding-agent",
+    "CODING_REPORTED": "verify-completion",
+    "CODING_INCOMPLETE": "recover-incomplete-coding",
+    "COMPLETION_VERIFYING": "run-completion-verifier",
+    "CANDIDATE_PREPARING": "commit-candidate",
+    "CANDIDATE_COMMITTED": "create-review-worktree",
+    "REVIEW_WORKTREE_CREATING": "finish-review-worktree",
+    "REVIEW_WORKTREE_CREATED": "run-independent-review",
+    "REVIEW_RUNNING": "run-independent-review",
+    "FIXES_REQUIRED": "run-fix-agent",
+    "FIXING": "recover-fix-operation",
+    "FIX_COMMIT_PREPARING": "commit-review-fix",
+    "REVIEW_PASSED": "mark-task-ready",
+    "TASK_READY_FOR_MERGE": "select-next-task-or-holistic-review",
+    "HOLISTIC_REVIEW_WORKTREE_CREATING": "finish-holistic-review-worktree",
+    "HOLISTIC_REVIEW_WORKTREE_CREATED": "run-holistic-review",
+    "HOLISTIC_REVIEW_RUNNING": "run-holistic-review",
+    "HOLISTIC_FIXES_REQUIRED": "run-holistic-fix-agent",
+    "HOLISTIC_FIXING": "recover-holistic-fix-operation",
+    "HOLISTIC_FIX_COMMIT_PREPARING": "commit-holistic-review-fix",
+    "EPIC_READY_FOR_INTEGRATION": "prepare-integration",
+    "WAITING_FOR_PROVIDER": "resume-provider-operation",
+    "WAITING_FOR_BUDGET": "authorize-budget-extension-or-cancel",
+}
+
+
+def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
+    control = state.get("execution_control") if isinstance(state.get("execution_control"), dict) else {}
+    budgets = control.get("budgets") if isinstance(control.get("budgets"), dict) else {}
+    evidence = state.get("test_evidence") if isinstance(state.get("test_evidence"), dict) else None
+    blocker = control.get("budget_blocker")
+    if blocker is None and (
+        str(state.get("state", "")).startswith("BLOCKED_")
+        or state.get("state") in {"TERMINAL_FAILURE", "WAITING_FOR_PROVIDER"}
+    ):
+        events = state.get("events") or []
+        blocker = (events[-1].get("detail") if events and isinstance(events[-1], dict) else None) or state.get("retry")
+    resources = state.get("resources") if isinstance(state.get("resources"), dict) else {}
+    return {
+        "run_id": state.get("run_id"),
+        "state": state.get("state"),
+        "current_task": state.get("current_task_id"),
+        "next_operation": _NEXT_OPERATION.get(str(state.get("state"))) or (
+            "none" if state.get("state") in TERMINAL else "safe-stop-unhandled-state"
+        ),
+        "candidate": state.get("candidate_commit") or state.get("final_reviewed_sha"),
+        "work_items": [
+            {"id": item.get("id"), "status": item.get("status", "pending")}
+            for item in state.get("manifest", {}).get("tasks", [])
+            if isinstance(item, dict)
+        ],
+        "resources": {
+            "implementation_worktree": resources.get("implementation_worktree"),
+            "review_worktree": resources.get("review_worktree"),
+            "epic_branch": resources.get("epic_branch"),
+        },
+        "evidence": {
+            "deterministic_validation": evidence.get("status") if evidence else None,
+            "diff_hash": evidence.get("diff_hash") if evidence else None,
+            "provider_attempts": len(state.get("provider_attempts", [])),
+            "task_review_rounds": sum(len(value) for value in state.get("task_reviews", {}).values()),
+            "holistic_review_rounds": len(state.get("holistic_reviews", [])),
+        },
+        "budgets": {
+            name: {
+                "limit": value.get("limit"),
+                "used": value.get("used"),
+                "remaining": (
+                    max(0, float(value.get("limit", 0)) - float(value.get("used", 0)))
+                    if isinstance(value, dict)
+                    else None
+                ),
+            }
+            for name, value in sorted(budgets.items())
+            if isinstance(value, dict)
+        },
+        "active_operation": control.get("active_operation"),
+        "blocker": blocker,
+    }
 
 
 def _resolve_manifest(
@@ -261,6 +390,7 @@ def prepare_run(
         "provider_attempts": [],
         "sessions": {},
         "final_reviewed_sha": None,
+        "execution_control": _execution_control_for_manifest(config, manifest),
     })
     atomic_json(store.root / "execution-manifest.json", manifest)
     store.transition("CONFIG_VALIDATED")
@@ -807,7 +937,8 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
     store = RunStore(git.common_dir(), run_id)
     with store.lock():
         state = store.load()
-        while state["state"] not in TERMINAL and state["state"] not in {"EPIC_READY_FOR_INTEGRATION", "PR_OPEN_AWAITING_MERGE_APPROVAL"}:
+        while state["state"] not in TERMINAL and state["state"] not in {"EPIC_READY_FOR_INTEGRATION", "PR_OPEN_AWAITING_MERGE_APPROVAL", "WAITING_FOR_BUDGET"}:
+            iteration_entry_state = state["state"]
             if state["state"] == "WAITING_FOR_PROVIDER":
                 state = store.transition(state.get("resume_state", "CODING_RUNNING"))
 
@@ -1102,6 +1233,14 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
 
             atomic_json(store.state_file, state)
             _write_reports(store, state)
+            if (
+                state["state"] == iteration_entry_state
+                and state["state"] not in TERMINAL
+                and state["state"] not in {"EPIC_READY_FOR_INTEGRATION", "PR_OPEN_AWAITING_MERGE_APPROVAL", "WAITING_FOR_BUDGET"}
+            ):
+                state = store.fail_unhandled_state(iteration_entry_state)
+                _write_reports(store, state)
+                break
 
         _write_reports(store, state)
         state["state_path"] = str(store.root)
