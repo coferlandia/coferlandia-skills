@@ -1178,6 +1178,41 @@ def verify_github_token_scope(ctx: Context, runner: CommandRunner, github_token:
         )
         return False
 
+    repo_proc = runner.run(
+        "gh-token-repository-permissions",
+        ["gh", "api", f"repos/{ctx.args.repository}"],
+        env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
+        timeout=180,
+        check=False,
+        record_output=False,
+    )
+    if repo_proc.returncode != 0:
+        runner.report.events.append(
+            Event("github-token-repository-permissions", "FAIL", detail="repository permission metadata unavailable")
+        )
+        return False
+    try:
+        repo_payload = json.loads(repo_proc.stdout or "{}")
+    except json.JSONDecodeError:
+        return False
+    effective = repo_payload.get("permissions")
+    if not isinstance(effective, dict):
+        runner.report.events.append(
+            Event("github-token-repository-permissions", "FAIL", detail="permissions object unavailable")
+        )
+        return False
+    push_ok = effective.get("push") is True
+    admin_ok = effective.get("admin") is False
+    runner.report.events.append(
+        Event(
+            "github-token-repository-permissions",
+            "PASS" if push_ok and admin_ok else "FAIL",
+            detail=f"push={effective.get('push')} admin={effective.get('admin')} viewerPermission={permission}",
+        )
+    )
+    if not (push_ok and admin_ok):
+        return False
+
     proc = runner.run(
         "gh-token-installation-repositories",
         ["gh", "api", "installation/repositories"],
