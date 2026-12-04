@@ -392,6 +392,9 @@ def run_variant(
     controller_rc = int(process.returncode or 0)
     print(f"controller_rc={controller_rc}")
     print(f"elapsed_seconds={elapsed}")
+    if controller_rc != 0 and stdout:
+        print(f"--- CONTROLLER STDOUT ({variant}) ---")
+        print("\n".join(stdout.splitlines()[-120:]))
 
     if not state_path.is_file():
         print("state=MISSING")
