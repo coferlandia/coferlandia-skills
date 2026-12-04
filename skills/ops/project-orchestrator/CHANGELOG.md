@@ -11,7 +11,7 @@
 ### Changed
 
 - Keeps free-form blocker wording, claimed changed files, volatile diagnostics, and semantic summaries out of deterministic progress control.
-- Keeps persisted agent-result artifacts schema-valid while using controller-owned dependency identity only for internal execution decisions.
+- Keeps controller-only required-dependency metadata out of persisted agent-result payloads while using it internally for execution control.
 
 ## 2.13 — 2026-12-04
 
