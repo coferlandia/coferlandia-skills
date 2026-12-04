@@ -1,0 +1,242 @@
+"""Deterministic execution-control regressions for #152."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SKILL / "scripts"))
+
+
+class ExecutionControlTests(unittest.TestCase):
+    def manifest(self, count: int = 1) -> dict:
+        return {
+            "schema_version": 2,
+            "execution_mode": "task-execution",
+            "source": {"kind": "local"},
+            "epic": {"id": "E"},
+            "tasks": [
+                {"id": f"TASK-{index}", "status": "pending", "depends_on": []}
+                for index in range(1, count + 1)
+            ],
+            "execution_order": [f"TASK-{index}" for index in range(1, count + 1)],
+        }
+
+    def store(self, *, transition_limit: int | None = None, attempt_limit: int | None = None):
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _execution_control_for_manifest
+        from project_orchestrator_cli.state import RunStore
+
+        root = Path(tempfile.mkdtemp())
+        store = RunStore(root, "run-test")
+        control = _execution_control_for_manifest(DEFAULT_CONFIG, self.manifest())
+        if transition_limit is not None:
+            control["budgets"]["state_transitions"]["limit"] = transition_limit
+        if attempt_limit is not None:
+            control["budgets"]["provider_attempts"]["limit"] = attempt_limit
+        store.create(
+            {
+                "run_id": "run-test",
+                "state": "INITIALIZED",
+                "repository": str(root),
+                "base_branch": "main",
+                "base_commit": "base",
+                "manifest": self.manifest(),
+                "current_task_id": "TASK-1",
+                "resources": {},
+                "retry": {},
+                "cleanup_ownership": [],
+                "task_reviews": {},
+                "holistic_reviews": [],
+                "provider_attempts": [],
+                "sessions": {},
+                "final_reviewed_sha": None,
+                "execution_control": control,
+            }
+        )
+        return store
+
+    def make_repo(self) -> Path:
+        repo = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.invalid"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        (repo / "README.md").write_text("fixture\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-m", "initial"], check=True, capture_output=True)
+        return repo
+
+    def test_default_execution_limits_are_finite_and_scale_with_work(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _execution_control_for_manifest
+
+        self.assertIsInstance(DEFAULT_CONFIG["retry"]["max_provider_wait_cycles"], int)
+        self.assertGreater(DEFAULT_CONFIG["retry"]["max_provider_wait_cycles"], 0)
+        self.assertIsInstance(DEFAULT_CONFIG["loops"]["max_review_fix_cycles"], int)
+        self.assertGreater(DEFAULT_CONFIG["loops"]["max_review_fix_cycles"], 0)
+
+        one = _execution_control_for_manifest(DEFAULT_CONFIG, self.manifest(1))
+        three = _execution_control_for_manifest(DEFAULT_CONFIG, self.manifest(3))
+        for name in ("provider_attempts", "malformed_results", "state_transitions", "provider_seconds"):
+            self.assertIsInstance(one["budgets"][name]["limit"], (int, float))
+            self.assertGreater(one["budgets"][name]["limit"], 0)
+            self.assertGreater(three["budgets"][name]["limit"], one["budgets"][name]["limit"])
+
+    def test_provider_attempt_is_reserved_before_execution_and_survives_reload(self) -> None:
+        store = self.store()
+        attempt = store.reserve_provider_attempt(
+            work_item_id="TASK-1",
+            role="coding-agent",
+            provider="fake",
+            model="fake-model",
+            resume_state="CODING_RUNNING",
+            timeout_seconds=5,
+        )
+
+        persisted = store.load()
+        self.assertEqual(len(persisted["provider_attempts"]), 1)
+        self.assertEqual(persisted["provider_attempts"][0]["operation_id"], attempt["operation_id"])
+        self.assertEqual(persisted["provider_attempts"][0]["status"], "STARTED")
+        self.assertEqual(persisted["execution_control"]["budgets"]["provider_attempts"]["used"], 1)
+        self.assertEqual(
+            persisted["execution_control"]["active_operation"]["operation_id"],
+            attempt["operation_id"],
+        )
+
+    def test_provider_attempt_completion_reconciles_same_record_and_keeps_unknown_usage_null(self) -> None:
+        store = self.store()
+        attempt = store.reserve_provider_attempt(
+            work_item_id="TASK-1",
+            role="coding-agent",
+            provider="fake",
+            model="fake-model",
+            resume_state="CODING_RUNNING",
+            timeout_seconds=5,
+        )
+        store.finish_provider_attempt(
+            attempt["operation_id"],
+            classification="SUCCESS",
+            session_id=None,
+            elapsed_seconds=1.25,
+            usage=None,
+        )
+
+        persisted = store.load()
+        self.assertEqual(len(persisted["provider_attempts"]), 1)
+        record = persisted["provider_attempts"][0]
+        self.assertEqual(record["status"], "FINISHED")
+        self.assertEqual(record["classification"], "SUCCESS")
+        self.assertEqual(record["elapsed_seconds"], 1.25)
+        self.assertEqual(
+            record["usage"],
+            {"input_tokens": None, "output_tokens": None, "cost_usd": None},
+        )
+        self.assertIsNone(persisted["execution_control"]["active_operation"])
+        self.assertEqual(persisted["execution_control"]["budgets"]["provider_seconds"]["used"], 1.25)
+
+    def test_budget_exhaustion_safe_stops_and_explicit_extension_is_audited(self) -> None:
+        from project_orchestrator_cli.state import ExecutionBudgetExceeded
+
+        store = self.store(attempt_limit=1)
+        attempt = store.reserve_provider_attempt(
+            work_item_id="TASK-1",
+            role="coding-agent",
+            provider="fake",
+            model="fake-model",
+            resume_state="CODING_RUNNING",
+            timeout_seconds=5,
+        )
+        store.finish_provider_attempt(
+            attempt["operation_id"],
+            classification="SUCCESS",
+            session_id=None,
+            elapsed_seconds=0.1,
+            usage=None,
+        )
+
+        with self.assertRaises(ExecutionBudgetExceeded):
+            store.reserve_provider_attempt(
+                work_item_id="TASK-1",
+                role="coding-agent",
+                provider="fake",
+                model="fake-model",
+                resume_state="CODING_RUNNING",
+                timeout_seconds=5,
+            )
+
+        blocked = store.load()
+        self.assertEqual(blocked["state"], "WAITING_FOR_BUDGET")
+        self.assertEqual(blocked["execution_control"]["budget_blocker"]["budget"], "provider_attempts")
+        self.assertEqual(blocked["execution_control"]["budgets"]["provider_attempts"]["used"], 1)
+
+        resumed = store.extend_budget("provider_attempts", 1, authority="test-authority")
+        self.assertEqual(resumed["state"], "CODING_RUNNING")
+        self.assertEqual(resumed["execution_control"]["budgets"]["provider_attempts"]["limit"], 2)
+        self.assertEqual(resumed["execution_control"]["budgets"]["provider_attempts"]["used"], 1)
+        self.assertTrue(any(event.get("type") == "BUDGET_EXTENDED" for event in resumed["events"]))
+
+    def test_transition_budget_stops_before_unbounded_state_churn(self) -> None:
+        store = self.store(transition_limit=1)
+        first = store.transition("CONFIG_VALIDATED")
+        self.assertEqual(first["state"], "CONFIG_VALIDATED")
+        blocked = store.transition("CONTRACT_RESOLVED")
+        self.assertEqual(blocked["state"], "WAITING_FOR_BUDGET")
+        self.assertEqual(blocked["execution_control"]["budget_blocker"]["budget"], "state_transitions")
+
+    def test_operational_snapshot_is_deterministic_compact_and_explicit_about_unknowns(self) -> None:
+        from project_orchestrator_cli.engine import _operational_snapshot
+
+        store = self.store()
+        state = store.load()
+        one = _operational_snapshot(state)
+        two = _operational_snapshot(state)
+        self.assertEqual(one, two)
+        self.assertEqual(one["run_id"], "run-test")
+        self.assertEqual(one["state"], "INITIALIZED")
+        self.assertEqual(one["current_task"], "TASK-1")
+        self.assertIn("next_operation", one)
+        self.assertIn("budgets", one)
+        self.assertIn("evidence", one)
+        self.assertIn("resources", one)
+        self.assertIsNone(one["candidate"])
+        self.assertIsNone(one["blocker"])
+
+    def test_unhandled_active_state_fails_visibly_instead_of_spinning(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _execution_control_for_manifest, execute_run
+        from project_orchestrator_cli.git_service import GitService
+        from project_orchestrator_cli.state import RunStore
+
+        repo = self.make_repo()
+        git = GitService(repo)
+        base = git.head("main")
+        store = RunStore(git.common_dir(), "unhandled")
+        store.create(
+            {
+                "run_id": "unhandled",
+                "state": "CODING_INCOMPLETE",
+                "repository": str(repo),
+                "base_branch": "main",
+                "base_commit": base,
+                "manifest": self.manifest(),
+                "current_task_id": "TASK-1",
+                "resources": {},
+                "retry": {},
+                "cleanup_ownership": [],
+                "task_reviews": {},
+                "holistic_reviews": [],
+                "provider_attempts": [],
+                "sessions": {},
+                "final_reviewed_sha": None,
+                "execution_control": _execution_control_for_manifest(DEFAULT_CONFIG, self.manifest()),
+            }
+        )
+
+        result = execute_run(repo, "unhandled", json.loads(json.dumps(DEFAULT_CONFIG)))
+        self.assertEqual(result["state"], "TERMINAL_FAILURE")
+        self.assertEqual(result["events"][-1]["detail"]["reason_code"], "UNHANDLED_ACTIVE_STATE")
+
+
+if __name__ == "__main__":
+    unittest.main()
