@@ -1639,6 +1639,11 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
         message="test(cleanroom): add synthetic Hermes delivery fixture",
     )
     open_pr(ctx, runner, github_token, candidate_a)
+
+    # Card A is still blocked and Card B still waits on its parent, so the recovery probe
+    # is the only runnable card on this board. This avoids an ambiguous generic dispatch.
+    run_recovery_probe(ctx, runner)
+
     comment_and_unblock(ctx, runner, candidate_a)
 
     review_ready = dispatch_until(ctx, runner, ctx.card_a, {"review"}, timeout_seconds=900)
@@ -1743,8 +1748,6 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
     )
 
     publish_candidate_evidence(ctx, runner, github_token, candidate_b, card_text)
-
-    run_recovery_probe(ctx, runner)
 
     if not rollback_probe(ctx, runner):
         raise CleanroomFailed("CLEANROOM_PROVISIONING_FAILED", "rollback/reference restoration probe failed")
