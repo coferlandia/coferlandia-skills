@@ -248,11 +248,13 @@ _EXECUTION_LOOP_STATES = {
     "REVIEW_WORKTREE_CREATED",
     "REVIEW_RUNNING",
     "FIXES_REQUIRED",
+    "FIXING",
     "REVIEW_PASSED",
     "HOLISTIC_REVIEW_WORKTREE_CREATING",
     "HOLISTIC_REVIEW_WORKTREE_CREATED",
     "HOLISTIC_REVIEW_RUNNING",
     "HOLISTIC_FIXES_REQUIRED",
+    "HOLISTIC_FIXING",
     "HOLISTIC_FIX_COMMIT_PREPARING",
 }
 
@@ -926,6 +928,68 @@ def _attempt_dir(store: RunStore, work_item_id: str, role: str, number: int) -> 
     path = store.root / "work-items" / work_item_id / "attempts" / f"{role}-{number:03d}"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def _provider_attempt_dir(store: RunStore, attempt: dict[str, Any]) -> Path:
+    return (
+        store.root
+        / "work-items"
+        / str(attempt.get("work_item_id") or "unknown")
+        / "attempts"
+        / f"{attempt.get('role')}-{int(attempt.get('attempt') or 0):03d}"
+    )
+
+
+def _recover_interrupted_provider_operation(store: RunStore, state: dict[str, Any]) -> dict[str, Any]:
+    control = state.get("execution_control")
+    active = control.get("active_operation") if isinstance(control, dict) else None
+    if not isinstance(active, dict):
+        state.pop("recovery_blocker", None)
+        return state
+
+    operation_id = str(active.get("operation_id") or "")
+    attempt = next(
+        (
+            item
+            for item in state.get("provider_attempts", [])
+            if isinstance(item, dict) and item.get("operation_id") == operation_id
+        ),
+        None,
+    )
+    if not operation_id or not isinstance(attempt, dict) or attempt.get("status") != "STARTED":
+        state["recovery_blocker"] = {
+            "reason_code": "ACTIVE_PROVIDER_OPERATION_INCONSISTENT",
+            "operation_id": operation_id or None,
+            "detail": "active operation has no matching STARTED provider attempt",
+        }
+        atomic_json(store.state_file, state)
+        return state
+
+    pid_path = _provider_attempt_dir(store, attempt) / "process.pid"
+    if pid_path.exists():
+        raw_pid = pid_path.read_text(encoding="utf-8").strip()
+        try:
+            pid = int(raw_pid)
+        except ValueError:
+            pid = None
+        state["recovery_blocker"] = {
+            "reason_code": "ACTIVE_PROVIDER_PROCESS_UNCERTAIN",
+            "operation_id": operation_id,
+            "pid": pid,
+            "pid_path": str(pid_path),
+            "resume_state": active.get("resume_state") or state.get("state"),
+            "detail": "provider ownership cannot be proven safe for automatic restart while the PID marker exists",
+        }
+        atomic_json(store.state_file, state)
+        return state
+
+    recovered = store.reconcile_interrupted_provider_attempt(operation_id)
+    role = str(attempt.get("role") or "")
+    if role:
+        recovered.setdefault("sessions", {}).pop(role, None)
+    recovered.pop("recovery_blocker", None)
+    atomic_json(store.state_file, recovered)
+    return recovered
 
 
 def _role_candidates(config: dict[str, Any], role: str, provider_override: str | None = None, model_override: str | None = None) -> list[dict[str, Any]]:
