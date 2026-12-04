@@ -51,8 +51,10 @@ The workflow must execute from the repository default branch. Its optional cofer
 is an assertion only: when supplied it must equal the exact workflow SHA. The laboratory never checks
 out an arbitrary caller-selected revision and then exposes clean-room secrets to it.
 
-The two clean-room secrets are scoped only to the harness execution step. Clone, source validation,
-and harness unit-test steps run without them.
+Clean-room credentials are introduced only after the trusted source has been cloned and the harness
+unit tests have passed. The model key is scoped to the harness execution step. The GitHub App private
+key is scoped only to the token-minting action; the resulting installation token is passed to the
+harness and is revoked automatically by the action's post step.
 
 The workflow runs on a fresh GitHub-hosted Ubuntu runner and uses finite job/runtime limits.
 
@@ -79,28 +81,51 @@ Other provider routes are unverified by this laboratory unless explicitly added 
 The model secret is written only to disposable Hermes profile state. It is never written to public
 evidence.
 
-### HERMES_CLEANROOM_GITHUB_TOKEN
+### HERMES_CLEANROOM_GITHUB_APP_CLIENT_ID
 
-Credential used by the external clean-room controller to authorize the synthetic GitHub fixture and
-granted only to the Integration profile under a dedicated custom variable.
+Repository variable containing the GitHub App Client ID.
 
-For a conformance PASS, the credential must prove repository-scoped least privilege **before any
-synthetic GitHub mutation**. The reference path is a GitHub App installation token whose installation
-exposes exactly this repository and whose observed repository permission is WRITE rather than
-MAINTAIN/ADMIN.
+Use a repository variable rather than a secret because the Client ID is not itself an authentication
+credential.
+
+### HERMES_CLEANROOM_GITHUB_APP_PRIVATE_KEY
+
+Repository secret containing the private key generated for the dedicated clean-room GitHub App.
+
+The workflow uses
+`actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510`
+(v3.3.0) to mint a fresh installation token after trusted-source validation and harness tests.
+
+The action is configured to scope the token to the current repository only and to request exactly:
+
+- Actions: read;
+- Checks: read;
+- Contents: write;
+- Issues: write;
+- Metadata: read;
+- Pull requests: write;
+- Commit statuses: read.
+
+The GitHub App installation must grant at least those repository permissions. Prefer installing the
+App only on this repository. Even if the installation can see more repositories, the action requests
+a token restricted to the current repository and the harness independently verifies that the token
+observes exactly one authorized repository before any synthetic GitHub mutation.
+
+For a conformance PASS, the effective token must also report WRITE rather than MAINTAIN/ADMIN
+authority and must not expose broader repository scope.
 
 The harness fails closed before creating branches, Issues, or PRs when that scope cannot be observed.
 
-A fine-grained PAT may be operationally usable, but if the run cannot independently prove its
-repository scope and effective authority, P06 remains UNVERIFIED and the clean-room run cannot PASS.
+The short-lived installation token is never stored as a repository secret. It exists only as the
+masked output of the token-minting step and is passed to the harness as the runtime-only
+`HERMES_CLEANROOM_GITHUB_TOKEN` environment variable.
 
-GitHub App installation tokens are short-lived and GitHub's default installation tokens expire
-after one hour. Mint the token immediately before the acceptance run and store it in the workflow
-secret only for the duration needed by that run. The reference workflow is capped at 55 minutes so it
-cannot claim success after the credential's normal lifetime. A timeout is a failed/blocked acceptance,
-not evidence to relax the limit. Do not publish the token.
+GitHub App installation tokens expire after one hour. The token is minted immediately before the
+acceptance step, the reference workflow is capped at 55 minutes, and the official action revokes the
+token automatically when the job completes. A timeout is a failed/blocked acceptance, not evidence to
+relax the limit.
 
-The credential needs only the synthetic fixture capabilities required for:
+The resulting token is used only for:
 
 - branch creation/deletion;
 - synthetic Issue create/comment/close;
@@ -108,7 +133,7 @@ The credential needs only the synthetic fixture capabilities required for:
 - repository contents write on the ephemeral work/base branches;
 - CI/status observation needed by the Integration controller.
 
-Do not use an organization-wide/admin credential.
+Do not use a PAT, organization-wide token, or admin credential as the reference acceptance path.
 
 ## Workflow inputs
 
@@ -249,9 +274,10 @@ evidence.
 The Integration profile runs on the disposable runner host because it must execute git/gh against the
 synthetic repository fixture.
 
-It receives the separately scoped credential only as COFERLANDIA_CLEANROOM_GH plus its synthetic
-Integration marker through terminal.env_passthrough. GH_TOKEN/GITHUB_TOKEN remain absent except as
-the per-command environment assignment used to invoke gh.
+It receives the freshly minted repository-scoped installation token only as
+COFERLANDIA_CLEANROOM_GH plus its synthetic Integration marker through terminal.env_passthrough.
+GH_TOKEN/GITHUB_TOKEN remain absent except as the per-command environment assignment used to invoke
+gh.
 
 ## Native Kanban lifecycle
 
