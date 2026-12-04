@@ -233,6 +233,18 @@ class InterruptedRecoveryTests(unittest.TestCase):
         self.assertEqual(_ensure_branch_worktree(git, implementation, branch, base), implementation)
         self.assertEqual(git.current_branch(implementation), branch)
 
+        (implementation / ".agent" / "work-items").mkdir(parents=True, exist_ok=True)
+        (implementation / ".agent" / "work-items" / "EPIC.md").write_text(
+            "operational projection\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(_ensure_branch_worktree(git, implementation, branch, base), implementation)
+
+        (implementation / "unexpected.txt").write_text("unrelated product drift\n", encoding="utf-8")
+        with self.assertRaises(UnsafeOperation):
+            _ensure_branch_worktree(git, implementation, branch, base)
+        (implementation / "unexpected.txt").unlink()
+
         (implementation / "advanced.txt").write_text("unexpected\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(implementation), "add", "advanced.txt"], check=True)
         subprocess.run(
