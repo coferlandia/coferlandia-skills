@@ -47,9 +47,12 @@ The integration is split into small public contracts:
   native-Kanban workflow, including review, deduplication, recovery, Qualification, and Integration
   handoffs;
 - [VALIDATION.md](./VALIDATION.md) — reproducible security/conformance probes, applicability,
-  fail-closed criteria, safe evidence capture, and cleanup.
+  fail-closed criteria, safe evidence capture, and cleanup;
+- [CLEANROOM.md](./CLEANROOM.md) — trusted disposable acceptance laboratory for executing the
+  selected clean-room matrix and producing sanitized exact-version evidence.
 
-Later stages execute the clean-room acceptance matrix and publish final support/maintenance status.
+The clean-room laboratory must still execute successfully before this candidate can be called
+verified. Final support/maintenance publication remains a separate later stage.
 
 ## Architectural boundary
 
@@ -220,7 +223,9 @@ The public integration currently defines:
 - compatibility discovery and approval through [AGENTS.md](./AGENTS.md);
 - versioned source and Agent Skills provisioning through [PROVISIONING.md](./PROVISIONING.md);
 - Human-supervised and persistent Controller-supervised execution through [WORKFLOW.md](./WORKFLOW.md);
-- security/conformance verification through [VALIDATION.md](./VALIDATION.md).
+- security/conformance verification through [VALIDATION.md](./VALIDATION.md);
+- clean-room acceptance execution through [CLEANROOM.md](./CLEANROOM.md) and the trusted manual
+  GitHub Actions laboratory it defines.
 
 The provisioning contract uses immutable revision staging: exact public source checkout, source-byte
 manifest verification, a dedicated flattened Agent Skills runtime directory, preservation of existing
@@ -233,13 +238,15 @@ coordination, Development-only `chat dev`, distinct `chat reviewer`, and a depen
 The validation contract defines reproducible positive/negative probes and requires unsupported or
 unproven guarantees to remain `UNVERIFIED` rather than being inferred from configuration.
 
-Clean-room acceptance and final public support status remain separate later stages. Until those
-stages are complete:
+The clean-room procedure and trusted laboratory are now defined, but runtime acceptance evidence is
+still required. Final public support status remains a separate later stage. Until a complete
+clean-room run is integrated as durable evidence:
 
 - treat v0.23.4 as a reviewed **candidate**, not a fully verified integration;
-- treat successful provisioning/workflow/conformance procedure definition as candidate evidence, not
-  proof that the clean-room runtime matrix passed;
-- do not claim an optional mode is supported merely because the required Hermes feature exists.
+- treat successful provisioning/workflow/conformance configuration as candidate evidence, not proof
+  that the clean-room runtime matrix passed;
+- do not infer support for Human-supervised mode, another backend, another provider/model, or another
+  Hermes version from the existence of the laboratory.
 
 ## Success criterion
 
