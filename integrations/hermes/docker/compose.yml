@@ -1,5 +1,6 @@
 x-coferlandia-source:
   revision: ${COFERLANDIA_SOURCE_REVISION:?COFERLANDIA_SOURCE_REVISION is required}
+  manifest: ${COFERLANDIA_MANIFEST_FILE:?COFERLANDIA_MANIFEST_FILE is required}
 
 x-worker-common: &worker-common
   image: ${HERMES_IMAGE:?HERMES_IMAGE is required}

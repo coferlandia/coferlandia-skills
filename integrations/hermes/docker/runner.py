@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import subprocess
 import sys
@@ -39,6 +40,7 @@ class SourceSettings:
     revision: str
     source_dir: Path
     skills_dir: Path
+    manifest_file: Path
 
 
 def validate_image(value: str) -> str:
@@ -149,13 +151,21 @@ def source_settings(ctx: Context, *, run=subprocess.run) -> SourceSettings:
     revision = values.get("COFERLANDIA_SOURCE_REVISION", "").strip()
     source_dir = values.get("HERMES_SOURCE_DIR", "").strip()
     skills_dir = values.get("HERMES_SKILLS_DIR", "").strip()
+    manifest_file = values.get("COFERLANDIA_MANIFEST_FILE", "").strip()
     if not HEX40_RE.fullmatch(revision):
         raise ValueError("COFERLANDIA_SOURCE_REVISION must be an exact 40-character Git SHA")
     if not source_dir:
         raise ValueError("HERMES_SOURCE_DIR is required")
     if not skills_dir:
         raise ValueError("HERMES_SKILLS_DIR is required")
-    return SourceSettings(revision, Path(source_dir).resolve(), Path(skills_dir).resolve())
+    if not manifest_file:
+        raise ValueError("COFERLANDIA_MANIFEST_FILE is required")
+    return SourceSettings(
+        revision,
+        Path(source_dir).resolve(),
+        Path(skills_dir).resolve(),
+        Path(manifest_file).resolve(),
+    )
 
 
 def _run_checked(run, command: Sequence[str], label: str) -> None:
@@ -173,11 +183,9 @@ def _canonical_origin(value: str) -> bool:
     }
 
 
-def _git_output(settings: SourceSettings, run, *args: str, allow_failure: bool = False) -> str | None:
+def _git_output(settings: SourceSettings, run, *args: str) -> str:
     result = _completed(run, ["git", "-C", str(settings.source_dir), *args])
     if result.returncode != 0:
-        if allow_failure:
-            return None
         detail = (result.stderr or result.stdout or f"git {' '.join(args)} failed").strip()
         raise ValueError(detail)
     return result.stdout.strip()
@@ -218,7 +226,15 @@ def _canonical_skills(settings: SourceSettings) -> list[Path]:
 def verify_runtime_skills(settings: SourceSettings) -> None:
     if not settings.skills_dir.is_dir():
         raise ValueError(f"flattened runtime skills not found: {settings.skills_dir}")
-    for skill in _canonical_skills(settings):
+    canonical = _canonical_skills(settings)
+    expected_names = {skill.name for skill in canonical}
+    actual_names = {path.name for path in settings.skills_dir.iterdir()}
+    if actual_names != expected_names:
+        raise ValueError(
+            "flattened runtime skill set drift: "
+            f"expected={sorted(expected_names)} actual={sorted(actual_names)}"
+        )
+    for skill in canonical:
         target = settings.skills_dir / skill.name
         if not target.is_dir():
             raise ValueError(f"flattened runtime skill missing: {skill.name}")
@@ -226,11 +242,28 @@ def verify_runtime_skills(settings: SourceSettings) -> None:
             raise ValueError(f"flattened runtime skill drift: {skill.name}")
 
 
-def _verify_checkout(settings: SourceSettings, *, run=subprocess.run) -> None:
+def _source_tools(settings: SourceSettings) -> tuple[Path, Path, str]:
+    installer = settings.source_dir / "_protocol" / "scripts" / "install_global_skills.py"
+    manifest_tool = settings.source_dir / "_protocol" / "distribution" / "vendor_manifest.py"
+    plugin_json = settings.source_dir / ".claude-plugin" / "plugin.json"
+    for path in (installer, manifest_tool, plugin_json):
+        if not path.is_file():
+            raise ValueError(f"required Coferlandia source artifact not found: {path}")
+    try:
+        plugin = json.loads(plugin_json.read_text(encoding="utf-8"))
+        release_version = str(plugin["version"])
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError(f"invalid Coferlandia plugin release metadata: {plugin_json}") from exc
+    if not release_version:
+        raise ValueError("Coferlandia plugin release version is empty")
+    return installer, manifest_tool, release_version
+
+
+def _verify_checkout(settings: SourceSettings, *, run=subprocess.run) -> tuple[Path, Path, str]:
     if not settings.source_dir.is_dir() or not (settings.source_dir / ".git").exists():
         raise ValueError(f"Coferlandia source checkout not found: {settings.source_dir}")
     origin = _git_output(settings, run, "remote", "get-url", "origin")
-    if origin is None or not _canonical_origin(origin):
+    if not _canonical_origin(origin):
         raise ValueError("Coferlandia source checkout origin is not the canonical public repository")
     head = _git_output(settings, run, "rev-parse", "--verify", "HEAD")
     if head != settings.revision:
@@ -238,46 +271,82 @@ def _verify_checkout(settings: SourceSettings, *, run=subprocess.run) -> None:
     dirty = _git_output(settings, run, "status", "--porcelain")
     if dirty:
         raise ValueError("Coferlandia source checkout must be clean and immutable")
-    installer = settings.source_dir / "_protocol" / "scripts" / "install_global_skills.py"
-    if not installer.is_file():
-        raise ValueError(f"Coferlandia skill installer not found: {installer}")
+    return _source_tools(settings)
+
+
+def _verify_manifest(settings: SourceSettings, manifest_tool: Path, *, run=subprocess.run) -> None:
+    if not settings.manifest_file.is_file():
+        raise ValueError(f"Coferlandia source manifest not found: {settings.manifest_file}")
+    _run_checked(
+        run,
+        [
+            sys.executable,
+            str(manifest_tool),
+            "check-source",
+            "--root",
+            str(settings.source_dir),
+            "--manifest",
+            str(settings.manifest_file),
+        ],
+        "Coferlandia source manifest verification failed",
+    )
+
+
+def _generate_manifest(
+    settings: SourceSettings,
+    manifest_tool: Path,
+    release_version: str,
+    *,
+    run=subprocess.run,
+) -> None:
+    if settings.manifest_file.exists():
+        raise ValueError(f"Coferlandia source manifest already exists: {settings.manifest_file}")
+    settings.manifest_file.parent.mkdir(parents=True, exist_ok=True)
+    _run_checked(
+        run,
+        [
+            sys.executable,
+            str(manifest_tool),
+            "generate",
+            "--root",
+            str(settings.source_dir),
+            "--release-version",
+            release_version,
+            "--source-revision",
+            settings.revision,
+            "--output",
+            str(settings.manifest_file),
+        ],
+        "Coferlandia source manifest generation failed",
+    )
+    if not settings.manifest_file.is_file():
+        raise ValueError("Coferlandia manifest generator did not create the declared manifest")
+    _verify_manifest(settings, manifest_tool, run=run)
 
 
 def verify_source(settings: SourceSettings, *, run=subprocess.run) -> None:
-    _verify_checkout(settings, run=run)
+    _, manifest_tool, _ = _verify_checkout(settings, run=run)
+    _verify_manifest(settings, manifest_tool, run=run)
     verify_runtime_skills(settings)
 
 
 def provision_source(settings: SourceSettings, *, run=subprocess.run) -> None:
-    if settings.source_dir.exists() and not settings.source_dir.is_dir():
-        raise ValueError(f"Coferlandia source path is not a directory: {settings.source_dir}")
-    if not settings.source_dir.exists():
-        settings.source_dir.mkdir(parents=True)
+    source_exists = settings.source_dir.exists()
+    runtime_exists = settings.skills_dir.exists()
+    manifest_exists = settings.manifest_file.exists()
 
-    git_marker = settings.source_dir / ".git"
-    if not git_marker.exists():
-        if any(settings.source_dir.iterdir()):
-            raise ValueError("Coferlandia source directory is non-empty but is not a Git checkout")
+    if not source_exists and (runtime_exists or manifest_exists):
+        raise ValueError("runtime skills or manifest exist without a verifiable exact source checkout")
+
+    if not source_exists:
+        settings.source_dir.parent.mkdir(parents=True, exist_ok=True)
+        settings.source_dir.mkdir()
         _run_checked(run, ["git", "-C", str(settings.source_dir), "init"], "git init failed")
         _run_checked(
             run,
             ["git", "-C", str(settings.source_dir), "remote", "add", "origin", SOURCE_REPOSITORY],
             "git remote add failed",
         )
-
-    origin = _git_output(settings, run, "remote", "get-url", "origin")
-    if origin is None or not _canonical_origin(origin):
-        raise ValueError("Coferlandia source checkout origin is not the canonical public repository")
-
-    head = _git_output(settings, run, "rev-parse", "--verify", "HEAD", allow_failure=True)
-    if head is not None and head != settings.revision:
-        raise ValueError("Coferlandia source checkout is already pinned to a different revision")
-
-    dirty = _git_output(settings, run, "status", "--porcelain")
-    if dirty:
-        raise ValueError("Coferlandia source checkout must be clean before provisioning")
-
-    if head is None:
         _run_checked(
             run,
             ["git", "-C", str(settings.source_dir), "fetch", "--depth", "1", "origin", settings.revision],
@@ -289,20 +358,34 @@ def provision_source(settings: SourceSettings, *, run=subprocess.run) -> None:
             "git checkout exact Coferlandia revision failed",
         )
 
-    resolved_head = _git_output(settings, run, "rev-parse", "--verify", "HEAD")
-    if resolved_head != settings.revision:
-        raise ValueError("Coferlandia source checkout did not resolve to the declared exact revision")
+    installer, manifest_tool, release_version = _verify_checkout(settings, run=run)
 
-    installer = settings.source_dir / "_protocol" / "scripts" / "install_global_skills.py"
-    if not installer.is_file():
-        raise ValueError(f"Coferlandia skill installer not found: {installer}")
-    settings.skills_dir.mkdir(parents=True, exist_ok=True)
-    _run_checked(
-        run,
-        [sys.executable, str(installer), "--destination", str(settings.skills_dir)],
-        "Coferlandia runtime skill installation failed",
-    )
+    if runtime_exists:
+        if not manifest_exists:
+            raise ValueError("runtime skills exist without the required source-integrity manifest")
+        _verify_manifest(settings, manifest_tool, run=run)
+        verify_runtime_skills(settings)
+        return
+
+    if manifest_exists:
+        _verify_manifest(settings, manifest_tool, run=run)
+    else:
+        _generate_manifest(settings, manifest_tool, release_version, run=run)
+
+    settings.skills_dir.parent.mkdir(parents=True, exist_ok=True)
+    install_base = [
+        sys.executable,
+        str(installer),
+        "--source",
+        str(settings.source_dir / "skills"),
+        "--destination",
+        str(settings.skills_dir),
+    ]
+    _run_checked(run, install_base + ["--dry-run"], "Coferlandia runtime skill dry run failed")
+    _run_checked(run, install_base, "Coferlandia runtime skill installation failed")
     verify_runtime_skills(settings)
+    _verify_checkout(settings, run=run)
+    _verify_manifest(settings, manifest_tool, run=run)
 
 
 def preflight(ctx: Context, *, run=subprocess.run) -> list[str]:

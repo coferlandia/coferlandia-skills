@@ -10,7 +10,7 @@ No public skill contract version changes.
 
 ### Repository and protocol
 
-- Adds the optional portable Hermes Docker provisioning surface with project-scoped state, exact image pins, Human-supervised and Controller-supervised modes, non-destructive lifecycle operations, structured outcomes, and Docker Desktop host-inference support.
+- Adds the optional portable Hermes Docker provisioning surface with project-scoped state, exact image pins, exact source-integrity manifest verification, dedicated exact flattened skills, Human-supervised and Controller-supervised modes, non-destructive lifecycle operations, structured outcomes, and Docker Desktop host-inference support.
 - Adds the exact `integration:hermes` vendoring family so consumers can materialize only public runtime assets without a sibling checkout dependency.
 - Uses native Hermes v0.23.6 gateway-embedded Kanban dispatch, disjoint per-home `dispatch_profiles`, loopback-only host dashboard publication, read-only canonical skills/source, profile-scoped worker credentials, and filesystem guards against higher-precedence local skill shadowing.
 - Keeps Docker Compose and Hermes authoritative for lifecycle/runtime behavior; the future centralized CLI tracked in #158 is not implemented.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -36,6 +37,37 @@ class HermesDockerRunnerTests(unittest.TestCase):
         env_file.write_text("HERMES_IMAGE=x\n", encoding="utf-8")
         runner = load_runner()
         return runner, runner.Context("coferlandia-durazno", compose, env_file)
+
+    def source_tree(self, root: Path, runner, revision: str):
+        source = root / "source"
+        (source / ".git").mkdir(parents=True)
+        (source / "_protocol" / "scripts").mkdir(parents=True)
+        (source / "_protocol" / "distribution").mkdir(parents=True)
+        (source / ".claude-plugin").mkdir(parents=True)
+        (source / "_protocol" / "scripts" / "install_global_skills.py").write_text("", encoding="utf-8")
+        (source / "_protocol" / "distribution" / "vendor_manifest.py").write_text("", encoding="utf-8")
+        (source / ".claude-plugin" / "plugin.json").write_text(
+            json.dumps({"version": "2.32.0"}) + "\n", encoding="utf-8"
+        )
+        skill = source / "skills" / "engineering" / "demo"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("demo\n", encoding="utf-8")
+        return runner.SourceSettings(revision, source, root / "skills", root / "manifests" / f"{revision}.json")
+
+    def git_run(self, runner, settings, revision, calls, *, head=None):
+        effective_head = revision if head is None else head
+        def fake(command, **kwargs):
+            calls.append(list(command))
+            if command[-3:] == ["remote", "get-url", "origin"]:
+                return Result(stdout=runner.SOURCE_REPOSITORY + "\n")
+            if command[-3:] == ["rev-parse", "--verify", "HEAD"]:
+                if effective_head == "UNBORN":
+                    return Result(returncode=128, stderr="fatal: Needed a single revision")
+                return Result(stdout=effective_head + "\n")
+            if command[-2:] == ["status", "--porcelain"]:
+                return Result()
+            return Result()
+        return fake
 
     def test_image_must_be_versioned_and_digest_pinned(self):
         runner = load_runner()
@@ -81,90 +113,90 @@ class HermesDockerRunnerTests(unittest.TestCase):
             _, ctx = self.context(tmp)
             source = Path(tmp) / "source"
             skills = Path(tmp) / "skills"
+            manifest = Path(tmp) / "manifest.json"
             revision = "a" * 40
-            calls = []
             def fake_run(command, **kwargs):
-                calls.append(list(command))
                 return Result(stdout=(
                     f"COFERLANDIA_SOURCE_REVISION={revision}\n"
                     f"HERMES_SOURCE_DIR={source}\n"
                     f"HERMES_SKILLS_DIR={skills}\n"
+                    f"COFERLANDIA_MANIFEST_FILE={manifest}\n"
                 ))
             settings = runner.source_settings(ctx, run=fake_run)
-            self.assertEqual(settings.revision, revision)
-            self.assertEqual(settings.source_dir, source.resolve())
-            self.assertEqual(settings.skills_dir, skills.resolve())
-            self.assertEqual(calls[0][-2:], ["config", "--environment"])
+            self.assertEqual(settings, runner.SourceSettings(
+                revision, source.resolve(), skills.resolve(), manifest.resolve()
+            ))
+
+    def test_existing_unborn_checkout_fails_closed_without_recovery_mutation(self):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings = self.source_tree(root, runner, "b" * 40)
+            calls = []
+            fake = self.git_run(runner, settings, settings.revision, calls, head="UNBORN")
+            with self.assertRaises(ValueError):
+                runner.provision_source(settings, run=fake)
+            self.assertFalse(any("fetch" in command or "checkout" in command for command in calls))
 
     def test_existing_source_at_other_revision_fails_without_checkout_mutation(self):
         runner = load_runner()
         with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "source"
-            (source / ".git").mkdir(parents=True)
-            settings = runner.SourceSettings("b" * 40, source, Path(tmp) / "skills")
+            root = Path(tmp)
+            settings = self.source_tree(root, runner, "b" * 40)
             calls = []
-            def fake_run(command, **kwargs):
-                calls.append(list(command))
-                if command[-3:] == ["remote", "get-url", "origin"]:
-                    return Result(stdout=runner.SOURCE_REPOSITORY + "\n")
-                if command[-3:] == ["rev-parse", "--verify", "HEAD"]:
-                    return Result(stdout="c" * 40 + "\n")
-                return Result()
-            with self.assertRaisesRegex(ValueError, "different revision"):
-                runner.provision_source(settings, run=fake_run)
-            self.assertFalse(any("checkout" in command for command in calls))
+            fake = self.git_run(runner, settings, settings.revision, calls, head="c" * 40)
+            with self.assertRaisesRegex(ValueError, "declared exact revision"):
+                runner.provision_source(settings, run=fake)
+            self.assertFalse(any("fetch" in command or "checkout" in command for command in calls))
 
-    def test_interrupted_unborn_checkout_resumes_exact_revision_and_installs(self):
+    def test_manifest_generation_is_immediately_checked(self):
         runner = load_runner()
         with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "source"
-            skills = Path(tmp) / "skills"
-            revision = "d" * 40
-            (source / ".git").mkdir(parents=True)
-            (source / "_protocol" / "scripts").mkdir(parents=True)
-            (source / "_protocol" / "scripts" / "install_global_skills.py").write_text("", encoding="utf-8")
-            skill = source / "skills" / "engineering" / "demo"
-            skill.mkdir(parents=True)
-            (skill / "SKILL.md").write_text("demo\n", encoding="utf-8")
-            settings = runner.SourceSettings(revision, source, skills)
-            state = {"head": None}
+            root = Path(tmp)
+            settings = self.source_tree(root, runner, "d" * 40)
+            _, manifest_tool, release = runner._source_tools(settings)
             calls = []
-            def fake_run(command, **kwargs):
+            def fake(command, **kwargs):
                 calls.append(list(command))
-                if command[-3:] == ["remote", "get-url", "origin"]:
-                    return Result(stdout=runner.SOURCE_REPOSITORY + "\n")
-                if command[-3:] == ["rev-parse", "--verify", "HEAD"]:
-                    if state["head"] is None:
-                        return Result(returncode=128, stderr="unborn")
-                    return Result(stdout=state["head"] + "\n")
-                if command[-2:] == ["status", "--porcelain"]:
-                    return Result()
-                if "checkout" in command:
-                    state["head"] = revision
-                    return Result()
-                if command and command[0] == sys.executable:
-                    target = skills / "demo"
-                    target.mkdir(parents=True, exist_ok=True)
-                    (target / "SKILL.md").write_text("demo\n", encoding="utf-8")
-                    return Result()
+                if "generate" in command:
+                    settings.manifest_file.parent.mkdir(parents=True, exist_ok=True)
+                    settings.manifest_file.write_text("{}\n", encoding="utf-8")
                 return Result()
-            runner.provision_source(settings, run=fake_run)
-            self.assertEqual(state["head"], revision)
-            self.assertTrue(any("fetch" in command for command in calls))
-            self.assertTrue(any(command and command[0] == sys.executable for command in calls))
+            runner._generate_manifest(settings, manifest_tool, release, run=fake)
+            self.assertTrue(any("generate" in command for command in calls))
+            self.assertTrue(any("check-source" in command for command in calls))
 
-    def test_runtime_skill_drift_fails_check(self):
+    def test_existing_staged_revision_is_verified_without_reinstall(self):
         runner = load_runner()
         with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "source"
-            target = Path(tmp) / "skills"
-            skill = source / "skills" / "engineering" / "demo"
-            skill.mkdir(parents=True)
-            (skill / "SKILL.md").write_text("canonical\n", encoding="utf-8")
-            (target / "demo").mkdir(parents=True)
-            (target / "demo" / "SKILL.md").write_text("drifted\n", encoding="utf-8")
-            settings = runner.SourceSettings("e" * 40, source, target)
-            with self.assertRaisesRegex(ValueError, "drift"):
+            root = Path(tmp)
+            revision = "e" * 40
+            settings = self.source_tree(root, runner, revision)
+            settings.manifest_file.parent.mkdir(parents=True)
+            settings.manifest_file.write_text("{}\n", encoding="utf-8")
+            target = settings.skills_dir / "demo"
+            target.mkdir(parents=True)
+            (target / "SKILL.md").write_text("demo\n", encoding="utf-8")
+            calls = []
+            fake = self.git_run(runner, settings, revision, calls)
+            runner.provision_source(settings, run=fake)
+            self.assertTrue(any("check-source" in command for command in calls))
+            self.assertFalse(any("install_global_skills.py" in " ".join(command) for command in calls))
+
+    def test_runtime_skill_set_rejects_extra_or_drifted_content(self):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings = self.source_tree(root, runner, "f" * 40)
+            target = settings.skills_dir / "demo"
+            target.mkdir(parents=True)
+            (target / "SKILL.md").write_text("demo\n", encoding="utf-8")
+            (settings.skills_dir / "stale").mkdir()
+            with self.assertRaisesRegex(ValueError, "skill set drift"):
+                runner.verify_runtime_skills(settings)
+            (settings.skills_dir / "stale").rmdir()
+            (target / "SKILL.md").write_text("drifted\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "skill drift"):
                 runner.verify_runtime_skills(settings)
 
     def test_preflight_checks_compose_and_resolved_image_before_mutation(self):
@@ -193,12 +225,13 @@ class HermesDockerRunnerTests(unittest.TestCase):
         runner = load_runner()
         with tempfile.TemporaryDirectory() as tmp:
             _, ctx = self.context(tmp)
-            settings = runner.SourceSettings("f" * 40, Path(tmp) / "source", Path(tmp) / "skills")
+            settings = runner.SourceSettings(
+                "f" * 40, Path(tmp) / "source", Path(tmp) / "skills", Path(tmp) / "manifest.json"
+            )
             image = "nousresearch/hermes-agent:v0.23.6@sha256:" + "d" * 64
             order = []
             outcome = runner.execute(
-                ctx,
-                "up",
+                ctx, "up",
                 source_settings_fn=lambda _ctx: (order.append("settings") or settings),
                 provision_source_fn=lambda _settings: order.append("provision"),
                 verify_source_fn=lambda _settings: order.append("verify"),
@@ -209,8 +242,7 @@ class HermesDockerRunnerTests(unittest.TestCase):
             self.assertEqual(order[:3], ["settings", "provision", "preflight"])
             check_order = []
             runner.execute(
-                ctx,
-                "check",
+                ctx, "check",
                 source_settings_fn=lambda _ctx: settings,
                 provision_source_fn=lambda _settings: check_order.append("provision"),
                 verify_source_fn=lambda _settings: check_order.append("verify"),
@@ -223,7 +255,9 @@ class HermesDockerRunnerTests(unittest.TestCase):
         runner = load_runner()
         with tempfile.TemporaryDirectory() as tmp:
             _, ctx = self.context(tmp)
-            settings = runner.SourceSettings("f" * 40, Path(tmp) / "source", Path(tmp) / "skills")
+            settings = runner.SourceSettings(
+                "f" * 40, Path(tmp) / "source", Path(tmp) / "skills", Path(tmp) / "manifest.json"
+            )
             image = "nousresearch/hermes-agent:v0.23.6@sha256:" + "d" * 64
             outcome = runner.execute(
                 ctx, "check",
@@ -239,6 +273,7 @@ class HermesDockerRunnerTests(unittest.TestCase):
         for forbidden in ("container_name:", "depends_on:", "docker.sock", '["kanban", "daemon"'):
             self.assertNotIn(forbidden, text)
         self.assertIn("COFERLANDIA_SOURCE_REVISION", text)
+        self.assertIn("COFERLANDIA_MANIFEST_FILE", text)
         self.assertIn('"127.0.0.1:${HERMES_DASHBOARD_PORT:-9119}:9119"'.replace("\\", ""), text)
         self.assertIn("worker-skills-guard:/opt/data/skills:ro", text)
         self.assertEqual(text.count("worker-skills-guard:/opt/worker/skills:ro"), 2)
