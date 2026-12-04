@@ -74,8 +74,10 @@ blocker.
 
 `CODING_INCOMPLETE`, `FIXING`, and `HOLISTIC_FIXING` are executable recovery states.
 Coding-incomplete application is tied to its original persisted state-transition event so a
-WAITING_FOR_BUDGET round trip cannot double-count an objective checkpoint. Fix states invoke only
-the already-authorized semantic operation; entry budgets are not consumed twice.
+WAITING_FOR_BUDGET round trip cannot double-count an objective checkpoint. When the exhausted
+budget is `state_transitions`, the blocker persists the exact rejected target/detail; an authorized
+extension replays that transition instead of re-running the semantic work that preceded it. Fix
+states invoke only the already-authorized semantic operation; entry budgets are not consumed twice.
 
 Mechanical Git boundaries are also idempotent. `EPIC_WORKTREE_CREATING` reconciles only the exact
 managed branch/worktree at its persisted base. Task and holistic review-worktree creation accepts
