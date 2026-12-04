@@ -364,6 +364,43 @@ class SemanticProgressTests(unittest.TestCase):
         persisted = json.loads(attempt.read_text(encoding="utf-8"))
         self.assertNotIn("controller_required_dependencies", persisted)
 
+    def test_dependency_resume_preserves_wait_if_transition_budget_blocks(self) -> None:
+        from project_orchestrator_cli.cli import _resume_dependency_wait
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        store = self.make_store(repo, base, state_name="WAITING_FOR_DEPENDENCY")
+        state = store.load()
+        state["dependency_wait"] = {
+            "dependencies": [
+                {
+                    "provider_id": "coferlandia",
+                    "skill_id": "coferlandia-missing-generator",
+                }
+            ],
+            "remaining_work": ["verify artifact"],
+            "resume_state": "COMPLETION_VERIFYING",
+            "source_role": "completion-verifier",
+            "work_item_id": "TASK-1",
+        }
+        state["execution_control"]["budgets"]["state_transitions"]["limit"] = 0
+        atomic_json(store.state_file, state)
+
+        blocked = _resume_dependency_wait(store, store.load())
+        self.assertEqual(blocked["state"], "WAITING_FOR_BUDGET")
+        self.assertEqual(
+            blocked["dependency_wait"]["resume_state"],
+            "COMPLETION_VERIFYING",
+        )
+
+        waiting = store.extend_budget("state_transitions", 1, authority="test")
+        self.assertEqual(waiting["state"], "WAITING_FOR_DEPENDENCY")
+        resumed = _resume_dependency_wait(store, waiting)
+
+        self.assertEqual(resumed["state"], "COMPLETION_VERIFYING")
+        self.assertIsNone(resumed["dependency_wait"])
+        self.assertEqual(len(resumed["dependency_wait_history"]), 1)
+
     def test_required_structured_dependency_waits_without_parsing_blocker_text(self) -> None:
         from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
 
