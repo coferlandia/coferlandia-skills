@@ -50,7 +50,8 @@ interruption resumes `COMPLETION_VERIFYING`; it returns to coding only when curr
 deterministic evidence actually reports unresolved authorized implementation work.
 
 Git side effects use the same canonical state rather than a second journal. Epic worktree creation
-accepts only the expected managed branch still at the recorded base; review worktree creation
+accepts only the expected managed branch still at the recorded base and no product drift beyond
+controller-owned `.agent/work-items/**` projections; review worktree creation
 accepts only the expected detached candidate. Commit preparation persists the intended product
 paths before staging, so interruption between `git add` and `git commit` can restage the exact
 same set safely. The staged index tree SHA is persisted before commit. Candidate, review-fix, and
