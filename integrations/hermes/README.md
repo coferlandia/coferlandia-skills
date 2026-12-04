@@ -45,10 +45,11 @@ The integration is split into small public contracts:
   Agent Skills activation, controller accessibility, reexecution, and rollback;
 - [WORKFLOW.md](./WORKFLOW.md) — Human-supervised invocation and the persistent Controller-supervised
   native-Kanban workflow, including review, deduplication, recovery, Qualification, and Integration
-  handoffs.
+  handoffs;
+- [VALIDATION.md](./VALIDATION.md) — reproducible security/conformance probes, applicability,
+  fail-closed criteria, safe evidence capture, and cleanup.
 
-Later stages define security/conformance probes, clean-room acceptance, and final support/maintenance
-publication.
+Later stages execute the clean-room acceptance matrix and publish final support/maintenance status.
 
 ## Architectural boundary
 
@@ -218,7 +219,8 @@ The public integration currently defines:
 
 - compatibility discovery and approval through [AGENTS.md](./AGENTS.md);
 - versioned source and Agent Skills provisioning through [PROVISIONING.md](./PROVISIONING.md);
-- Human-supervised and persistent Controller-supervised execution through [WORKFLOW.md](./WORKFLOW.md).
+- Human-supervised and persistent Controller-supervised execution through [WORKFLOW.md](./WORKFLOW.md);
+- security/conformance verification through [VALIDATION.md](./VALIDATION.md).
 
 The provisioning contract uses immutable revision staging: exact public source checkout, source-byte
 manifest verification, a dedicated flattened Agent Skills runtime directory, preservation of existing
@@ -228,13 +230,15 @@ The workflow contract uses explicit work admission, stable idempotency keys, bou
 coordination, Development-only `chat dev`, distinct `chat reviewer`, and a dependent
 `gh ci + merge` Delivery card. Kanban terminality never grants Git or work-item-closeout authority.
 
-Full security/conformance probes, clean-room acceptance, and final public support status remain
-separate later stages. Until those stages are complete:
+The validation contract defines reproducible positive/negative probes and requires unsupported or
+unproven guarantees to remain `UNVERIFIED` rather than being inferred from configuration.
+
+Clean-room acceptance and final public support status remain separate later stages. Until those
+stages are complete:
 
 - treat v0.23.4 as a reviewed **candidate**, not a fully verified integration;
-- treat successful provisioning/workflow configuration as candidate evidence, not proof of clean-room
-  support;
-- do not invent missing security/conformance guarantees;
+- treat successful provisioning/workflow/conformance procedure definition as candidate evidence, not
+  proof that the clean-room runtime matrix passed;
 - do not claim an optional mode is supported merely because the required Hermes feature exists.
 
 ## Success criterion
