@@ -240,6 +240,34 @@ class InterruptedRecoveryTests(unittest.TestCase):
         )
         self.assertEqual(_ensure_branch_worktree(git, implementation, branch, base), implementation)
 
+        import hashlib
+
+        projected = implementation / "contract.md"
+        projected.write_text("persisted contract\n", encoding="utf-8")
+        projection_hashes = {
+            "contract.md": hashlib.sha256(projected.read_bytes()).hexdigest(),
+        }
+        self.assertEqual(
+            _ensure_branch_worktree(
+                git,
+                implementation,
+                branch,
+                base,
+                projection_hashes,
+            ),
+            implementation,
+        )
+        projected.write_text("externally changed contract\n", encoding="utf-8")
+        with self.assertRaises(UnsafeOperation):
+            _ensure_branch_worktree(
+                git,
+                implementation,
+                branch,
+                base,
+                projection_hashes,
+            )
+        projected.unlink()
+
         (implementation / "unexpected.txt").write_text("unrelated product drift\n", encoding="utf-8")
         with self.assertRaises(UnsafeOperation):
             _ensure_branch_worktree(git, implementation, branch, base)
@@ -947,6 +975,33 @@ class InterruptedRecoveryTests(unittest.TestCase):
             "task review worktree changed during recovery",
             result["events"][-1].get("detail", {}).get("reason", ""),
         )
+
+
+    def test_contract_projection_source_change_is_rejected_before_recopy(self) -> None:
+        from project_orchestrator_cli.contracts import UnsafeOperation
+        from project_orchestrator_cli.engine import (
+            _contract_projection_hashes,
+            _copy_contracts_to_worktree,
+        )
+
+        repo, _ = self.make_repo()
+        spec = repo / "contract.md"
+        spec.write_text("approved contract\n", encoding="utf-8")
+        manifest = self.manifest()
+        manifest["epic"]["path"] = "contract.md"
+        projection_hashes = _contract_projection_hashes(repo, manifest)
+        self.assertIn("contract.md", projection_hashes)
+
+        worktree = Path(tempfile.mkdtemp())
+        _copy_contracts_to_worktree(repo, worktree, manifest, projection_hashes)
+        self.assertEqual(
+            (worktree / "contract.md").read_text(encoding="utf-8"),
+            "approved contract\n",
+        )
+
+        spec.write_text("changed after persistence\n", encoding="utf-8")
+        with self.assertRaises(UnsafeOperation):
+            _copy_contracts_to_worktree(repo, worktree, manifest, projection_hashes)
 
 
 if __name__ == "__main__":
