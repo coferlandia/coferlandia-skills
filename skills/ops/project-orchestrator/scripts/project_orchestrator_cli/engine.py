@@ -1430,9 +1430,9 @@ def _ensure_review_worktree(git: GitService, path: Path, commit: str) -> Path:
 
     current_branch = git.current_branch(path)
     current_head = git.head("HEAD", cwd=path)
-    if current_branch or current_head != commit:
+    if current_branch or current_head != commit or not git.clean(path):
         raise UnsafeOperation(
-            "existing review worktree does not match the expected detached candidate"
+            "existing review worktree does not match the expected clean detached candidate"
         )
     return path
 
@@ -1911,6 +1911,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 sha = state["candidate_commit"]
                 review = Path(state["resources"]["review_worktree"])
                 try:
+                    _ensure_review_worktree(git, review, sha)
                     result = _invoke(store, state, config, task, "code-reviewer", review, _contract_prompt(state, task, "code-reviewer", review, sha), sha)
                 except ExecutionBudgetExceeded:
                     state = store.load()
@@ -1920,6 +1921,12 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     break
                 except ValidationError as exc:
                     state = store.transition("TERMINAL_FAILURE", {"reason": "invalid code-reviewer result", "error": str(exc)})
+                    break
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "task review worktree changed during recovery", "error": str(exc), "candidate": sha},
+                    )
                     break
                 if result.get("status") == "approved":
                     implementation = Path(state["resources"]["implementation_worktree"])
@@ -2031,6 +2038,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 sha = state["candidate_commit"]
                 review = Path(state["resources"]["review_worktree"])
                 try:
+                    _ensure_review_worktree(git, review, sha)
                     result = _invoke(store, state, config, synthetic, "code-reviewer", review, _contract_prompt(state, synthetic, "code-reviewer", review, sha, holistic=True), sha)
                 except ExecutionBudgetExceeded:
                     state = store.load()
@@ -2040,6 +2048,12 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     break
                 except ValidationError as exc:
                     state = store.transition("TERMINAL_FAILURE", {"reason": "invalid holistic code-reviewer result", "error": str(exc)})
+                    break
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "holistic review worktree changed during recovery", "error": str(exc), "candidate": sha},
+                    )
                     break
                 if result.get("status") == "approved":
                     implementation = Path(state["resources"]["implementation_worktree"])
