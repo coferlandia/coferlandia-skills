@@ -82,8 +82,9 @@ transition-budget exhaustion cannot lose dependency context or create a pre-tran
 Fix states invoke only the already-authorized semantic operation; entry budgets are not consumed twice.
 
 Mechanical Git boundaries are also idempotent. `EPIC_WORKTREE_CREATING` reconciles only the exact
-managed branch/worktree at its persisted base with no product drift outside controller-owned
-`.agent/work-items/**` projections. Task and holistic review-worktree creation accepts
+managed branch/worktree at its persisted base. Controller-owned `.agent/work-items/**` projections
+are allowed, while any projected local contract must match its pre-creation persisted content hash;
+other product drift fails closed. Task and holistic review-worktree creation accepts
 only the exact detached candidate. Candidate/fix commit preparation persists its product paths and
 expected index tree before commit, and recognizes only the expected direct-child commit of the
 persisted pre-commit HEAD with that exact tree and controller message. Any unrelated branch,
