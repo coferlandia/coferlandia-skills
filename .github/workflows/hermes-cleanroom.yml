@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       coferlandia_revision:
-        description: Exact 40-char Coferlandia revision. Empty uses the trusted workflow revision.
+        description: Optional assertion of the trusted workflow SHA. If set, it must equal the current main workflow revision.
         required: false
         type: string
       hermes_commit:
@@ -51,10 +51,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
 
-    env:
-      HERMES_CLEANROOM_MODEL_API_KEY: ${{ secrets.HERMES_CLEANROOM_MODEL_API_KEY }}
-      HERMES_CLEANROOM_GITHUB_TOKEN: ${{ secrets.HERMES_CLEANROOM_GITHUB_TOKEN }}
-
     steps:
       - name: Resolve exact trusted Coferlandia revision
         id: revision
@@ -62,16 +58,22 @@ jobs:
         env:
           REQUESTED_REVISION: ${{ inputs.coferlandia_revision }}
           TRUSTED_REVISION: ${{ github.sha }}
+          DISPATCH_REF: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          revision="$REQUESTED_REVISION"
-          if [[ -z "$revision" ]]; then
-            revision="$TRUSTED_REVISION"
-          fi
-          if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Coferlandia revision must be a full lowercase SHA." >&2
+          if [[ "$DISPATCH_REF" != "$DEFAULT_BRANCH" ]]; then
+            echo "Clean-room acceptance must run from the trusted default branch." >&2
             exit 2
           fi
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          if [[ ! "$TRUSTED_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Trusted workflow revision is not a full lowercase SHA." >&2
+            exit 2
+          fi
+          if [[ -n "$REQUESTED_REVISION" && "$REQUESTED_REVISION" != "$TRUSTED_REVISION" ]]; then
+            echo "Requested Coferlandia revision must equal the trusted workflow revision." >&2
+            exit 2
+          fi
+          echo "revision=$TRUSTED_REVISION" >> "$GITHUB_OUTPUT"
 
       - name: Clone exact Coferlandia source
         shell: bash
@@ -95,6 +97,8 @@ jobs:
         shell: bash
         continue-on-error: true
         env:
+          HERMES_CLEANROOM_MODEL_API_KEY: ${{ secrets.HERMES_CLEANROOM_MODEL_API_KEY }}
+          HERMES_CLEANROOM_GITHUB_TOKEN: ${{ secrets.HERMES_CLEANROOM_GITHUB_TOKEN }}
           REVISION: ${{ steps.revision.outputs.revision }}
           HERMES_COMMIT: ${{ inputs.hermes_commit }}
           PROVIDER: ${{ inputs.provider }}
