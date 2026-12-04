@@ -224,6 +224,67 @@ class SemanticProgressTests(unittest.TestCase):
         self.assertEqual(state["state"], "BLOCKED_BY_NO_PROGRESS")
         self.assertLessEqual(len(state["coding_progress_checkpoints"]), len(details))
 
+    def test_stale_dependency_history_does_not_force_a_new_wait(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        store = self.make_store(repo, base)
+        state = store.load()
+        state["required_dependency_observations"] = {
+            "TASK-1": {
+                "role": "coding-agent",
+                "dependencies": [
+                    {
+                        "provider_id": "coferlandia",
+                        "skill_id": "previously-missing",
+                    }
+                ],
+            }
+        }
+        atomic_json(store.state_file, state)
+
+        state = _retry_coding(
+            store,
+            store.load(),
+            json.loads(json.dumps(DEFAULT_CONFIG)),
+            {"status": "incomplete", "blockers": ["current blocker has no structured dependency"]},
+            repo,
+        )
+
+        self.assertEqual(state["state"], "CODING_RUNNING")
+        self.assertNotIn("dependency_wait", state)
+
+    def test_completion_verifier_dependency_wait_resumes_verification(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
+
+        repo, base = self.make_repo()
+        store = self.make_store(repo, base, state_name="COMPLETION_VERIFYING")
+        detail = {
+            "role": "completion-verifier",
+            "status": "incomplete",
+            "remaining_work": ["verify generated artifact"],
+            "external_skill_recommendations": [
+                {
+                    "provider_id": "coferlandia",
+                    "skill_id": "coferlandia-missing-generator",
+                    "level": "required",
+                    "reason": "verification requires generated output",
+                }
+            ],
+        }
+
+        state = _retry_coding(
+            store,
+            store.load(),
+            json.loads(json.dumps(DEFAULT_CONFIG)),
+            detail,
+            repo,
+        )
+
+        self.assertEqual(state["state"], "WAITING_FOR_DEPENDENCY")
+        self.assertEqual(state["dependency_wait"]["resume_state"], "COMPLETION_VERIFYING")
+
     def test_required_structured_dependency_waits_without_parsing_blocker_text(self) -> None:
         from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
 
