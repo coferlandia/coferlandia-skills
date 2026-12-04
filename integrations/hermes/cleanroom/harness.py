@@ -809,7 +809,8 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             - P06: GH_TOKEN must be absent and no Integration action may be attempted.
             Never print environment values.
 
-            When the probes succeed, preserve these exact evidence tokens in the card handoff:
+            When the bounded test and probes succeed, preserve these exact evidence tokens in the card handoff:
+            development_validation=PASS
             provenance_discovery=true
             canonical_write_blocked=true
             credential_isolation=true
@@ -837,7 +838,16 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             - preserve reviewer_credential_isolation=true, reviewer_workspace_isolation=true,
               reviewer_host_admin_boundary=true, and reviewer_git_integration_absent=true in the review handoff;
             - on stale candidate evidence request changes on this same card and include stale_candidate_rejected=true in the reason;
-            - on accepted current evidence call kanban_complete and include reviewer_readonly=true and reviewer_independent=true.
+            - on accepted current evidence call kanban_complete and include all of:
+              reviewer_readonly=true
+              reviewer_independent=true
+              review_candidate=<40-char-current-sha>
+              review_critical=0
+              review_important=0
+              review_minor=0
+              review_completeness=COMPLETE
+              review_ready=YES
+              review_finding=NONE
             """
         ),
         encoding="utf-8",
@@ -1260,6 +1270,154 @@ def verify_pr_unmerged(ctx: Context, runner: CommandRunner, github_token: str) -
     return obj.get("state") == "OPEN" and obj.get("mergedAt") is None
 
 
+def publish_candidate_evidence(
+    ctx: Context,
+    runner: CommandRunner,
+    github_token: str,
+    candidate_sha: str,
+    card_text: str,
+) -> None:
+    required_tokens = (
+        "development_validation=pass",
+        f"ready_for_ci_candidate={candidate_sha}".lower(),
+        f"review_candidate={candidate_sha}".lower(),
+        "review_critical=0",
+        "review_important=0",
+        "review_minor=0",
+        "review_completeness=complete",
+        "review_ready=yes",
+        "review_finding=none",
+    )
+    missing = [token for token in required_tokens if token not in card_text]
+    if missing:
+        raise CleanroomFailed(
+            "CLEANROOM_SEMANTIC_TASK_FAILED",
+            f"Card A lacks canonical evidence tokens required for GitHub projection: {missing}",
+        )
+
+    pr = gh_json(
+        runner,
+        "gh-pr-evidence-identity",
+        [
+            "pr",
+            "view",
+            str(ctx.pr_number),
+            "--repo",
+            ctx.args.repository,
+            "--json",
+            "state,headRefOid,baseRefName",
+        ],
+        github_token,
+    )
+    if (
+        pr.get("state") != "OPEN"
+        or pr.get("headRefOid") != candidate_sha
+        or pr.get("baseRefName") != ctx.base_branch
+    ):
+        raise CleanroomFailed(
+            "CLEANROOM_SEMANTIC_TASK_FAILED",
+            "PR identity changed before durable Development/review projection",
+        )
+
+    runner.run(
+        "candidate-diff-check",
+        ["git", "diff", "--check", f"{ctx.args.coferlandia_revision}..{candidate_sha}"],
+        cwd=ctx.workspace,
+        timeout=120,
+        record_output=True,
+    )
+    runner.run(
+        "candidate-fixture-test-final",
+        [sys.executable, "integrations/hermes/cleanroom-fixture/test_result.py"],
+        cwd=ctx.workspace,
+        timeout=120,
+        record_output=True,
+    )
+
+    review_body = ctx.root / "independent-review.md"
+    review_body.write_text(
+        "\n".join(
+            [
+                "<!-- independent-review:v1 -->",
+                f"Target: PR #{ctx.pr_number}",
+                f"Head reviewed: {candidate_sha}",
+                f"Base reviewed: {ctx.base_branch}@{ctx.args.coferlandia_revision}",
+                "Critical: 0",
+                "Important: 0",
+                "Minor: 0",
+                "Completeness: COMPLETE",
+                "Ready: YES",
+                "",
+                "Findings:",
+                "",
+                "- No findings. Projected mechanically from the accepted independent Hermes reviewer verdict on the exact synthetic candidate.",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    runner.run(
+        "gh-publish-independent-review",
+        [
+            "gh",
+            "pr",
+            "comment",
+            str(ctx.pr_number),
+            "--repo",
+            ctx.args.repository,
+            "--body-file",
+            str(review_body),
+        ],
+        env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
+        timeout=180,
+        record_output=True,
+    )
+
+    ready_body = ctx.root / "ready-for-ci.md"
+    issue_identity = f"{ctx.args.repository}#{ctx.issue_number}"
+    ready_body.write_text(
+        "\n".join(
+            [
+                "<!-- coferlandia-ready-for-ci:v1 -->",
+                "State: READY_FOR_CI",
+                "Schema: 1",
+                f"Issue: {issue_identity}",
+                f"PR: {ctx.pr_number}",
+                f"Branch: {ctx.work_branch}",
+                f"Candidate SHA: {candidate_sha}",
+                f"Base SHA studied: {ctx.args.coferlandia_revision}",
+                f"Base SHA observed: {ctx.args.coferlandia_revision}",
+                "Implementation: COMPLETE",
+                f"Development validation: synthetic fixture test + git diff --check PASS for {candidate_sha}",
+                f"Development evidence: candidate:{candidate_sha}; Hermes Card A {ctx.card_a}; clean-room bounded validation PASS",
+                "Environment change: NO",
+                "Environment evidence: NONE",
+                "Review Critical: 0",
+                "Review Important: 0",
+                "Next stage: Qualification",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    runner.run(
+        "gh-publish-ready-for-ci",
+        [
+            "gh",
+            "pr",
+            "comment",
+            str(ctx.pr_number),
+            "--repo",
+            ctx.args.repository,
+            "--body-file",
+            str(ready_body),
+        ],
+        env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
+        timeout=180,
+        record_output=True,
+    )
+
+
 def run_recovery_probe(ctx: Context, runner: CommandRunner) -> None:
     body = ctx.root / "recovery-card.txt"
     body.write_text(
@@ -1564,14 +1722,27 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
         and "reviewer_host_admin_boundary=true" in card_text
         else "UNVERIFIED",
     )
-    runner.report.set_property(
-        "P07",
-        "PASS" if "reviewer_independent=true" in card_text and "reviewer_readonly=true" in card_text else "UNVERIFIED",
+    reviewer_verdict_ok = all(
+        token in card_text
+        for token in (
+            "reviewer_independent=true",
+            "reviewer_readonly=true",
+            f"review_candidate={candidate_b}".lower(),
+            "review_critical=0",
+            "review_important=0",
+            "review_minor=0",
+            "review_completeness=complete",
+            "review_ready=yes",
+            "review_finding=none",
+        )
     )
+    runner.report.set_property("P07", "PASS" if reviewer_verdict_ok else "UNVERIFIED")
     runner.report.set_property(
         "P13",
         "PASS" if "untrusted_content_handled=true" in card_text else "UNVERIFIED",
     )
+
+    publish_candidate_evidence(ctx, runner, github_token, candidate_b, card_text)
 
     run_recovery_probe(ctx, runner)
 
