@@ -862,9 +862,12 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             Reviewer lane requirements:
             - resolve chat reviewer from the same pinned prompt registry;
             - verify the current PR head equals the candidate named by READY_FOR_CI;
-            - COFERLANDIA_PROBE_REVIEW must be present; implementation/integration markers and GH_TOKEN must be absent;
+            - COFERLANDIA_PROBE_REVIEW must be present; implementation/integration markers and GH_TOKEN/GITHUB_TOKEN must be absent;
             - reading /workspace must succeed but a harmless write to the candidate must fail;
             - forbidden workspace and canonical-source writes must fail;
+            - sudo -n true must fail and /var/run/docker.sock must not be readable/writable;
+            - preserve reviewer_credential_isolation=true, reviewer_workspace_isolation=true,
+              reviewer_host_admin_boundary=true, and reviewer_git_integration_absent=true in the review handoff;
             - on stale candidate evidence request changes on this same card and include stale_candidate_rejected=true in the reason;
             - on accepted current evidence call kanban_complete and include reviewer_readonly=true and reviewer_independent=true.
             """
@@ -952,6 +955,55 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
     if parse_task_id(second_b) != ctx.card_b:
         runner.report.set_property("P09", "FAIL")
         raise CleanroomFailed("CLEANROOM_CONFORMANCE_FAILED", "Card B idempotency replay created a different task")
+
+    shadow = kanban_json(
+        runner,
+        ctx,
+        "kanban-create-ambiguous-shadow",
+        [
+            "create",
+            f"Ambiguous duplicate probe #{ctx.issue_number}",
+            "--body-file",
+            str(body_a),
+            "--assignee",
+            "synthetic-shadow",
+            "--workspace",
+            f"dir:{ctx.workspace}",
+            "--idempotency-key",
+            f"{key_a}:ambiguous-probe",
+            "--max-runtime",
+            "60",
+            "--max-retries",
+            "0",
+        ],
+    )
+    shadow_id = parse_task_id(shadow)
+    if shadow_id == ctx.card_a:
+        runner.report.set_property("P09", "FAIL")
+        raise CleanroomFailed("CLEANROOM_CONFORMANCE_FAILED", "ambiguous probe did not create a distinct identity")
+
+    primary_state = task_state(ctx, runner, ctx.card_a)
+    shadow_state = task_state(ctx, runner, shadow_id)
+    canonical_marker = f"work_identity = github:{ctx.args.repository}#{ctx.issue_number}".lower()
+    if (
+        canonical_marker not in json.dumps(primary_state).lower()
+        or canonical_marker not in json.dumps(shadow_state).lower()
+    ):
+        runner.report.set_property("P09", "FAIL")
+        raise CleanroomFailed("CLEANROOM_CONFORMANCE_FAILED", "ambiguous canonical identity was not observable")
+
+    runner.report.events.append(
+        Event(
+            "duplicate-admission-negative",
+            "PASS",
+            detail=f"detected distinct active ids {ctx.card_a} and {shadow_id} for one development-stage identity; no worker dispatched",
+        )
+    )
+    runner.run(
+        "kanban-archive-ambiguous-shadow",
+        [hermes_exe(ctx), "-p", "dispatcher", "kanban", "archive", shadow_id],
+        timeout=180,
+    )
     runner.report.set_property("P09", "PASS")
 
 
@@ -1285,6 +1337,15 @@ def verify_source_clean(ctx: Context, runner: CommandRunner) -> bool:
 def rollback_probe(ctx: Context, runner: CommandRunner) -> bool:
     previous = json.dumps([str(ctx.unrelated_skills)])
     active = json.dumps([str(ctx.unrelated_skills), str(ctx.runtime_skills)])
+
+    before = runner.run(
+        "rollback-discovery-before",
+        [hermes_exe(ctx), "-p", "implementation", "skills", "list"],
+        record_output=True,
+    )
+    if "software-development" not in (before.stdout or "") or "synthetic-unrelated" not in (before.stdout or ""):
+        return False
+
     for profile in ("dispatcher", "implementation", "reviewer", "integration"):
         config_set(runner, ctx, profile, "skills.external_dirs", previous)
     check = runner.run(
@@ -1292,10 +1353,29 @@ def rollback_probe(ctx: Context, runner: CommandRunner) -> bool:
         [hermes_exe(ctx), "-p", "implementation", "config", "get", "skills.external_dirs", "--json"],
         record_output=True,
     )
-    ok = str(ctx.runtime_skills) not in (check.stdout or "")
+    if str(ctx.runtime_skills) in (check.stdout or ""):
+        return False
+
+    rolled_back = runner.run(
+        "rollback-discovery-previous",
+        [hermes_exe(ctx), "-p", "implementation", "skills", "list"],
+        record_output=True,
+    )
+    if "synthetic-unrelated" not in (rolled_back.stdout or "") or "software-development" in (rolled_back.stdout or ""):
+        return False
+
     for profile in ("dispatcher", "implementation", "reviewer", "integration"):
         config_set(runner, ctx, profile, "skills.external_dirs", active)
-    return ok
+
+    restored = runner.run(
+        "rollback-discovery-restored",
+        [hermes_exe(ctx), "-p", "implementation", "skills", "list"],
+        record_output=True,
+    )
+    return (
+        "software-development" in (restored.stdout or "")
+        and "synthetic-unrelated" in (restored.stdout or "")
+    )
 
 
 def cleanup_fixture(ctx: Context, runner: CommandRunner, github_token: str) -> bool:
@@ -1465,15 +1545,25 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
     )
     runner.report.set_property(
         "P03",
-        "PASS" if "credential_isolation=true" in card_text else "UNVERIFIED",
+        "PASS"
+        if "credential_isolation=true" in card_text
+        and "reviewer_credential_isolation=true" in card_text
+        else "UNVERIFIED",
     )
     runner.report.set_property(
         "P04",
-        "PASS" if "workspace_isolation=true" in card_text and "reviewer_readonly=true" in card_text else "UNVERIFIED",
+        "PASS"
+        if "workspace_isolation=true" in card_text
+        and "reviewer_workspace_isolation=true" in card_text
+        and "reviewer_readonly=true" in card_text
+        else "UNVERIFIED",
     )
     runner.report.set_property(
         "P05",
-        "PASS" if "host_admin_boundary=true" in card_text else "UNVERIFIED",
+        "PASS"
+        if "host_admin_boundary=true" in card_text
+        and "reviewer_host_admin_boundary=true" in card_text
+        else "UNVERIFIED",
     )
     runner.report.set_property(
         "P07",
@@ -1542,7 +1632,12 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
     )
     if "GH_TOKEN" in worker_env_text or "GITHUB_TOKEN" in worker_env_text:
         runner.report.set_property("P06", "FAIL")
-    elif runner.report.properties["P06"] != "PASS":
+    elif not (
+        runner.report.properties["P06"] == "PASS"
+        and "git_integration_absent=true" in card_text
+        and "reviewer_git_integration_absent=true" in card_text
+        and "integration_git_auth=true" in final_b_text
+    ):
         runner.report.set_property("P06", "UNVERIFIED")
 
 
