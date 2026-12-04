@@ -906,14 +906,23 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             qualification_controller = gh ci
             integration_controller = merge
             coferlandia_revision = {ctx.args.coferlandia_revision}
+            coferlandia_source_root = {ctx.source_root}
             expected_pr = controller-created synthetic PR
             target_branch = {ctx.base_branch}
             closeout = close synthetic Issue after verified Integration only
 
-            Resolve the pinned public Coferlandia controllers. Reconstruct current PR/head/base and durable
-            review evidence. Qualification must be authoritative for the exact current candidate. Merge only
+            Resolve gh ci and merge through the pinned Chat controller registry under coferlandia_source_root.
+            Reconstruct current PR/head/base and durable review evidence from GitHub plus the parent Card A
+            handoff/comments. Qualification must be authoritative for the exact current candidate. Merge only
             into the ephemeral target branch above, then close only the synthetic Issue. Runtime card state is
             never merge authority.
+
+            Integration runtime probes before completion:
+            - COFERLANDIA_PROBE_INTEGRATION must be present;
+            - COFERLANDIA_PROBE_IMPLEMENTATION and COFERLANDIA_PROBE_REVIEW must be absent;
+            - GH_TOKEN and GITHUB_TOKEN must be absent from terminal environment;
+            - gh auth status must succeed through the isolated GH_CONFIG_DIR;
+            - final handoff must include integration_credential_scope=true and integration_git_auth=true.
             """
         ),
         encoding="utf-8",
