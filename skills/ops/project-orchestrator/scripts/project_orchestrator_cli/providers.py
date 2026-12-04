@@ -356,9 +356,9 @@ class ProcessRunner:
             return ProcessResult(127, "", "command not found", failure_class="COMMAND_NOT_FOUND")
         except OSError as exc:
             return ProcessResult(126, "", str(exc), failure_class="PROCESS_CRASH")
-        if request.pid_path:
-            request.pid_path.write_text(str(process.pid), encoding="utf-8")
         try:
+            if request.pid_path:
+                request.pid_path.write_text(str(process.pid), encoding="utf-8")
             try:
                 stdout, stderr = process.communicate(request.stdin, timeout=request.timeout)
                 timed_out = False
@@ -368,9 +368,9 @@ class ProcessRunner:
                 stdout = (exc.output or "") + (tail_out or "")
                 stderr = (exc.stderr or "") + (tail_err or "")
                 timed_out = True
-            except BaseException:
-                self._terminate(process, request.termination_grace)
-                raise
+        except BaseException:
+            self._terminate(process, request.termination_grace)
+            raise
         finally:
             if request.pid_path:
                 try:
