@@ -284,13 +284,40 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
     source = manifest.get("source") if isinstance(manifest.get("source"), dict) else {}
 
     def usage_total(name: str) -> float | int | None:
+        if not attempts:
+            return None
         values = [
             item.get("usage", {}).get(name)
-            for item in attempts
             if isinstance(item.get("usage"), dict)
-            and isinstance(item.get("usage", {}).get(name), (int, float))
+            else None
+            for item in attempts
         ]
-        return sum(values) if values else None
+        if any(not isinstance(value, (int, float)) or isinstance(value, bool) for value in values):
+            return None
+        return sum(values)
+
+    token_fields = ("input_tokens", "output_tokens", "cached_input_tokens")
+    known_token_fields = [
+        all(
+            isinstance(item.get("usage"), dict)
+            and isinstance(item.get("usage", {}).get(name), (int, float))
+            and not isinstance(item.get("usage", {}).get(name), bool)
+            for item in attempts
+        )
+        for name in token_fields
+    ]
+    any_token_observed = any(
+        isinstance(item.get("usage"), dict)
+        and any(isinstance(item.get("usage", {}).get(name), (int, float)) for name in token_fields)
+        for item in attempts
+    )
+    token_coverage = (
+        "complete"
+        if attempts and all(known_token_fields)
+        else "partial"
+        if any_token_observed
+        else "unavailable"
+    )
 
     resources = state.get("resources") if isinstance(state.get("resources"), dict) else {}
     return {
@@ -340,6 +367,7 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
             "cached_input_tokens": usage_total("cached_input_tokens"),
             "actual_cost_usd": usage_total("actual_cost_usd"),
             "equivalent_api_cost_usd": usage_total("equivalent_api_cost_usd"),
+            "token_coverage": token_coverage,
             "source": (
                 "provider_events"
                 if any(
