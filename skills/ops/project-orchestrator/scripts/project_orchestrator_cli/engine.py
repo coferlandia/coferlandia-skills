@@ -1534,6 +1534,17 @@ def _commit_with_recovery(
         ):
             raise UnsafeOperation("commit recovery has invalid selected paths")
         git.stage_paths(worktree, selected)
+        staged = git.staged_paths(worktree)
+        if staged != sorted(selected):
+            raise UnsafeOperation(
+                "staged paths do not match the persisted commit recovery selection"
+            )
+        expected_tree = git.index_tree(worktree)
+        recorded_tree = recovery.get("expected_tree")
+        if recorded_tree is not None and recorded_tree != expected_tree:
+            raise UnsafeOperation("commit recovery tree identity changed before commit")
+        recovery["expected_tree"] = expected_tree
+        atomic_json(store.state_file, state)
         current_head = git.commit(message, worktree)
     else:
         if not git.clean(worktree):
@@ -1542,7 +1553,14 @@ def _commit_with_recovery(
             )
         parent = git.head("HEAD^", cwd=worktree)
         actual_message = git.run("log", "-1", "--format=%B", cwd=worktree).strip()
-        if parent != pre_head or actual_message != message.strip():
+        expected_tree = str(recovery.get("expected_tree") or "")
+        actual_tree = git.commit_tree(current_head, worktree)
+        if (
+            parent != pre_head
+            or actual_message != message.strip()
+            or not expected_tree
+            or actual_tree != expected_tree
+        ):
             raise UnsafeOperation(
                 "worktree HEAD advanced by an unrelated commit across the recovery boundary"
             )
