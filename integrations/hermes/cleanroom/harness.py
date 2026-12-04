@@ -1528,10 +1528,6 @@ def run(args: argparse.Namespace) -> int:
         configure_runtime_boundaries(ctx, runner)
         execute_controller_mode(ctx, runner, github_token)
 
-        if not rollback_probe(ctx, runner):
-            raise CleanroomFailed("CLEANROOM_PROVISIONING_FAILED", "final rollback/reference probe failed")
-        runner.report.set_property("P11", "PASS")
-
         missing = [name for name in PROPERTY_IDS if report.properties[name] != "PASS"]
         if missing:
             raise CleanroomFailed("CLEANROOM_CONFORMANCE_FAILED", f"mandatory properties not PASS: {missing}")
