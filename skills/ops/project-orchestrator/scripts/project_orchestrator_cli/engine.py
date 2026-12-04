@@ -613,6 +613,8 @@ def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
         if state.get("state") == "WAITING_FOR_BUDGET" and isinstance(operational.get("blocker"), dict):
             blocked_budget = operational["blocker"].get("budget")
             recovery = f"resume {state['run_id']} --extend-budget {blocked_budget}=<positive amount>"
+        elif state.get("state") == "WAITING_FOR_DEPENDENCY":
+            recovery = f"resume {state['run_id']} after the external dependency changes"
         files["INCIDENT.md"] = (
             f"# Incident — {state['run_id']}\n\n"
             "## Deterministic facts\n\n"
@@ -1445,6 +1447,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     next_task["status"] = "in_progress"
                     state["coding_no_progress_cycles"] = 0
                     state["coding_progress_checkpoints"] = []
+                    state["last_coding_progress_checkpoint"] = None
                     atomic_json(store.state_file, state)
                     state = store.transition("TASK_SELECTED", {"task": next_task["id"]})
 
