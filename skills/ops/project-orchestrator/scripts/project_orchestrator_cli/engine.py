@@ -235,6 +235,7 @@ _NEXT_OPERATION = {
 
 _EXECUTION_LOOP_STATES = {
     "WAITING_FOR_PROVIDER",
+    "EPIC_WORKTREE_CREATING",
     "EPIC_WORKTREE_CREATED",
     "TASK_READY_FOR_MERGE",
     "TASK_SELECTED",
@@ -532,20 +533,11 @@ def prepare_run(
     atomic_json(store.root / "execution-manifest.json", manifest)
     store.transition("CONFIG_VALIDATED")
     store.transition("CONTRACT_RESOLVED")
-    store.transition("EPIC_WORKTREE_CREATING", assignment)
-    git.ensure_branch(assignment["branch"], base)
-    implementation = Path(assignment["implementation_worktree"])
-    git.add_worktree(implementation, assignment["branch"])
     value = store.load()
-    value["manifest"] = _copy_contracts_to_worktree(repo, implementation, manifest)
-    value["resources"] = {
-        "implementation_worktree": str(implementation),
-        "epic_branch": assignment["branch"],
-        "epic_base_commit": base,
-    }
-    value["cleanup_ownership"] = [{"kind": "worktree", "path": str(implementation), "scope": "epic"}]
+    value["worktree_assignment"] = assignment
     atomic_json(store.state_file, value)
-    store.transition("EPIC_WORKTREE_CREATED", assignment)
+    value = store.transition("EPIC_WORKTREE_CREATING", assignment)
+    _complete_epic_worktree_creation(store, value, repo)
     _write_reports(store, store.load())
     return result
 
@@ -1440,6 +1432,48 @@ def _ensure_review_worktree(git: GitService, path: Path, commit: str) -> Path:
     return path
 
 
+def _epic_worktree_assignment(state: dict[str, Any]) -> dict[str, Any]:
+    assignment = state.get("worktree_assignment")
+    if isinstance(assignment, dict):
+        return assignment
+    for event in reversed(state.get("events", [])):
+        if isinstance(event, dict) and event.get("to") == "EPIC_WORKTREE_CREATING":
+            detail = event.get("detail")
+            if isinstance(detail, dict):
+                return detail
+    raise UnsafeOperation("epic worktree creation has no persisted assignment")
+
+
+def _complete_epic_worktree_creation(
+    store: RunStore,
+    state: dict[str, Any],
+    repo: Path,
+) -> dict[str, Any]:
+    git = GitService(repo)
+    assignment = _epic_worktree_assignment(state)
+    branch = str(assignment.get("branch") or "")
+    raw_path = str(assignment.get("implementation_worktree") or "")
+    if not branch or not raw_path:
+        raise UnsafeOperation("epic worktree assignment is incomplete")
+    implementation = Path(raw_path)
+    _ensure_branch_worktree(git, implementation, branch, state["base_commit"])
+
+    state["manifest"] = _copy_contracts_to_worktree(repo, implementation, state["manifest"])
+    state["resources"] = {
+        **state.get("resources", {}),
+        "implementation_worktree": str(implementation),
+        "epic_branch": branch,
+        "epic_base_commit": state["base_commit"],
+    }
+    owned = state.setdefault("cleanup_ownership", [])
+    marker = {"kind": "worktree", "path": str(implementation), "scope": "epic"}
+    if marker not in owned:
+        owned.append(marker)
+    state["worktree_assignment"] = assignment
+    atomic_json(store.state_file, state)
+    return store.transition("EPIC_WORKTREE_CREATED", assignment)
+
+
 def _commit_with_recovery(
     store: RunStore,
     state: dict[str, Any],
@@ -1605,6 +1639,13 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 break
             if state["state"] == "WAITING_FOR_PROVIDER":
                 state = store.transition(state.get("resume_state", "CODING_RUNNING"))
+
+            if state["state"] == "EPIC_WORKTREE_CREATING":
+                try:
+                    state = _complete_epic_worktree_creation(store, state, repo)
+                except OrchestratorError as exc:
+                    state = store.transition("BLOCKED_BY_GIT_STATE", {"reason": "epic worktree recovery failed", "error": str(exc)})
+                    break
 
             if state["state"] in {"EPIC_WORKTREE_CREATED", "TASK_READY_FOR_MERGE"}:
                 if state["state"] == "TASK_READY_FOR_MERGE":
