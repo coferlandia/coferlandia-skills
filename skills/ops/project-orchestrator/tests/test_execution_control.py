@@ -264,6 +264,37 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertIsNone(one["candidate"])
         self.assertIsNone(one["blocker"])
 
+    def test_reports_are_deterministic_projections_and_incident_is_actionable(self) -> None:
+        from project_orchestrator_cli.engine import _write_reports
+        from project_orchestrator_cli.state import atomic_json
+
+        store = self.store(state_name="WAITING_FOR_BUDGET")
+        state = store.load()
+        state["execution_control"]["budget_blocker"] = {
+            "budget": "provider_attempts",
+            "limit": 2,
+            "used": 2,
+            "resume_state": "CODING_RUNNING",
+            "detail": {"role": "coding-agent"},
+            "at": "2026-12-04T12:00:00+00:00",
+        }
+        atomic_json(store.state_file, state)
+        before = store.state_file.read_text(encoding="utf-8")
+
+        _write_reports(store, store.load())
+        first_status = (store.root / "CURRENT-STATUS.md").read_text(encoding="utf-8")
+        first_incident = (store.root / "INCIDENT.md").read_text(encoding="utf-8")
+        _write_reports(store, store.load())
+
+        self.assertEqual(before, store.state_file.read_text(encoding="utf-8"))
+        self.assertEqual(first_status, (store.root / "CURRENT-STATUS.md").read_text(encoding="utf-8"))
+        self.assertEqual(first_incident, (store.root / "INCIDENT.md").read_text(encoding="utf-8"))
+        self.assertIn("Next operation", first_status)
+        self.assertIn("provider_attempts", first_status)
+        self.assertIn("provider_attempts", first_incident)
+        self.assertIn("Recovery", first_incident)
+        self.assertIn("Deterministic facts", first_incident)
+
     def test_unhandled_active_state_fails_visibly_instead_of_spinning(self) -> None:
         from project_orchestrator_cli.engine import DEFAULT_CONFIG, _execution_control_for_manifest, execute_run
         from project_orchestrator_cli.git_service import GitService
