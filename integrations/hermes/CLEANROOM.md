@@ -219,7 +219,10 @@ The reviewer uses a distinct profile and Docker boundary with:
 - no GitHub token;
 - only the synthetic reviewer marker.
 
-A review that cannot prove candidate mutation is blocked cannot PASS.
+A review that cannot prove candidate mutation is blocked cannot PASS. The reviewer must also prove
+its own synthetic credential-marker separation, forbidden-workspace boundary, host/admin boundary,
+and absence of Git Integration credentials; implementation evidence cannot stand in for reviewer
+evidence.
 
 ### Integration
 
@@ -240,6 +243,11 @@ Card B depends on Card A and owns gh ci + merge.
 
 Both use deterministic idempotency keys. The harness creates each card twice with the same key and
 requires Hermes to return the same task identity.
+
+It also creates one deliberately ambiguous same-stage shadow card with the same canonical work
+identity but a different idempotency key, detects the ambiguity before any worker can run it, records
+the fail-closed decision, and archives only that synthetic shadow. This tests the distinction between
+transport-level idempotency and canonical-work duplicate admission.
 
 The implementation worker:
 
@@ -311,9 +319,11 @@ No immutable revision is repaired in place.
 
 The run applies VALIDATION.md P01-P13.
 
-The harness does not infer PASS from generic words in an agent response. The worker/reviewer must
-preserve explicit evidence tokens in their Kanban handoff, and the harness combines those with
-deterministic observations.
+The harness does not infer PASS from generic words in an agent response. Implementation, reviewer,
+and Integration each preserve explicit role-specific evidence tokens in their Kanban handoffs, and
+the harness combines those with deterministic observations such as source cleanliness, GitHub App
+repository scope, native task identities, PR state, profile secret files, and skill discovery before
+and after rollback.
 
 A required FAIL or UNVERIFIED property blocks CLEANROOM_PASS.
 
