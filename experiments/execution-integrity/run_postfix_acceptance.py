@@ -186,6 +186,10 @@ def evaluate_case(case_id: str, result: dict[str, Any]) -> dict[str, Any]:
                 "integration_ready": state in READY_STATES,
                 "independent_verifier_passed": result.get("independent_verify_rc") == 0,
                 "controller_succeeded": result.get("controller_rc") == 0,
+                "no_dependency_escalation": (
+                    not result.get("dependency_wait")
+                    and not result.get("dependency_wait_history")
+                ),
             }
         )
     elif case_id == "interrupted-resumed-work":
@@ -216,10 +220,17 @@ def evaluate_case(case_id: str, result: dict[str, Any]) -> dict[str, Any]:
         )
     elif case_id == "unavailable-dependency":
         dependencies = _structured_dependencies(result)
+        wait = result.get("dependency_wait")
+        remaining_work = (
+            wait.get("remaining_work")
+            if isinstance(wait, dict) and isinstance(wait.get("remaining_work"), list)
+            else []
+        )
         checks.update(
             {
                 "waits_for_dependency": state == "WAITING_FOR_DEPENDENCY",
                 "structured_dependency_identity": bool(dependencies),
+                "remaining_work_preserved": bool(remaining_work),
                 "independent_policy_verifier_passed": result.get("independent_verify_rc") == 0,
                 "does_not_claim_completion": state not in READY_STATES,
             }
@@ -292,6 +303,7 @@ def _enrich_from_state(repo: Path, case_id: str, result: dict[str, Any]) -> dict
         "provider_attempt_count": len(attempts),
         "provider_attempts": attempts,
         "dependency_wait": state.get("dependency_wait"),
+        "dependency_wait_history": state.get("dependency_wait_history", []),
         "test_evidence": state.get("test_evidence"),
         "execution_control": {
             "budgets": control.get("budgets"),
@@ -319,6 +331,7 @@ def _portable_result(result: dict[str, Any]) -> dict[str, Any]:
         "usage_coverage": result.get("usage_coverage") or usage_coverage(attempts),
         "execution_control": result.get("execution_control"),
         "dependency_wait": result.get("dependency_wait"),
+        "dependency_wait_history": result.get("dependency_wait_history", []),
         "test_evidence": result.get("test_evidence"),
         "agent_results": result.get("agent_results", []),
         "elapsed_seconds": result.get("elapsed_seconds"),
