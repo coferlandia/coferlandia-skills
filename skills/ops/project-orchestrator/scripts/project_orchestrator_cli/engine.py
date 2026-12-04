@@ -1706,6 +1706,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
     store = RunStore(git.common_dir(), run_id)
     with store.lock():
         state = _recover_interrupted_provider_operation(store, store.load())
+        state = store.replay_pending_transition()
         if isinstance(state.get("recovery_blocker"), dict):
             _write_reports(store, state)
             state["state_path"] = str(store.root)
