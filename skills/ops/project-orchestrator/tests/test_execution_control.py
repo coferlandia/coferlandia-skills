@@ -187,6 +187,25 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertEqual(blocked["state"], "WAITING_FOR_BUDGET")
         self.assertEqual(blocked["execution_control"]["budget_blocker"]["budget"], "state_transitions")
 
+    def test_retry_coding_does_not_continue_after_transition_budget_safe_stop(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
+        from project_orchestrator_cli.state import atomic_json
+
+        store = self.store(transition_limit=0, state_name="CODING_REPORTED")
+        state = store.load()
+        atomic_json(store.state_file, state)
+
+        blocked = _retry_coding(
+            store,
+            state,
+            json.loads(json.dumps(DEFAULT_CONFIG)),
+            {"status": "incomplete", "blockers": ["fixture"]},
+        )
+
+        self.assertEqual(blocked["state"], "WAITING_FOR_BUDGET")
+        self.assertEqual(blocked["execution_control"]["budget_blocker"]["budget"], "state_transitions")
+        self.assertNotIn("coding_progress_signatures", blocked)
+
     def test_invoke_reserves_attempt_before_provider_execution_can_be_interrupted(self) -> None:
         from project_orchestrator_cli.engine import DEFAULT_CONFIG, _invoke
 
