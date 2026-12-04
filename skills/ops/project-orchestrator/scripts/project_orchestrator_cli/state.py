@@ -400,6 +400,55 @@ class RunStore:
         atomic_json(self.state_file, value)
         return value
 
+    def reconcile_interrupted_provider_attempt(self, operation_id: str) -> dict[str, Any]:
+        value = self.load()
+        records = value.setdefault("provider_attempts", [])
+        record = next((item for item in records if item.get("operation_id") == operation_id), None)
+        if record is None:
+            raise ValidationError(f"provider operation not found: {operation_id}")
+        if record.get("status") == "INTERRUPTED":
+            return value
+        if record.get("status") != "STARTED":
+            raise ValidationError(
+                f"provider operation cannot be reconciled as interrupted from status: {record.get('status')}"
+            )
+
+        control = value.get("execution_control")
+        active = control.get("active_operation") if isinstance(control, dict) else None
+        if not isinstance(active, dict) or active.get("operation_id") != operation_id:
+            raise ValidationError(
+                f"active provider operation does not match interrupted attempt: {operation_id}"
+            )
+
+        at = utcnow()
+        record.update(
+            {
+                "status": "INTERRUPTED",
+                "classification": "INTERRUPTED",
+                "finished_at": at,
+                "elapsed_seconds": None,
+            }
+        )
+        control["active_operation"] = None
+        value["updated_at"] = at
+        value.setdefault("events", []).append(
+            {
+                "at": at,
+                "type": "OPERATION_INTERRUPTED",
+                "detail": {
+                    "operation_id": operation_id,
+                    "work_item_id": record.get("work_item_id"),
+                    "role": record.get("role"),
+                    "provider": record.get("provider"),
+                    "model": record.get("model"),
+                    "elapsed_seconds": None,
+                    "usage": "unknown",
+                },
+            }
+        )
+        atomic_json(self.state_file, value)
+        return value
+
     def extend_budget(self, name: str, amount: float, *, authority: str) -> dict[str, Any]:
         if amount <= 0:
             raise ValidationError("budget extension must be positive")
