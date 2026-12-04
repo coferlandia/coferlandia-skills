@@ -1022,7 +1022,7 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
                 classification="SUCCESS",
                 session_id=execution.session_id,
                 elapsed_seconds=elapsed,
-                usage=None,
+                usage=provider_usage,
             )
             _sync_state(state, store)
             if execution.session_id:
