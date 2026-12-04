@@ -315,6 +315,15 @@ def dispatch(args: argparse.Namespace) -> Envelope:
             )
         elif extension:
             raise ValidationError("--extend-budget is only valid while WAITING_FOR_BUDGET")
+        if value["state"] == "WAITING_FOR_DEPENDENCY":
+            wait = value.get("dependency_wait") if isinstance(value.get("dependency_wait"), dict) else {}
+            value = store.transition(
+                str(wait.get("resume_state") or "CODING_RUNNING"),
+                {
+                    "reason_code": "DEPENDENCY_RETRY_REQUESTED",
+                    "dependencies": wait.get("dependencies", []),
+                },
+            )
         if value["state"] in TERMINAL:
             raise ValidationError(f"cannot {command_name} terminal run in state {value['state']}")
         value = execute_run(path, args.run_id, config)
