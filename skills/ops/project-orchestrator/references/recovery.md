@@ -49,10 +49,12 @@ deterministic evidence actually reports unresolved authorized implementation wor
 
 Git side effects use the same canonical state rather than a second journal. Epic worktree creation
 accepts only the expected managed branch still at the recorded base; review worktree creation
-accepts only the expected detached candidate; candidate, review-fix, and holistic-fix commit
-recovery accepts only the expected direct child of the recorded pre-commit HEAD with the exact
-controller-generated message and a clean worktree. Exact already-completed effects are recorded
-idempotently. Identity mismatch or unrelated Git movement persists `BLOCKED_BY_GIT_STATE`.
+accepts only the expected detached candidate. Commit preparation persists the intended product
+paths before staging, so interruption between `git add` and `git commit` can restage the exact
+same set safely. Candidate, review-fix, and holistic-fix commit recovery accepts only the expected
+direct child of the recorded pre-commit HEAD with the exact controller-generated message and a
+clean worktree. Exact already-completed effects are recorded idempotently. Identity mismatch or
+unrelated Git movement persists `BLOCKED_BY_GIT_STATE`.
 
 Current deterministic validation evidence is reused only when the existing diff-hash validity
 check says it still matches the implementation; stale or missing evidence is reacquired. An
