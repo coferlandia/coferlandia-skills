@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -119,6 +120,7 @@ class EvidenceReport:
     backend: str = "docker workers + local dispatcher/integration"
     provider: str = ""
     model: str = ""
+    base_url: str = ""
     workflow_run: str = ""
     workflow_run_url: str = ""
     repository: str = ""
@@ -171,6 +173,7 @@ class EvidenceReport:
             "backend": self.backend,
             "provider": self.provider,
             "model": self.model,
+            "base_url": self.base_url,
             "workflow_run": self.workflow_run,
             "workflow_run_url": self.workflow_run_url,
             "repository": self.repository,
@@ -340,6 +343,7 @@ def write_report(report: EvidenceReport, out_dir: Path, secrets: Iterable[str]) 
         f"- Coferlandia revision: {obj['coferlandia_revision']}",
         f"- Backend: {obj['backend']}",
         f"- Provider/model: {obj['provider']} / {obj['model']}",
+        f"- Base URL: {obj['base_url'] or 'provider default'}",
         f"- Repository: {obj['repository']}",
         f"- Workflow run: {obj['workflow_run_url'] or obj['workflow_run']}",
         f"- Runner: {obj['runner_os']} / {obj['runner_arch']} / {obj['runner_image_os']} {obj['runner_image_version']}",
@@ -409,11 +413,39 @@ def validate_inputs(args: argparse.Namespace, report: EvidenceReport) -> None:
                 "CLEANROOM_CONFORMANCE_FAILED",
                 "base_url must not embed credentials",
             )
+        if parsed_url.query or parsed_url.fragment:
+            raise CleanroomFailed(
+                "CLEANROOM_CONFORMANCE_FAILED",
+                "base_url must not contain query or fragment data",
+            )
         if parsed_url.scheme != "https" or not parsed_url.hostname:
             raise CleanroomFailed(
                 "CLEANROOM_CONFORMANCE_FAILED",
                 "public clean-room base_url must be an absolute HTTPS endpoint",
             )
+        host = parsed_url.hostname.lower().rstrip(".")
+        if (
+            host == "localhost"
+            or host.endswith((".localhost", ".local", ".internal", ".lan", ".home", ".localdomain"))
+        ):
+            raise CleanroomFailed(
+                "CLEANROOM_CONFORMANCE_FAILED",
+                "base_url host must be public, not a local/private hostname",
+            )
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            if "." not in host:
+                raise CleanroomFailed(
+                    "CLEANROOM_CONFORMANCE_FAILED",
+                    "base_url host must be a public fully-qualified hostname",
+                )
+        else:
+            if not address.is_global:
+                raise CleanroomFailed(
+                    "CLEANROOM_CONFORMANCE_FAILED",
+                    "base_url host must be a global IP address",
+                )
     if args.provider not in PROVIDER_KEY_ENV and args.provider != "custom":
         raise CleanroomBlocked(
             "CLEANROOM_BLOCKED_MODEL_CREDENTIAL",
@@ -1849,6 +1881,7 @@ def run(args: argparse.Namespace) -> int:
         coferlandia_revision=args.coferlandia_revision,
         provider=args.provider,
         model=args.model,
+        base_url=args.base_url,
         workflow_run=args.run_id,
         workflow_run_url=f"https://github.com/{args.repository}/actions/runs/{args.run_id}",
         repository=args.repository,
