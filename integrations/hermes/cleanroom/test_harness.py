@@ -154,6 +154,25 @@ class CleanroomHarnessTests(unittest.TestCase):
             harness.validate_inputs(args, report)
         self.assertEqual(caught.exception.code, "CLEANROOM_CONFORMANCE_FAILED")
 
+    def test_cleanroom_workflow_is_manual_read_only_and_secret_late(self):
+        root = Path(__file__).resolve().parents[3]
+        workflow = (root / ".github" / "workflows" / "hermes-cleanroom.yml").read_text(encoding="utf-8")
+        self.assertIn("on:\n  workflow_dispatch:", workflow)
+        for forbidden in ("\n  push:", "\n  pull_request:", "\n  schedule:", "\n  repository_dispatch:"):
+            self.assertNotIn(forbidden, workflow)
+        self.assertIn("permissions:\n  contents: read", workflow)
+        before, after = workflow.split("- name: Execute clean-room acceptance", 1)
+        self.assertNotIn("HERMES_CLEANROOM_MODEL_API_KEY", before)
+        self.assertNotIn("HERMES_CLEANROOM_GITHUB_TOKEN", before)
+        self.assertIn("HERMES_CLEANROOM_MODEL_API_KEY: ${{ secrets.HERMES_CLEANROOM_MODEL_API_KEY }}", after)
+        self.assertIn("HERMES_CLEANROOM_GITHUB_TOKEN: ${{ secrets.HERMES_CLEANROOM_GITHUB_TOKEN }}", after)
+        self.assertIn('if [[ "$DISPATCH_REF" != "$DEFAULT_BRANCH" ]]', workflow)
+        self.assertIn('if [[ -n "$REQUESTED_REVISION" && "$REQUESTED_REVISION" != "$TRUSTED_REVISION" ]]', workflow)
+        self.assertIn(
+            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2",
+            workflow,
+        )
+
     def test_fixture_allowlist_has_only_cleanroom_paths(self):
         prefix = "integrations/hermes/cleanroom-fixture/"
         self.assertEqual(
