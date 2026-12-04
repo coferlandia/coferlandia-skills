@@ -143,7 +143,11 @@ Invalid attempts caused by runner plumbing, unavailable historical model IDs, st
 
 The final sample-1 observations, scored summary, limitations and practical recommendation are archived under `results/`.
 
-Two product defects discovered by the experiment remain independently tracked:
+Two product defects discovered by the frozen experiment were independently tracked and are now
+integrated:
 
 - #146: semantic no-progress detection across equivalent incomplete results;
-- #150: interrupted completion-verification recovery re-enters runaway coding/fix loops instead of converging.
+- #150: interrupted completion-verification and state-boundary recovery.
+
+Their integration does not rewrite the frozen #119 observations; the focused Epic #114 post-fix
+acceptance above measures the resulting reliability behavior separately.
