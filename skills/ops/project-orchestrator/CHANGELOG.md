@@ -5,8 +5,8 @@
 ### Fixed
 
 - Reconciles interrupted STARTED provider attempts exactly once, preserves consumed budgets, clears only the interrupted role session, and resumes the same semantic state without unnecessary coding re-entry.
-- Makes persisted `CODING_INCOMPLETE`, task-fix, and holistic-fix recovery idempotent across interruption and budget-wait boundaries.
-- Reconciles exact already-created Epic/review worktrees and candidate/fix commits without duplication while failing closed on unrelated Git movement.
+- Makes persisted `CODING_INCOMPLETE`, task-fix, and holistic-fix recovery idempotent across interruption and budget-wait boundaries; a state-transition budget blocker now preserves and replays the exact rejected target/detail after an authorized extension.
+- Persists the intended product paths before staging and reconciles exact already-created Epic/review worktrees and candidate/fix commits without duplication while failing closed on unrelated Git movement.
 
 ### Changed
 
