@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## v2.31.2 (2026-12-04)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| project-orchestrator | 2.14 | 2.15 | Recovers interrupted provider, semantic-state, worktree and commit boundaries idempotently without resetting execution budgets. |
+
+### Repository and protocol
+
+- Reconciles persisted STARTED provider attempts exactly once as interrupted when no owned PID marker survives, invalidates only the interrupted role session, and resumes the recorded semantic operation with prior budget consumption intact.
+- Makes completion-verification, coding-incomplete, task-fix and holistic-fix interruption recovery preserve the existing implementation and avoid duplicate coding/fix-cycle work.
+- Reconciles exact already-created Epic/review worktrees and candidate/review-fix/holistic-fix commits from deterministic Git identity; unrelated movement fails closed as `BLOCKED_BY_GIT_STATE`.
+- Keeps a surviving provider PID marker or inconsistent active-operation identity as an explicit manual-safety blocker rather than deleting uncertain state or launching a duplicate process.
+- Preserves the committed #119 historical observations unchanged.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.31.1 to v2.31.2 for the compatible Project Orchestrator recovery correction.
+
+### Migration or compatibility
+
+- Existing configuration and run-state schema version 2 remain valid; recovery fields are additive and use canonical `run-state.json`.
+- Provider/result schemas and lifecycle gates are unchanged. Existing cumulative #152 budgets and #146 objective-progress/dependency-wait behavior remain authoritative.
+- Automatic removal of uncertain stale controller locks or arbitrary surviving provider PIDs remains intentionally unsupported without stronger process identity.
+
 ## v2.31.1 (2026-12-04)
 
 ### Skills
