@@ -530,7 +530,7 @@ class InterruptedRecoveryTests(unittest.TestCase):
             repo,
             message=message,
             operation_kind="candidate",
-            include_work_items=False,
+            include_work_items=True,
         )
         count_before_resume = int(
             subprocess.check_output(
