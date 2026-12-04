@@ -1668,8 +1668,6 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
 
             if state["state"] == "FIXES_REQUIRED":
                 task = task_by_id(state["manifest"], state["current_task_id"])
-                worktree = Path(state["resources"]["implementation_worktree"])
-                findings = state["task_reviews"][task["id"]][-1].get("findings", [])
                 try:
                     state = store.consume_budget(
                         "review_fix_cycles",
@@ -1684,6 +1682,11 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 state = store.transition("FIXING")
                 if state["state"] == "WAITING_FOR_BUDGET":
                     break
+
+            if state["state"] == "FIXING":
+                task = task_by_id(state["manifest"], state["current_task_id"])
+                worktree = Path(state["resources"]["implementation_worktree"])
+                findings = state["task_reviews"][task["id"]][-1].get("findings", [])
                 try:
                     result = _invoke(store, state, config, task, "fix-agent", worktree, _contract_prompt(state, task, "fix-agent", worktree, findings=findings))
                 except ExecutionBudgetExceeded:
