@@ -94,8 +94,11 @@ The harness fails closed before creating branches, Issues, or PRs when that scop
 A fine-grained PAT may be operationally usable, but if the run cannot independently prove its
 repository scope and effective authority, P06 remains UNVERIFIED and the clean-room run cannot PASS.
 
-GitHub App installation tokens are short-lived. Mint the token immediately before the acceptance run
-and store it in the workflow secret only for the duration needed by that run. Do not publish it.
+GitHub App installation tokens are short-lived and GitHub's default installation tokens expire
+after one hour. Mint the token immediately before the acceptance run and store it in the workflow
+secret only for the duration needed by that run. The reference workflow is capped at 55 minutes so it
+cannot claim success after the credential's normal lifetime. A timeout is a failed/blocked acceptance,
+not evidence to relax the limit. Do not publish the token.
 
 The credential needs only the synthetic fixture capabilities required for:
 
