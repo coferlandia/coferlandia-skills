@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL / "scripts"))
@@ -26,7 +28,7 @@ class ExecutionControlTests(unittest.TestCase):
             "execution_order": [f"TASK-{index}" for index in range(1, count + 1)],
         }
 
-    def store(self, *, transition_limit: int | None = None, attempt_limit: int | None = None):
+    def store(self, *, transition_limit: int | None = None, attempt_limit: int | None = None, state_name: str = "INITIALIZED"):
         from project_orchestrator_cli.engine import DEFAULT_CONFIG, _execution_control_for_manifest
         from project_orchestrator_cli.state import RunStore
 
@@ -40,7 +42,7 @@ class ExecutionControlTests(unittest.TestCase):
         store.create(
             {
                 "run_id": "run-test",
-                "state": "INITIALIZED",
+                "state": state_name,
                 "repository": str(root),
                 "base_branch": "main",
                 "base_commit": "base",
@@ -184,6 +186,65 @@ class ExecutionControlTests(unittest.TestCase):
         blocked = store.transition("CONTRACT_RESOLVED")
         self.assertEqual(blocked["state"], "WAITING_FOR_BUDGET")
         self.assertEqual(blocked["execution_control"]["budget_blocker"]["budget"], "state_transitions")
+
+    def test_invoke_reserves_attempt_before_provider_execution_can_be_interrupted(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _invoke
+
+        store = self.store(state_name="CODING_RUNNING")
+        state = store.load()
+        state["requested_provider"] = "codex"
+        worktree = Path(tempfile.mkdtemp())
+
+        class InterruptingAdapter:
+            def probe(self):
+                return SimpleNamespace(available=True)
+
+            def resolve_model(self, requested):
+                return requested or "fake-model"
+
+            def build_command(self, **_kwargs):
+                return ["fake-provider"]
+
+            def execute(self, _request):
+                raise KeyboardInterrupt()
+
+            def classify_failure(self, _execution):
+                return "SUCCESS"
+
+        with patch("project_orchestrator_cli.engine.provider", return_value=InterruptingAdapter()):
+            with self.assertRaises(KeyboardInterrupt):
+                _invoke(
+                    store,
+                    state,
+                    json.loads(json.dumps(DEFAULT_CONFIG)),
+                    {"id": "TASK-1"},
+                    "coding-agent",
+                    worktree,
+                    "fixture prompt",
+                )
+
+        persisted = store.load()
+        self.assertEqual(len(persisted["provider_attempts"]), 1)
+        self.assertEqual(persisted["provider_attempts"][0]["status"], "STARTED")
+        self.assertEqual(persisted["execution_control"]["budgets"]["provider_attempts"]["used"], 1)
+        self.assertIsNotNone(persisted["execution_control"]["active_operation"])
+
+    def test_provider_wait_cycles_are_cumulative_and_safe_stop_on_limit(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _wait_for_provider
+        from project_orchestrator_cli.state import atomic_json
+
+        store = self.store(state_name="CODING_RUNNING")
+        state = store.load()
+        state["execution_control"]["budgets"]["provider_wait_cycles"]["limit"] = 1
+        atomic_json(store.state_file, state)
+        config = json.loads(json.dumps(DEFAULT_CONFIG))
+
+        first = _wait_for_provider(store, store.load(), config, "CODING_RUNNING", RuntimeError("offline"))
+        self.assertEqual(first["state"], "WAITING_FOR_PROVIDER")
+        resumed = store.transition("CODING_RUNNING")
+        second = _wait_for_provider(store, resumed, config, "CODING_RUNNING", RuntimeError("offline"))
+        self.assertEqual(second["state"], "WAITING_FOR_BUDGET")
+        self.assertEqual(second["execution_control"]["budget_blocker"]["budget"], "provider_wait_cycles")
 
     def test_operational_snapshot_is_deterministic_compact_and_explicit_about_unknowns(self) -> None:
         from project_orchestrator_cli.engine import _operational_snapshot
