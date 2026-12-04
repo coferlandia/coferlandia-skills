@@ -315,6 +315,44 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertIsNone(usage["actual_cost_usd"])
         self.assertIsNone(usage["equivalent_api_cost_usd"])
 
+    def test_operational_usage_never_presents_partial_tokens_as_exact_totals(self) -> None:
+        from project_orchestrator_cli.engine import _operational_snapshot
+        from project_orchestrator_cli.state import atomic_json
+
+        store = self.store()
+        state = store.load()
+        state["provider_attempts"] = [
+            {
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 20,
+                    "cached_input_tokens": 10,
+                    "actual_cost_usd": None,
+                    "equivalent_api_cost_usd": None,
+                    "source": "provider_events",
+                    "unit": "tokens",
+                }
+            },
+            {
+                "usage": {
+                    "input_tokens": None,
+                    "output_tokens": None,
+                    "cached_input_tokens": None,
+                    "actual_cost_usd": None,
+                    "equivalent_api_cost_usd": None,
+                    "source": None,
+                    "unit": None,
+                }
+            },
+        ]
+        atomic_json(store.state_file, state)
+
+        usage = _operational_snapshot(store.load())["usage"]
+        self.assertIsNone(usage["input_tokens"])
+        self.assertIsNone(usage["output_tokens"])
+        self.assertIsNone(usage["cached_input_tokens"])
+        self.assertEqual(usage["token_coverage"], "partial")
+
     def test_success_closeout_report_is_a_deterministic_projection(self) -> None:
         from project_orchestrator_cli.engine import _write_reports
         from project_orchestrator_cli.state import atomic_json
