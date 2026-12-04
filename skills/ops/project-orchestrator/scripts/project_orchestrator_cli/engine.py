@@ -228,6 +228,7 @@ _NEXT_OPERATION = {
     "HOLISTIC_FIX_COMMIT_PREPARING": "commit-holistic-review-fix",
     "EPIC_READY_FOR_INTEGRATION": "prepare-integration",
     "WAITING_FOR_PROVIDER": "resume-provider-operation",
+    "WAITING_FOR_DEPENDENCY": "explicit-resume-after-dependency-change",
     "WAITING_FOR_BUDGET": "authorize-budget-extension-or-cancel",
 }
 
@@ -270,6 +271,8 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
     attempts = [item for item in state.get("provider_attempts", []) if isinstance(item, dict)]
     last_attempt = attempts[-1] if attempts else None
     blocker = control.get("budget_blocker")
+    if blocker is None and state.get("state") == "WAITING_FOR_DEPENDENCY":
+        blocker = state.get("dependency_wait")
     if blocker is None and (
         str(state.get("state", "")).startswith("BLOCKED_")
         or state.get("state") in {"TERMINAL_FAILURE", "WAITING_FOR_PROVIDER"}
@@ -592,6 +595,7 @@ def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
     incident_states = set(TERMINAL) - {"PROJECT_COMPLETED"}
     incident_active = state.get("state") in incident_states or state.get("state") in {
         "WAITING_FOR_PROVIDER",
+        "WAITING_FOR_DEPENDENCY",
         "WAITING_FOR_BUDGET",
     }
     incident_path = store.root / "INCIDENT.md"
@@ -609,6 +613,8 @@ def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
         if state.get("state") == "WAITING_FOR_BUDGET" and isinstance(operational.get("blocker"), dict):
             blocked_budget = operational["blocker"].get("budget")
             recovery = f"resume {state['run_id']} --extend-budget {blocked_budget}=<positive amount>"
+        elif state.get("state") == "WAITING_FOR_DEPENDENCY":
+            recovery = f"resume {state['run_id']} after the external dependency changes"
         files["INCIDENT.md"] = (
             f"# Incident — {state['run_id']}\n\n"
             "## Deterministic facts\n\n"
@@ -658,8 +664,103 @@ def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
     for name, content in files.items():
         (store.root / name).write_text(content, encoding="utf-8")
 
+def _required_dependency_identities(value: dict[str, Any]) -> list[dict[str, str]]:
+    identities: dict[tuple[str, str], dict[str, str]] = {}
+
+    for item in value.get("controller_required_dependencies", []) or []:
+        if not isinstance(item, dict):
+            continue
+        provider_id = str(item.get("provider_id") or "").strip()
+        skill_id = str(item.get("skill_id") or "").strip()
+        if provider_id and skill_id:
+            identities[(provider_id, skill_id)] = {
+                "provider_id": provider_id,
+                "skill_id": skill_id,
+            }
+
+    for item in value.get("external_skill_recommendations", []) or []:
+        if not isinstance(item, dict) or str(item.get("level") or "").strip().lower() != "required":
+            continue
+        provider_id = str(item.get("provider_id") or "").strip()
+        skill_id = str(item.get("skill_id") or "").strip()
+        if provider_id and skill_id:
+            identities[(provider_id, skill_id)] = {
+                "provider_id": provider_id,
+                "skill_id": skill_id,
+            }
+
+    return [identities[key] for key in sorted(identities)]
+
+
+def _normalized_validation_progress(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    checks: list[dict[str, Any]] = []
+    for item in value.get("checks", []) or []:
+        if not isinstance(item, dict):
+            continue
+        command = item.get("command")
+        if isinstance(command, list):
+            command = [str(part) for part in command]
+        elif command is not None:
+            command = str(command)
+        checks.append(
+            {
+                "command": command,
+                "returncode": item.get("returncode"),
+                "failure": item.get("failure"),
+            }
+        )
+    return {
+        "status": value.get("status"),
+        "diff_hash": value.get("diff_hash"),
+        "checks": checks,
+    }
+
+
+def _coding_progress_checkpoint(
+    state: dict[str, Any],
+    worktree: Path,
+    detail: dict[str, Any],
+) -> dict[str, Any]:
+    base = state.get("resources", {}).get("epic_base_commit") or state.get("base_commit")
+    if not base:
+        raise ValidationError("coding progress checkpoint requires an Epic base commit")
+    requirements = sorted(
+        (
+            {
+                "criterion": str(item.get("criterion") or "").strip(),
+                "status": str(item.get("status") or "").strip().lower(),
+            }
+            for item in detail.get("requirement_completion", []) or []
+            if isinstance(item, dict) and str(item.get("criterion") or "").strip()
+        ),
+        key=lambda item: (item["criterion"], item["status"]),
+    )
+    dependencies = _required_dependency_identities(detail)
+    validation = _normalized_validation_progress(
+        detail.get("test_evidence")
+        if isinstance(detail.get("test_evidence"), dict)
+        else state.get("test_evidence")
+    )
+    facts = {
+        "diff_hash": GitService(worktree).diff_hash(str(base), worktree),
+        "validation": validation,
+        "requirement_dispositions": requirements,
+        "required_dependencies": dependencies,
+    }
+    digest = hashlib.sha256(
+        json.dumps(facts, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    ).hexdigest()
+    return {"hash": digest, "facts": facts}
+
+
 def progress_signature(value: dict[str, Any]) -> str:
-    payload = {key: value.get(key) for key in ("status", "remaining_work", "changed_files", "findings", "tests", "blockers", "scope_deviations")}
+    """Legacy review-fix signature; coding retries use objective checkpoints."""
+    payload = {
+        key: value.get(key)
+        for key in ("status", "remaining_work", "changed_files", "findings", "tests", "blockers", "scope_deviations")
+    }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -1055,6 +1156,11 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
             _sync_state(state, store)
             if execution.session_id:
                 state.setdefault("sessions", {})[role] = execution.session_id
+            required_dependencies = (
+                _required_dependency_identities(result)
+                if role in {"coding-agent", "completion-verifier"}
+                else []
+            )
             result["external_skill_recommendations"] = dedupe_external_recommendations(
                 state,
                 result.get("external_skill_recommendations"),
@@ -1072,6 +1178,10 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
                 execution.__dict__,
                 execution.events,
             )
+            if required_dependencies:
+                controller_result = dict(result)
+                controller_result["controller_required_dependencies"] = required_dependencies
+                return controller_result
             return result
 
     if last_validation_error is not None:
@@ -1250,18 +1360,63 @@ def _remove_review(git: GitService, state: dict[str, Any], config: dict[str, Any
             git.remove_worktree(path)
 
 
-def _retry_coding(store: RunStore, state: dict[str, Any], config: dict[str, Any], detail: dict[str, Any]) -> dict[str, Any]:
+def _retry_coding(
+    store: RunStore,
+    state: dict[str, Any],
+    config: dict[str, Any],
+    detail: dict[str, Any],
+    worktree: Path | None = None,
+) -> dict[str, Any]:
     state = store.transition("CODING_INCOMPLETE", detail)
     if state["state"] == "WAITING_FOR_BUDGET":
         return state
-    signatures = state.setdefault("coding_progress_signatures", [])
-    signature = progress_signature(detail)
-    repeated = signatures and signatures[-1] == signature
-    state["coding_no_progress_cycles"] = state.get("coding_no_progress_cycles", 0) + 1 if repeated else 0
-    signatures.append(signature)
+
+    dependencies = _required_dependency_identities(detail)
+    if dependencies:
+        source_role = str(detail.get("role") or "").strip()
+        resume_state = "COMPLETION_VERIFYING" if source_role == "completion-verifier" else "CODING_RUNNING"
+        wait = {
+            "dependencies": dependencies,
+            "remaining_work": list(detail.get("remaining_work", []) or []),
+            "resume_state": resume_state,
+            "source_role": source_role or None,
+            "work_item_id": state.get("current_task_id"),
+            "observed_at": now(),
+        }
+        state["dependency_wait"] = wait
+        atomic_json(store.state_file, state)
+        return store.transition(
+            "WAITING_FOR_DEPENDENCY",
+            {
+                "reason_code": "REQUIRED_DEPENDENCY_UNAVAILABLE",
+                "dependencies": dependencies,
+                "remaining_work": wait["remaining_work"],
+            },
+        )
+
+    implementation = worktree or Path(state.get("resources", {}).get("implementation_worktree") or "")
+    if not str(implementation):
+        raise ValidationError("coding progress checkpoint requires an implementation worktree")
+    checkpoint = _coding_progress_checkpoint(state, implementation, detail)
+    history = state.setdefault("coding_progress_checkpoints", [])
+    repeated = any(
+        (item.get("hash") if isinstance(item, dict) else item) == checkpoint["hash"]
+        for item in history
+    )
+    state["coding_no_progress_cycles"] = (
+        state.get("coding_no_progress_cycles", 0) + 1 if repeated else 0
+    )
+    history.append(checkpoint["hash"])
+    state["last_coding_progress_checkpoint"] = checkpoint
     atomic_json(store.state_file, state)
     if state["coding_no_progress_cycles"] >= config["loops"].get("max_no_progress_cycles", 3):
-        return store.transition("BLOCKED_BY_NO_PROGRESS", {"signature": signature, "detail": detail})
+        return store.transition(
+            "BLOCKED_BY_NO_PROGRESS",
+            {
+                "checkpoint": checkpoint,
+                "cycles": state["coding_no_progress_cycles"],
+            },
+        )
     return store.transition("CODING_RUNNING")
 
 
@@ -1270,7 +1425,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
     store = RunStore(git.common_dir(), run_id)
     with store.lock():
         state = store.load()
-        while state["state"] not in TERMINAL and state["state"] not in {"EPIC_READY_FOR_INTEGRATION", "PR_OPEN_AWAITING_MERGE_APPROVAL", "WAITING_FOR_BUDGET"}:
+        while state["state"] not in TERMINAL and state["state"] not in {"EPIC_READY_FOR_INTEGRATION", "PR_OPEN_AWAITING_MERGE_APPROVAL", "WAITING_FOR_BUDGET", "WAITING_FOR_DEPENDENCY"}:
             if state["state"] not in _EXECUTION_LOOP_STATES:
                 state = store.fail_unhandled_state(state["state"])
                 _write_reports(store, state)
@@ -1291,7 +1446,8 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     state["current_task_id"] = next_task["id"]
                     next_task["status"] = "in_progress"
                     state["coding_no_progress_cycles"] = 0
-                    state["coding_progress_signatures"] = []
+                    state["coding_progress_checkpoints"] = []
+                    state["last_coding_progress_checkpoint"] = None
                     atomic_json(store.state_file, state)
                     state = store.transition("TASK_SELECTED", {"task": next_task["id"]})
 
@@ -1316,7 +1472,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 if state["state"] == "WAITING_FOR_BUDGET":
                     break
                 if result.get("status") != "completed":
-                    state = _retry_coding(store, state, config, result)
+                    state = _retry_coding(store, state, config, result, worktree)
                     if state["state"] in TERMINAL:
                         break
                     continue
@@ -1339,7 +1495,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     state = store.transition("TERMINAL_FAILURE", {"reason": "invalid completion-verifier result", "error": str(exc)})
                     break
                 if result.get("status") != "completed":
-                    state = _retry_coding(store, state, config, result)
+                    state = _retry_coding(store, state, config, result, worktree)
                     if state["state"] in TERMINAL:
                         break
                     continue
@@ -1350,7 +1506,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     state = store.transition("BLOCKED_BY_CONFIGURATION", {"reason": evidence["reason"], "test_evidence": evidence})
                     break
                 if not evidence["passed"]:
-                    state = _retry_coding(store, state, config, {"blockers": ["deterministic validation failed"], "test_evidence": evidence})
+                    state = _retry_coding(store, state, config, {"blockers": ["deterministic validation failed"], "test_evidence": evidence}, worktree)
                     if state["state"] in TERMINAL:
                         break
                     continue

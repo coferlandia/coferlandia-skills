@@ -20,6 +20,13 @@ WAITING_FOR_PROVIDER remains a bounded asynchronous state for temporary provider
 It returns only to the recorded semantic state and never synthesizes completion evidence. Provider
 process failure cannot be accepted merely because output was printed.
 
+WAITING_FOR_DEPENDENCY is a separate recoverable semantic wait. It is entered only from an
+incomplete coding/completion result carrying a schema-valid `external_skill_recommendations`
+entry with `level=required`; the controller records only exact provider/skill identities and the
+semantic resume state. It never derives dependency identity from blocker prose or polls/install
+providers. Explicit resume/retry archives the wait observation and re-enters the recorded state
+without resetting provider attempts, time, transition, or other cumulative budgets.
+
 The canonical source remains run-state.json. CURRENT-STATUS.md and INCIDENT.md are deterministic
 projections and can be regenerated. Incident output separates controller-observed facts from
 semantic/root-cause interpretation and preserves the implementation worktree and evidence paths.

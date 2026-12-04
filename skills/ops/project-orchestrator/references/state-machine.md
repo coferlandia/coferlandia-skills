@@ -65,15 +65,21 @@ create a fresh detached review worktree. Holistic findings use the corresponding
 
 Provider waits are durable, finite, and return to the recorded semantic state, including
 `COMPLETION_VERIFYING`; provider recovery never synthesizes completion evidence or re-enters
-`CODING_RUNNING` unless semantic completion actually reports incomplete work. Cumulative provider
+`CODING_RUNNING` unless semantic completion actually reports incomplete work. An incomplete
+coding/completion result with a validated required external-specialist identity may instead enter
+`WAITING_FOR_DEPENDENCY`. This state preserves the exact dependencies and semantic resume state
+until an explicit resume/retry rechecks the condition; no blocker-text parsing or automatic polling
+is used. Cumulative provider
 attempt, malformed-result, transition, provider-time, provider-wait, and review/fix budgets are
 persisted in `run-state.json`. Exhaustion enters recoverable `WAITING_FOR_BUDGET`; ordinary resume
 cannot reset consumption, and only an explicit audited budget extension authorizes more work.
 Deterministic validation with no configured commands and no explicit not-applicable justification
 transitions to `BLOCKED_BY_CONFIGURATION`.
 
-Blocked/cancelled states and `WAITING_FOR_BUDGET`
-preserve the Epic implementation worktree/evidence by default. Important blockers include invalid
+Blocked/cancelled states, `WAITING_FOR_BUDGET`, and `WAITING_FOR_DEPENDENCY`
+preserve the Epic implementation worktree/evidence by default. Coding no-progress is measured from
+objective checkpoints over the actual worktree plus stable validation/requirement/dependency facts;
+free-form wording and producer claims are not progress signals. Important blockers include invalid
 specification/config/authentication, invalid contract identity/linkage during initialization,
 claim conflicts, Git/base movement, merge conflicts, and no semantic progress. Later contract-body
 drift is not a runtime state transition because the local snapshot is frozen before the run begins.

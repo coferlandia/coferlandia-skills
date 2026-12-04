@@ -1,5 +1,18 @@
 # Changelog — project-orchestrator
 
+## 2.14 — 2026-12-04
+
+### Fixed
+
+- Replaces free-form retry-result hashing with objective coding-progress checkpoints based on actual worktree identity, deterministic validation facts, stable requirement dispositions, and exact structured dependency identities.
+- Treats recurrence anywhere in the bounded checkpoint history as no-progress, so paraphrases and A/B oscillation cannot indefinitely reset the local counter.
+- Adds recoverable `WAITING_FOR_DEPENDENCY` for incomplete results that explicitly declare a required external specialist, preserving the semantic resume state, work, evidence, and cumulative #152 budgets.
+
+### Changed
+
+- Keeps free-form blocker wording, claimed changed files, volatile diagnostics, and semantic summaries out of deterministic progress control.
+- Keeps controller-only required-dependency metadata out of persisted agent-result payloads while using it internally for execution control.
+
 ## 2.13 — 2026-12-04
 
 ### Added

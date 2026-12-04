@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.13"
+  version: "2.14"
   category: ops
   status: active
-  tested: "2026-12-04 - persistent bounded execution, pre-provider attempt reservation, operational/incident projections, and existing orchestration regression suite covered by repository CI."
+  tested: "2026-12-04 - objective coding-progress checkpoints, structured dependency waits, bounded execution, and existing orchestration regression suite covered by repository CI."
 ---
 
 ## Context
@@ -55,6 +55,24 @@ run-state.json, not secondary state. Structured provider token counters are capt
 events when present; unknown usage and monetary cost remain null rather than estimated. Active
 states without an execution handler safe-stop visibly rather than spinning.
 
+### Objective progress and dependency waits
+
+Coding retries are governed by deterministic checkpoints, not by similarity of agent prose. A
+checkpoint combines the actual implementation diff identity with stable deterministic validation
+facts, requirement dispositions, and exact structured required-dependency identities. Free-form
+blockers, summaries, claimed changed files, diagnostics, and wording do not reset no-progress.
+Previously observed checkpoint identities remain no-progress even when the run oscillates between
+them; genuinely new objective state may reset the local counter while the cumulative execution
+budgets remain absolute.
+
+An incomplete coding/completion result may declare a missing mandatory external specialist only
+through the validated `external_skill_recommendations` contract with `level=required`. The
+controller then persists `WAITING_FOR_DEPENDENCY`, the exact provider/skill identities, remaining
+work, and the semantic state to re-enter. It does not infer dependency identity from blocker text,
+poll arbitrary dependencies, install providers, or manufacture completion. Resume/retry is an
+explicit request to recheck after the external condition may have changed and preserves all prior
+run budgets and evidence.
+
 ### Provider result transport
 
 Codex execution derives a strict Structured Outputs transport schema from the existing role-result
@@ -85,11 +103,13 @@ remain readable for compatibility. Direct-plan and Retouch flows remain unchange
 Workers may report a missing `required` or `recommended` external specialist through the
 structured agent-result field `external_skill_recommendations`. The controller owns notification
 deduplication for an orchestrated run: it persists the first `provider_id + skill_id` occurrence in
-durable run state and suppresses later repeats from other workers, retries, or review rounds.
-`optional` recommendations are discarded from user-facing notification state.
+durable run state and suppresses later notification repeats from other workers, retries, or review
+rounds. `optional` recommendations are discarded from user-facing notification state.
 
-This mechanism is notification state only. It never installs, updates, invokes, or grants authority
-to an external provider. Installation remains a separate explicit current-user action through the
+A `required` recommendation on an incomplete coding/completion result also provides the closed
+structured identity for the recoverable dependency wait described above. Recommended/optional
+entries do not control execution. No recommendation installs, updates, invokes, or grants authority
+to an external provider; installation remains a separate explicit current-user action through the
 owning external-provider/doctor contract.
 
 The controller supports two first-class execution modes:
