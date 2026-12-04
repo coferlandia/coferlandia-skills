@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## v2.31.1 (2026-12-04)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| project-orchestrator | 2.13 | 2.14 | Replaces prose-sensitive coding retry detection with objective progress checkpoints and recoverable structured dependency waits. |
+
+### Repository and protocol
+
+- Computes coding progress from the actual worktree plus stable deterministic validation, requirement-disposition, and structured dependency facts instead of free-form blocker/result wording.
+- Treats recurrence of any previously observed objective checkpoint as no-progress, preventing paraphrases and A/B oscillation from indefinitely resetting the local counter while preserving the cumulative #152 hard ceilings.
+- Adds recoverable `WAITING_FOR_DEPENDENCY` only for incomplete coding/completion results that explicitly declare a schema-valid required external specialist; resume/retry returns to the recorded semantic state without resetting budgets or evidence.
+- Keeps blocker prose, claimed changed files, volatile diagnostics, and model summaries outside deterministic control, and keeps persisted agent-result artifacts schema-valid.
+- Preserves the committed #119 historical observations unchanged.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.31.0 to v2.31.1 for the compatible Project Orchestrator reliability fix.
+
+### Migration or compatibility
+
+- Existing configuration and run-state schema version 2 remain valid; the new dependency wait and objective checkpoint fields are additive.
+- Existing provider/result schemas are unchanged. Required dependency identity reuses the existing validated `external_skill_recommendations` contract.
+- Direct-plan/task-execution, independent review, Qualification, Integration, and #152 cumulative-budget behavior remain unchanged.
+
+
 ## v2.31.0 (2026-12-04)
 
 ### Skills
