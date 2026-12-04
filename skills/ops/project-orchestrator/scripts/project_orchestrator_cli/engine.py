@@ -1807,6 +1807,16 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 state = store.transition("HOLISTIC_FIXING")
                 if state["state"] == "WAITING_FOR_BUDGET":
                     break
+
+            if state["state"] == "HOLISTIC_FIXING":
+                synthetic = {
+                    "id": "EPIC-REVIEW",
+                    "title": state["manifest"].get("epic", {}).get("title", "Epic holistic review"),
+                    "path": state["manifest"].get("epic", {}).get("path"),
+                    "issue": None,
+                }
+                worktree = Path(state["resources"]["implementation_worktree"])
+                findings = state["holistic_reviews"][-1].get("findings", [])
                 try:
                     result = _invoke(store, state, config, synthetic, "fix-agent", worktree, _contract_prompt(state, synthetic, "fix-agent", worktree, findings=findings, holistic=True))
                 except ExecutionBudgetExceeded:
