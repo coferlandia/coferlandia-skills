@@ -135,6 +135,26 @@ The resulting token is used only for:
 
 Do not use a PAT, organization-wide token, or admin credential as the reference acceptance path.
 
+### One-time GitHub App setup
+
+Create one dedicated GitHub App for this clean-room laboratory:
+
+1. disable webhooks unless they are needed for an unrelated purpose;
+2. grant the repository permissions listed above and no organization/account permissions;
+3. install the App on `coferlandia/coferlandia-skills` only when possible;
+4. generate one private key;
+5. store the App Client ID as repository variable
+   `HERMES_CLEANROOM_GITHUB_APP_CLIENT_ID`;
+6. store the private key PEM as repository secret
+   `HERMES_CLEANROOM_GITHUB_APP_PRIVATE_KEY`;
+7. do not create or store an installation token manually.
+
+The workflow mints the installation token itself for every run, masks it, scopes it to the current
+repository and requested permissions, and lets the official action revoke it during job teardown.
+
+The App can be reused for subsequent clean-room reruns without rotating a token before each run.
+Rotate the private key according to the operator's normal credential policy, not per acceptance run.
+
 ## Workflow inputs
 
 The manual workflow accepts:
