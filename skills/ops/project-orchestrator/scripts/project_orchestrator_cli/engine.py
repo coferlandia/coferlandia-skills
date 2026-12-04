@@ -1154,8 +1154,11 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
             _sync_state(state, store)
             if execution.session_id:
                 state.setdefault("sessions", {})[role] = execution.session_id
-            if role in {"coding-agent", "completion-verifier"}:
-                result["controller_required_dependencies"] = _required_dependency_identities(result)
+            required_dependencies = (
+                _required_dependency_identities(result)
+                if role in {"coding-agent", "completion-verifier"}
+                else []
+            )
             result["external_skill_recommendations"] = dedupe_external_recommendations(
                 state,
                 result.get("external_skill_recommendations"),
@@ -1173,6 +1176,10 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
                 execution.__dict__,
                 execution.events,
             )
+            if required_dependencies:
+                controller_result = dict(result)
+                controller_result["controller_required_dependencies"] = required_dependencies
+                return controller_result
             return result
 
     if last_validation_error is not None:
