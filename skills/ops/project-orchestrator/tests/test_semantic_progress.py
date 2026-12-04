@@ -401,6 +401,35 @@ class SemanticProgressTests(unittest.TestCase):
         self.assertIsNone(resumed["dependency_wait"])
         self.assertEqual(len(resumed["dependency_wait_history"]), 1)
 
+    def test_dependency_incident_report_is_actionable_and_structured(self) -> None:
+        from project_orchestrator_cli.engine import _write_reports
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        store = self.make_store(repo, base, state_name="WAITING_FOR_DEPENDENCY")
+        state = store.load()
+        state["dependency_wait"] = {
+            "dependencies": [
+                {
+                    "provider_id": "coferlandia",
+                    "skill_id": "coferlandia-missing-generator",
+                }
+            ],
+            "remaining_work": ["generate artifact"],
+            "resume_state": "CODING_RUNNING",
+            "work_item_id": "TASK-1",
+        }
+        atomic_json(store.state_file, state)
+
+        _write_reports(store, store.load())
+        incident = (store.root / "INCIDENT.md").read_text(encoding="utf-8")
+
+        self.assertIn("coferlandia-missing-generator", incident)
+        self.assertIn(
+            "resume semantic-progress after the external dependency changes",
+            incident,
+        )
+
     def test_required_structured_dependency_waits_without_parsing_blocker_text(self) -> None:
         from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
 
