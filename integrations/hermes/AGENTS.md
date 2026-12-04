@@ -294,7 +294,7 @@ If the plan changes materially after approval — scope, architecture, dependenc
 contracts, security boundary, destructive behavior, or supported compatibility — stop and request a
 new approval.
 
-## Phase 5 — Approved provisioning and workflow boundary
+## Phase 5 — Approved provisioning, workflow, and validation boundary
 
 After explicit approval, versioned artifact mutation may proceed only through
 [PROVISIONING.md](./PROVISIONING.md).
@@ -316,13 +316,18 @@ After successful provisioning, execution configuration may proceed only through
 - Human-supervised mode uses explicit `chat dev -> chat reviewer -> gh ci + merge` execution;
 - Controller-supervised persistent mode uses the native two-card Kanban lifecycle defined there.
 
-Neither procedure authorizes unproven runtime security claims or clean-room compatibility claims.
+After provisioning/workflow setup, security and conformance claims may be established only through
+[VALIDATION.md](./VALIDATION.md). Configuration, profile names, or expected topology alone are not
+runtime proof.
 
-If either public procedure is missing or does not cover the selected environment safely:
+None of these procedures authorizes clean-room compatibility claims until the clean-room acceptance
+stage has executed the required runtime matrix.
 
-1. do not invent an installation or orchestration mechanism;
-2. stop before the uncovered mutation/action;
-3. return the appropriate blocked/pending state;
+If a required public procedure is missing or does not cover the selected environment safely:
+
+1. do not invent an installation, orchestration, or security mechanism;
+2. stop before the uncovered mutation/action/claim;
+3. return the appropriate blocked/pending/unverified state;
 4. include the approved plan and exact missing capability.
 
 This boundary is intentional.
@@ -367,6 +372,9 @@ previous_revision = <sha or NONE>
 skill_discovery = PASS | FAIL | AMBIGUOUS
 controller_catalog = PASS | FAIL | UNVERIFIED
 workflow = CONFIGURED_CANDIDATE | NOT_CONFIGURED | NOT_REQUIRED | BLOCKED
+conformance = PASS | FAIL | UNVERIFIED | NOT_RUN
+validation_evidence = <sanitized reference or NONE>
+unsupported_guarantees = <none | summary>
 collisions = <none | summary>
 security_boundary = PASS | FAIL | UNVERIFIED
 backup_plan = READY | NOT_REQUIRED | MISSING
@@ -379,8 +387,9 @@ limitations = <summary>
 ```
 
 Before approval, `mutations_performed` must always be `none`. A successful run of
-[PROVISIONING.md](./PROVISIONING.md) may return `PROVISIONED_CANDIDATE`; that still does not mean
-clean-room runtime compatibility has been verified.
+[PROVISIONING.md](./PROVISIONING.md) may return `PROVISIONED_CANDIDATE`. A successful
+[VALIDATION.md](./VALIDATION.md) run may record conformance `PASS` for the selected environment, but
+that still does not mean the public clean-room compatibility matrix has been accepted.
 
 ## Public evidence rule
 
