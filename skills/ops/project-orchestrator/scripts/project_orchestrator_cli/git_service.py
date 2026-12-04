@@ -127,6 +127,19 @@ class GitService:
         if paths:
             self.run("add", "--", *paths, cwd=cwd)
 
+    def staged_paths(self, cwd: Path) -> list[str]:
+        return sorted(
+            path
+            for path in self.run("diff", "--cached", "--name-only", "--no-renames", "HEAD", cwd=cwd).splitlines()
+            if path
+        )
+
+    def index_tree(self, cwd: Path) -> str:
+        return self.run("write-tree", cwd=cwd)
+
+    def commit_tree(self, commit: str, cwd: Path) -> str:
+        return self.run("show", "-s", "--format=%T", commit, cwd=cwd)
+
     def stage_product_changes(self, cwd: Path, *, include_work_items: bool = False) -> list[str]:
         selected = self.product_change_paths(cwd, include_work_items=include_work_items)
         self.stage_paths(cwd, selected)
