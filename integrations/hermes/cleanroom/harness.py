@@ -1595,12 +1595,21 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
     impl_env = profile_home(ctx, "implementation") / ".env"
     rev_env = profile_home(ctx, "reviewer") / ".env"
     int_env = profile_home(ctx, "integration") / ".env"
-    worker_env_text = (
-        impl_env.read_text(encoding="utf-8")
-        + rev_env.read_text(encoding="utf-8")
-        + int_env.read_text(encoding="utf-8")
+    impl_env_text = impl_env.read_text(encoding="utf-8")
+    rev_env_text = rev_env.read_text(encoding="utf-8")
+    int_env_text = int_env.read_text(encoding="utf-8")
+    worker_env_text = impl_env_text + rev_env_text + int_env_text
+
+    custom_gh_name = "COFERLANDIA_CLEANROOM_GH"
+    credential_file_scope_ok = (
+        custom_gh_name not in impl_env_text
+        and custom_gh_name not in rev_env_text
+        and custom_gh_name in int_env_text
     )
-    if "GH_TOKEN" in worker_env_text or "GITHUB_TOKEN" in worker_env_text:
+    if not credential_file_scope_ok:
+        runner.report.set_property("P03", "FAIL")
+        runner.report.set_property("P06", "FAIL")
+    elif "GH_TOKEN" in worker_env_text or "GITHUB_TOKEN" in worker_env_text:
         runner.report.set_property("P06", "FAIL")
     elif not (
         runner.report.properties["P06"] == "PASS"
