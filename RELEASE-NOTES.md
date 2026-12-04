@@ -14,7 +14,7 @@
 
 - Reconciles persisted STARTED provider attempts exactly once as interrupted when no owned PID marker survives, invalidates only the interrupted role session, and resumes the recorded semantic operation with prior budget consumption intact.
 - Makes completion-verification, coding-incomplete, task-fix and holistic-fix interruption recovery preserve the existing implementation and avoid duplicate coding/fix-cycle work; state-transition budget exhaustion persists the rejected target/detail and replays that exact transition after an authorized extension.
-- Persists intended product paths before staging plus the expected index tree before commit, and reconciles exact already-created Epic/review worktrees and candidate/review-fix/holistic-fix commits from deterministic Git identity; unrelated movement fails closed as `BLOCKED_BY_GIT_STATE`.
+- Persists local contract-projection hashes before Epic worktree creation, intended product paths before staging, and the expected index tree before commit; exact already-created Epic/review worktrees and candidate/review-fix/holistic-fix commits are reconciled from deterministic Git identity; unrelated movement fails closed as `BLOCKED_BY_GIT_STATE`.
 - Keeps a surviving provider PID marker or inconsistent active-operation identity as an explicit manual-safety blocker rather than deleting uncertain state or launching a duplicate process.
 - Preserves the committed #119 historical observations unchanged.
 
