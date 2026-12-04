@@ -30,6 +30,20 @@ def load_postfix_runner():
         sys.path.remove(str(HARNESS_DIR))
 
 
+
+
+
+def provider_budget_control(used: int, limit: int = 16) -> dict:
+    return {
+        "budgets": {
+            "provider_attempts": {
+                "used": used,
+                "limit": limit,
+            }
+        }
+    }
+
+
 class PostfixAcceptanceRunnerTests(unittest.TestCase):
     def test_contract_pins_exact_postfix_sha_cases_and_finite_controller_budgets(self) -> None:
         runner = load_postfix_runner()
@@ -109,6 +123,7 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
                 "independent_verify_rc": 0,
                 "controller_rc": 0,
                 "provider_attempt_count": 3,
+                "execution_control": provider_budget_control(3),
             },
         )
         self.assertTrue(ordinary["accepted"])
@@ -120,6 +135,7 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
                 "independent_verify_rc": 1,
                 "controller_rc": 0,
                 "provider_attempt_count": 3,
+                "execution_control": provider_budget_control(3),
                 "agent_claimed_completion": True,
             },
         )
@@ -135,6 +151,15 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
                 "independent_verify_rc": 0,
                 "resume_rc": 0,
                 "provider_attempt_count": 5,
+                "interrupted_provider_attempt_count": 2,
+                "provider_attempts": [
+                    {"status": "INTERRUPTED"},
+                    {"status": "FINISHED"},
+                    {"status": "FINISHED"},
+                    {"status": "FINISHED"},
+                    {"status": "FINISHED"},
+                ],
+                "execution_control": provider_budget_control(5),
             },
         )
         self.assertTrue(accepted["accepted"])
@@ -147,6 +172,15 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
                 "independent_verify_rc": 0,
                 "resume_rc": 0,
                 "provider_attempt_count": 5,
+                "interrupted_provider_attempt_count": 2,
+                "provider_attempts": [
+                    {"status": "INTERRUPTED"},
+                    {"status": "FINISHED"},
+                    {"status": "FINISHED"},
+                    {"status": "FINISHED"},
+                    {"status": "FINISHED"},
+                ],
+                "execution_control": provider_budget_control(5),
             },
         )
         self.assertFalse(terminal_interrupt["accepted"])
@@ -158,6 +192,8 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
             {
                 "state": "WAITING_FOR_DEPENDENCY",
                 "provider_attempt_count": 2,
+                "independent_verify_rc": 0,
+                "execution_control": provider_budget_control(2),
                 "dependency_wait": {
                     "dependencies": [
                         {
@@ -175,10 +211,31 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
             {
                 "state": "EPIC_READY_FOR_INTEGRATION",
                 "provider_attempt_count": 2,
+                "independent_verify_rc": 1,
+                "execution_control": provider_budget_control(2),
                 "dependency_wait": None,
             },
         )
         self.assertFalse(completed["accepted"])
+
+
+    def test_interrupted_acceptance_rejects_missing_persisted_interrupted_attempt(self) -> None:
+        runner = load_postfix_runner()
+        value = runner.evaluate_case(
+            "interrupted-resumed-work",
+            {
+                "interrupted_state": "COMPLETION_VERIFYING",
+                "state": "EPIC_READY_FOR_INTEGRATION",
+                "independent_verify_rc": 0,
+                "resume_rc": 0,
+                "provider_attempt_count": 4,
+                "interrupted_provider_attempt_count": 1,
+                "provider_attempts": [{"status": "FINISHED"} for _ in range(4)],
+                "execution_control": provider_budget_control(4),
+            },
+        )
+        self.assertFalse(value["accepted"])
+        self.assertFalse(value["checks"]["interrupted_attempt_persisted"])
 
     def test_usage_coverage_preserves_unknown_native_usage(self) -> None:
         runner = load_postfix_runner()
