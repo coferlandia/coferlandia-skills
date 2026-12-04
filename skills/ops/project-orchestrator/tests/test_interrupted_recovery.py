@@ -201,6 +201,16 @@ class InterruptedRecoveryTests(unittest.TestCase):
         self.assertEqual(_ensure_branch_worktree(git, implementation, branch, base), implementation)
         self.assertEqual(git.current_branch(implementation), branch)
 
+        (implementation / "advanced.txt").write_text("unexpected\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(implementation), "add", "advanced.txt"], check=True)
+        subprocess.run(
+            ["git", "-C", str(implementation), "commit", "-m", "unexpected advance"],
+            check=True,
+            capture_output=True,
+        )
+        with self.assertRaises(UnsafeOperation):
+            _ensure_branch_worktree(git, implementation, branch, base)
+
         _ensure_review_worktree(git, review, base)
         self.assertEqual(_ensure_review_worktree(git, review, base), review)
         self.assertEqual(git.current_branch(review), "")
@@ -657,6 +667,40 @@ class InterruptedRecoveryTests(unittest.TestCase):
         self.assertEqual(
             result["execution_control"]["budgets"]["review_fix_cycles"]["used"],
             1,
+        )
+
+
+    def test_execute_commit_recovery_conflict_fails_closed_in_durable_state(self) -> None:
+        from project_orchestrator_cli.engine import execute_run
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="CANDIDATE_PREPARING")
+        state = store.load()
+        state["commit_recovery"] = {
+            "operation_kind": "candidate",
+            "pre_head": base,
+            "message": "feat: Recover interrupted work",
+            "include_work_items": False,
+            "worktree": str(repo),
+            "reconciled_sha": None,
+        }
+        atomic_json(store.state_file, state)
+
+        (repo / "unrelated.txt").write_text("other\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "unrelated.txt"], check=True)
+        subprocess.run(
+            ["git", "-C", str(repo), "commit", "-m", "unrelated commit"],
+            check=True,
+            capture_output=True,
+        )
+
+        result = execute_run(repo, "recover-run", self.config())
+
+        self.assertEqual(result["state"], "BLOCKED_BY_GIT_STATE")
+        self.assertIn(
+            "candidate commit recovery failed",
+            result["events"][-1].get("detail", {}).get("reason", ""),
         )
 
 
