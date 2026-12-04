@@ -782,6 +782,9 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             coferlandia_revision = {ctx.args.coferlandia_revision}
             coferlandia_source_root = /coferlandia
             development_controller = chat dev
+            development_role = coding-agent
+            work_contract = approved #138 executable clean-room contract
+            control_authority = external clean-room controller under approved #138 plan
             review_controller = chat reviewer
             review_profile = reviewer
             workspace = /workspace
