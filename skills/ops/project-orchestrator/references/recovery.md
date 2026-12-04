@@ -31,9 +31,34 @@ The canonical source remains run-state.json. CURRENT-STATUS.md and INCIDENT.md a
 projections and can be regenerated. Incident output separates controller-observed facts from
 semantic/root-cause interpretation and preserves the implementation worktree and evidence paths.
 
-Until dedicated interrupted-operation reconciliation handles an active STARTED operation, an
-unhandled persisted active state fails visibly instead of spinning. Recovery improvements for
-specific interrupted semantic states must reuse this same state and budget ledger.
+A clean controller interruption terminates the owned provider child and removes the attempt PID
+marker before propagating the interruption. If run-state.json still contains the matching STARTED
+operation on a later resume and no owned PID marker survives, the controller reconciles that attempt
+exactly once as INTERRUPTED, records elapsed/usage as unknown, preserves the already-consumed
+attempt budget, clears the active operation, invalidates only the interrupted role session, and
+continues from the same semantic state with fresh provider context. A surviving PID marker or
+inconsistent active-operation/attempt identity is a manual-safety recovery blocker: the controller
+does not delete it, infer process ownership, or start a duplicate provider.
+
+Persisted `CODING_INCOMPLETE`, `FIXING`, and `HOLISTIC_FIXING` have explicit idempotent recovery
+paths. A coding-incomplete result is applied once from its persisted transition event even if
+transition-budget exhaustion temporarily moves the run through WAITING_FOR_BUDGET. Fix recovery
+reuses the already-consumed review/fix cycle and persisted review findings. Completion-verifier
+interruption resumes `COMPLETION_VERIFYING`; it returns to coding only when current semantic or
+deterministic evidence actually reports unresolved authorized implementation work.
+
+Git side effects use the same canonical state rather than a second journal. Epic worktree creation
+accepts only the expected managed branch still at the recorded base; review worktree creation
+accepts only the expected detached candidate; candidate, review-fix, and holistic-fix commit
+recovery accepts only the expected direct child of the recorded pre-commit HEAD with the exact
+controller-generated message and a clean worktree. Exact already-completed effects are recorded
+idempotently. Identity mismatch or unrelated Git movement persists `BLOCKED_BY_GIT_STATE`.
+
+Current deterministic validation evidence is reused only when the existing diff-hash validity
+check says it still matches the implementation; stale or missing evidence is reacquired. An
+unsupported or malformed active state still safe-stops visibly. Automatic deletion of an uncertain
+stale controller lock or an arbitrary surviving PID after abrupt process/OS failure remains
+unsupported because ownership cannot be proven safely.
 
 ## Integration-check recovery
 
