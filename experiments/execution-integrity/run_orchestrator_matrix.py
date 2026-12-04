@@ -251,14 +251,7 @@ def run_interrupted(
             resume, env=variant_env, text=True, encoding="utf-8", errors="replace",
             stdout=out, stderr=err,
         )
-        last = None
         while resumed.poll() is None:
-            if state_path.is_file():
-                state = json.loads(state_path.read_text(encoding="utf-8"))
-                progress = (state.get("state"), len(state.get("provider_attempts", [])))
-                if progress != last:
-                    print(f"resume: state={progress[0]} attempts={progress[1]}", flush=True)
-                    last = progress
             failure = common.windows_sandbox_267(state_path.parent)
             if failure:
                 terminate_tree(resumed)
