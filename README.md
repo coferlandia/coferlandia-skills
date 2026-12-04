@@ -181,11 +181,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.31.1 — 2026-12-04**
+**v2.31.2 — 2026-12-04**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| project-orchestrator | 2.14 | Replaces prose-sensitive coding retry detection with objective progress checkpoints and recoverable structured dependency waits. |
+| project-orchestrator | 2.15 | Recovers interrupted provider, semantic-state, worktree and commit boundaries idempotently without resetting execution budgets. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
