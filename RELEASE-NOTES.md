@@ -15,7 +15,7 @@
 - Computes coding progress from the actual worktree plus stable deterministic validation, requirement-disposition, and structured dependency facts instead of free-form blocker/result wording.
 - Treats recurrence of any previously observed objective checkpoint as no-progress, preventing paraphrases and A/B oscillation from indefinitely resetting the local counter while preserving the cumulative #152 hard ceilings.
 - Adds recoverable `WAITING_FOR_DEPENDENCY` only for incomplete coding/completion results that explicitly declare a schema-valid required external specialist; resume/retry returns to the recorded semantic state without resetting budgets or evidence.
-- Keeps blocker prose, claimed changed files, volatile diagnostics, and model summaries outside deterministic control, and keeps persisted agent-result artifacts schema-valid.
+- Keeps blocker prose, claimed changed files, volatile diagnostics, and model summaries outside deterministic control, and keeps controller-only dependency metadata out of persisted agent-result payloads.
 - Preserves the committed #119 historical observations unchanged.
 
 ### Plugin and packaging
