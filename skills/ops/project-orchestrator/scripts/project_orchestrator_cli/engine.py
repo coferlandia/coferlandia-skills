@@ -1404,7 +1404,8 @@ def _retry_coding(
     state["coding_no_progress_cycles"] = (
         state.get("coding_no_progress_cycles", 0) + 1 if repeated else 0
     )
-    history.append(checkpoint)
+    history.append(checkpoint["hash"])
+    state["last_coding_progress_checkpoint"] = checkpoint
     atomic_json(store.state_file, state)
     if state["coding_no_progress_cycles"] >= config["loops"].get("max_no_progress_cycles", 3):
         return store.transition(
