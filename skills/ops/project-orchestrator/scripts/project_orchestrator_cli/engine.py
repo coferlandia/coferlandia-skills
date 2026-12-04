@@ -664,17 +664,29 @@ def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
 
 def _required_dependency_identities(value: dict[str, Any]) -> list[dict[str, str]]:
     identities: dict[tuple[str, str], dict[str, str]] = {}
+
+    for item in value.get("controller_required_dependencies", []) or []:
+        if not isinstance(item, dict):
+            continue
+        provider_id = str(item.get("provider_id") or "").strip()
+        skill_id = str(item.get("skill_id") or "").strip()
+        if provider_id and skill_id:
+            identities[(provider_id, skill_id)] = {
+                "provider_id": provider_id,
+                "skill_id": skill_id,
+            }
+
     for item in value.get("external_skill_recommendations", []) or []:
         if not isinstance(item, dict) or str(item.get("level") or "").strip().lower() != "required":
             continue
         provider_id = str(item.get("provider_id") or "").strip()
         skill_id = str(item.get("skill_id") or "").strip()
-        if not provider_id or not skill_id:
-            continue
-        identities[(provider_id, skill_id)] = {
-            "provider_id": provider_id,
-            "skill_id": skill_id,
-        }
+        if provider_id and skill_id:
+            identities[(provider_id, skill_id)] = {
+                "provider_id": provider_id,
+                "skill_id": skill_id,
+            }
+
     return [identities[key] for key in sorted(identities)]
 
 
@@ -724,22 +736,6 @@ def _coding_progress_checkpoint(
         key=lambda item: (item["criterion"], item["status"]),
     )
     dependencies = _required_dependency_identities(detail)
-    if not dependencies:
-        observation = (
-            state.get("required_dependency_observations", {})
-            .get(str(state.get("current_task_id") or ""), {})
-        )
-        if isinstance(observation, dict):
-            dependencies = [
-                {
-                    "provider_id": str(item.get("provider_id") or ""),
-                    "skill_id": str(item.get("skill_id") or ""),
-                }
-                for item in observation.get("dependencies", []) or []
-                if isinstance(item, dict)
-                and str(item.get("provider_id") or "")
-                and str(item.get("skill_id") or "")
-            ]
     validation = _normalized_validation_progress(
         detail.get("test_evidence")
         if isinstance(detail.get("test_evidence"), dict)
@@ -1159,11 +1155,7 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
             if execution.session_id:
                 state.setdefault("sessions", {})[role] = execution.session_id
             if role in {"coding-agent", "completion-verifier"}:
-                state.setdefault("required_dependency_observations", {})[work_item_id] = {
-                    "role": role,
-                    "dependencies": _required_dependency_identities(result),
-                    "observed_at": now(),
-                }
+                result["controller_required_dependencies"] = _required_dependency_identities(result)
             result["external_skill_recommendations"] = dedupe_external_recommendations(
                 state,
                 result.get("external_skill_recommendations"),
@@ -1371,22 +1363,14 @@ def _retry_coding(
         return state
 
     dependencies = _required_dependency_identities(detail)
-    if not dependencies:
-        observation = (
-            state.get("required_dependency_observations", {})
-            .get(str(state.get("current_task_id") or ""), {})
-        )
-        if isinstance(observation, dict):
-            dependencies = [
-                dict(item)
-                for item in observation.get("dependencies", []) or []
-                if isinstance(item, dict)
-            ]
     if dependencies:
+        source_role = str(detail.get("role") or "").strip()
+        resume_state = "COMPLETION_VERIFYING" if source_role == "completion-verifier" else "CODING_RUNNING"
         wait = {
             "dependencies": dependencies,
             "remaining_work": list(detail.get("remaining_work", []) or []),
-            "resume_state": "CODING_RUNNING",
+            "resume_state": resume_state,
+            "source_role": source_role or None,
             "work_item_id": state.get("current_task_id"),
             "observed_at": now(),
         }
