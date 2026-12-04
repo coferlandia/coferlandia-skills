@@ -181,11 +181,7 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.31.2 — 2026-12-04**
-
-| Changed skill | Version | Main change |
-|---|---:|---|
-| project-orchestrator | 2.15 | Recovers interrupted provider, semantic-state, worktree and commit boundaries idempotently without resetting execution budgets. |
+**v2.31.3 — 2026-12-04**
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
