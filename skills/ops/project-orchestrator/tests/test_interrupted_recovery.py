@@ -411,5 +411,254 @@ class InterruptedRecoveryTests(unittest.TestCase):
         )
 
 
+    def test_provider_recovery_preserves_each_interrupted_semantic_state(self) -> None:
+        from project_orchestrator_cli.engine import _recover_interrupted_provider_operation
+        from project_orchestrator_cli.state import atomic_json
+
+        cases = [
+            ("CODING_RUNNING", "coding-agent"),
+            ("COMPLETION_VERIFYING", "completion-verifier"),
+            ("REVIEW_RUNNING", "code-reviewer"),
+            ("FIXING", "fix-agent"),
+            ("HOLISTIC_REVIEW_RUNNING", "code-reviewer"),
+            ("HOLISTIC_FIXING", "fix-agent"),
+        ]
+        for state_name, role in cases:
+            with self.subTest(state=state_name, role=role):
+                repo, base = self.make_repo()
+                store = self.store(repo, base, state_name=state_name)
+                attempt = self.reserve_interrupted(
+                    store,
+                    role=role,
+                    resume_state=state_name,
+                )
+                state = store.load()
+                state.setdefault("sessions", {})[role] = "interrupted-session"
+                atomic_json(store.state_file, state)
+
+                recovered = _recover_interrupted_provider_operation(store, store.load())
+
+                self.assertEqual(recovered["state"], state_name)
+                self.assertEqual(recovered["provider_attempts"][0]["status"], "INTERRUPTED")
+                self.assertIsNone(recovered["execution_control"]["active_operation"])
+                self.assertNotIn(role, recovered.get("sessions", {}))
+                self.assertEqual(
+                    recovered["execution_control"]["budgets"]["provider_attempts"]["used"],
+                    1,
+                )
+                self.assertEqual(
+                    len(
+                        [
+                            event
+                            for event in recovered["events"]
+                            if event.get("type") == "OPERATION_INTERRUPTED"
+                            and event.get("detail", {}).get("operation_id") == attempt["operation_id"]
+                        ]
+                    ),
+                    1,
+                )
+
+    def test_coding_incomplete_recovery_does_not_double_apply_checkpoint_after_budget_wait(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="CODING_REPORTED")
+        config = json.loads(json.dumps(DEFAULT_CONFIG))
+        state = store.load()
+        transition_budget = state["execution_control"]["budgets"]["state_transitions"]
+        transition_budget["used"] = 0
+        transition_budget["limit"] = 1
+        atomic_json(store.state_file, state)
+        detail = {
+            "status": "incomplete",
+            "role": "completion-verifier",
+            "blockers": ["fixture remains incomplete"],
+            "remaining_work": ["finish fixture"],
+            "requirement_completion": [],
+        }
+
+        blocked = _retry_coding(store, store.load(), config, detail, repo)
+        self.assertEqual(blocked["state"], "WAITING_FOR_BUDGET")
+        history = list(blocked["coding_progress_checkpoints"])
+        cycles = blocked["coding_no_progress_cycles"]
+
+        resumed_state = store.extend_budget("state_transitions", 1, authority="test")
+        self.assertEqual(resumed_state["state"], "CODING_INCOMPLETE")
+        resumed = _retry_coding(store, resumed_state, config, detail, repo)
+
+        self.assertEqual(resumed["state"], "CODING_RUNNING")
+        self.assertEqual(resumed["coding_progress_checkpoints"], history)
+        self.assertEqual(resumed["coding_no_progress_cycles"], cycles)
+
+    def test_execute_candidate_commit_recovers_exact_existing_commit_without_duplicate(self) -> None:
+        from project_orchestrator_cli.engine import _commit_with_recovery, execute_run
+        from project_orchestrator_cli.git_service import GitService
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        git = GitService(repo)
+        (repo / "status.py").write_text(
+            "def render_status(value):\n    return f'status={value}'\n",
+            encoding="utf-8",
+        )
+        store = self.store(repo, base, state_name="CANDIDATE_PREPARING")
+        state = store.load()
+        state["test_evidence"] = {
+            "passed": True,
+            "status": "NOT_APPLICABLE",
+            "reason": "fixture validation",
+            "diff_hash": git.diff_hash(base, repo),
+            "checks": [],
+        }
+        atomic_json(store.state_file, state)
+        message = "feat: Recover interrupted work"
+        committed = _commit_with_recovery(
+            store,
+            store.load(),
+            git,
+            repo,
+            message=message,
+            operation_kind="candidate",
+            include_work_items=False,
+        )
+        count_before_resume = int(
+            subprocess.check_output(
+                ["git", "-C", str(repo), "rev-list", "--count", "HEAD"],
+                text=True,
+            )
+        )
+
+        def fake_invoke(_store, _state, _config, _work_item, role, *_args, **_kwargs):
+            self.assertEqual(role, "code-reviewer")
+            return {
+                "role": role,
+                "status": "approved",
+                "findings": [],
+                "scope_deviations": [],
+                "external_skill_recommendations": [],
+            }
+
+        with patch("project_orchestrator_cli.engine._invoke", side_effect=fake_invoke):
+            result = execute_run(repo, "recover-run", self.config())
+
+        count_after_resume = int(
+            subprocess.check_output(
+                ["git", "-C", str(repo), "rev-list", "--count", "HEAD"],
+                text=True,
+            )
+        )
+        self.assertEqual(result["state"], "EPIC_READY_FOR_INTEGRATION")
+        self.assertEqual(result["candidate_commit"], committed)
+        self.assertEqual(count_after_resume, count_before_resume)
+
+    def test_existing_task_review_worktree_is_reconciled_in_real_execution(self) -> None:
+        from project_orchestrator_cli.engine import _ensure_review_worktree, _review_worktree_path, execute_run
+        from project_orchestrator_cli.git_service import GitService
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        git = GitService(repo)
+        (repo / "status.py").write_text(
+            "def render_status(value):\n    return f'status={value}'\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "-C", str(repo), "add", "status.py"], check=True)
+        subprocess.run(
+            ["git", "-C", str(repo), "commit", "-m", "candidate"],
+            check=True,
+            capture_output=True,
+        )
+        candidate = git.head("HEAD", cwd=repo)
+        store = self.store(repo, base, state_name="REVIEW_WORKTREE_CREATING")
+        state = store.load()
+        state["candidate_commit"] = candidate
+        state["test_evidence"] = {
+            "passed": True,
+            "status": "NOT_APPLICABLE",
+            "reason": "fixture validation",
+            "diff_hash": git.diff_hash(base, repo),
+            "checks": [],
+        }
+        atomic_json(store.state_file, state)
+
+        review = _review_worktree_path(repo, "task", 1, candidate)
+        _ensure_review_worktree(git, review, candidate)
+        self.assertTrue(review.exists())
+        self.assertNotIn("review_worktree", store.load()["resources"])
+
+        def fake_invoke(_store, _state, _config, _work_item, role, *_args, **_kwargs):
+            self.assertEqual(role, "code-reviewer")
+            return {
+                "role": role,
+                "status": "approved",
+                "findings": [],
+                "scope_deviations": [],
+                "external_skill_recommendations": [],
+            }
+
+        with patch("project_orchestrator_cli.engine._invoke", side_effect=fake_invoke):
+            result = execute_run(repo, "recover-run", self.config())
+
+        self.assertEqual(result["state"], "EPIC_READY_FOR_INTEGRATION")
+        self.assertFalse(review.exists())
+
+    def test_interrupted_holistic_fix_resumes_without_reconsuming_review_cycle_budget(self) -> None:
+        from project_orchestrator_cli.engine import execute_run
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        (repo / "status.py").write_text(
+            "def render_status(value):\n    return f'status={value}'\n",
+            encoding="utf-8",
+        )
+        store = self.store(repo, base, state_name="HOLISTIC_FIXING")
+        state = store.load()
+        state["holistic_reviews"] = [
+            {
+                "status": "changes_requested",
+                "findings": [{"severity": "important", "reason": "fixture"}],
+            }
+        ]
+        state["execution_control"]["budgets"]["review_fix_cycles"]["used"] = 1
+        atomic_json(store.state_file, state)
+        self.reserve_interrupted(store, role="fix-agent", resume_state="HOLISTIC_FIXING")
+
+        roles: list[str] = []
+
+        def fake_invoke(_store, _state, _config, _work_item, role, *_args, **_kwargs):
+            roles.append(role)
+            if role == "fix-agent":
+                return {
+                    "role": role,
+                    "status": "completed",
+                    "changed_files": ["status.py"],
+                    "tests": [],
+                    "blockers": [],
+                    "scope_deviations": [],
+                    "external_skill_recommendations": [],
+                }
+            if role == "code-reviewer":
+                return {
+                    "role": role,
+                    "status": "approved",
+                    "findings": [],
+                    "scope_deviations": [],
+                    "external_skill_recommendations": [],
+                }
+            raise AssertionError(f"unexpected role after holistic fix interruption: {role}")
+
+        with patch("project_orchestrator_cli.engine._invoke", side_effect=fake_invoke):
+            result = execute_run(repo, "recover-run", self.config())
+
+        self.assertEqual(result["state"], "EPIC_READY_FOR_INTEGRATION")
+        self.assertEqual(roles[0], "fix-agent")
+        self.assertNotIn("coding-agent", roles)
+        self.assertEqual(
+            result["execution_control"]["budgets"]["review_fix_cycles"]["used"],
+            1,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
