@@ -1,0 +1,219 @@
+x-coferlandia-source:
+  revision: ${COFERLANDIA_SOURCE_REVISION:?COFERLANDIA_SOURCE_REVISION is required}
+  manifest: ${COFERLANDIA_MANIFEST_FILE:?COFERLANDIA_MANIFEST_FILE is required}
+
+x-worker-common: &worker-common
+  image: ${HERMES_IMAGE:?HERMES_IMAGE is required}
+  platform: ${HERMES_PLATFORM:-linux/amd64}
+  init: true
+  entrypoint: ["/opt/hermes/.venv/bin/hermes"]
+  user: "${HERMES_WORKER_UID:-10000}:${HERMES_WORKER_GID:-10000}"
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  pids_limit: ${HERMES_WORKER_PIDS:-256}
+  mem_limit: ${HERMES_WORKER_MEMORY:-4g}
+  cpus: ${HERMES_WORKER_CPUS:-2.0}
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,size=${HERMES_WORKER_TMPFS_SIZE:-512m}
+    - /tmp/hermes-runtime:rw,nosuid,nodev,noexec,size=16m,mode=0700,uid=${HERMES_WORKER_UID:-10000},gid=${HERMES_WORKER_GID:-10000}
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  environment: &worker-environment
+    HOME: /opt/worker
+    HERMES_HOME: /opt/worker
+    HERMES_WRITE_SAFE_ROOT: /workspace
+    HERMES_KANBAN_DB: /kanban/kanban.db
+    HERMES_KANBAN_BOARD: ${HERMES_BOARD:-coferlandia-dev}
+    HERMES_KANBAN_WORKSPACES_ROOT: /workspace
+    HERMES_KANBAN_DISPATCH_IN_GATEWAY: "1"
+    COFERLANDIA_SOURCE_DIR: /opt/coferlandia-source
+    XDG_CACHE_HOME: /opt/worker/.cache
+
+services:
+  bootstrap:
+    profiles: ["bootstrap"]
+    network_mode: none
+    security_opt:
+      - no-new-privileges:true
+    image: ${HERMES_IMAGE:?HERMES_IMAGE is required}
+    platform: ${HERMES_PLATFORM:-linux/amd64}
+    entrypoint: ["/bin/sh", "-eu", "-c"]
+    environment:
+      HERMES_WORKER_UID: ${HERMES_WORKER_UID:-10000}
+      HERMES_WORKER_GID: ${HERMES_WORKER_GID:-10000}
+    command:
+      - |
+        mkdir -p /state/developer/profiles/developer /state/reviewer/profiles/reviewer
+        chown -R "$HERMES_WORKER_UID:$HERMES_WORKER_GID" /state/developer /state/reviewer
+        cp /bootstrap/config.yaml /opt/data/config.yaml
+        chmod 0640 /opt/data/config.yaml
+    restart: "no"
+    volumes:
+      - supervisor-home:/opt/data:rw
+      - developer-home:/state/developer:rw
+      - reviewer-home:/state/reviewer:rw
+      - type: bind
+        source: ${HERMES_SUPERVISOR_CONFIG:?HERMES_SUPERVISOR_CONFIG is required}
+        target: /bootstrap/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+
+  supervisor:
+    image: ${HERMES_IMAGE:?HERMES_IMAGE is required}
+    platform: ${HERMES_PLATFORM:-linux/amd64}
+    command: ["gateway", "run"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - ${HERMES_SUPERVISOR_ENV_FILE:?HERMES_SUPERVISOR_ENV_FILE is required}
+    environment:
+      HERMES_UID: ${HERMES_UID:-10000}
+      HERMES_GID: ${HERMES_GID:-10000}
+      HERMES_DASHBOARD: "1"
+      HERMES_DASHBOARD_HOST: "0.0.0.0"
+      HERMES_DASHBOARD_PORT: "9119"
+      HERMES_KANBAN_DB: /kanban/kanban.db
+      HERMES_KANBAN_BOARD: ${HERMES_BOARD:-coferlandia-dev}
+      HERMES_KANBAN_WORKSPACES_ROOT: /workspace
+      HERMES_KANBAN_DISPATCH_IN_GATEWAY: "0"
+      COFERLANDIA_SOURCE_DIR: /opt/coferlandia-source
+    ports:
+      - "127.0.0.1:${HERMES_DASHBOARD_PORT:-9119}:9119"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - supervisor-home:/opt/data:rw
+      - kanban:/kanban:rw
+      - worker-skills-guard:/opt/data/skills:ro
+      - type: bind
+        source: ${HERMES_SOURCE_DIR:?HERMES_SOURCE_DIR is required}
+        target: /opt/coferlandia-source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_SKILLS_DIR:?HERMES_SKILLS_DIR is required}
+        target: /opt/coferlandia-skills
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_SUPERVISOR_WORKSPACE:?HERMES_SUPERVISOR_WORKSPACE is required}
+        target: /workspace
+        read_only: true
+        bind:
+          create_host_path: false
+
+  developer:
+    <<: *worker-common
+    profiles: ["controller"]
+    command: ["gateway", "run", "--no-supervise"]
+    environment:
+      <<: *worker-environment
+    volumes:
+      - developer-home:/opt/worker:rw
+      - kanban:/kanban:rw
+      - worker-skills-guard:/opt/worker/skills:ro
+      - worker-skills-guard:/opt/worker/profiles/developer/skills:ro
+      - type: bind
+        source: ${HERMES_DEVELOPER_ROOT_CONFIG:?HERMES_DEVELOPER_ROOT_CONFIG is required}
+        target: /opt/worker/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_DEVELOPER_PROFILE_CONFIG:?HERMES_DEVELOPER_PROFILE_CONFIG is required}
+        target: /opt/worker/profiles/developer/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_DEVELOPER_ENV_FILE:?HERMES_DEVELOPER_ENV_FILE is required}
+        target: /opt/worker/profiles/developer/.env
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_SOURCE_DIR:?HERMES_SOURCE_DIR is required}
+        target: /opt/coferlandia-source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_SKILLS_DIR:?HERMES_SKILLS_DIR is required}
+        target: /opt/coferlandia-skills
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_DEVELOPER_WORKSPACE:?HERMES_DEVELOPER_WORKSPACE is required}
+        target: /workspace
+        bind:
+          create_host_path: false
+
+  reviewer:
+    <<: *worker-common
+    profiles: ["controller"]
+    command: ["gateway", "run", "--no-supervise"]
+    environment:
+      <<: *worker-environment
+      HERMES_WRITE_SAFE_ROOT: /review-output
+    volumes:
+      - reviewer-home:/opt/worker:rw
+      - kanban:/kanban:rw
+      - worker-skills-guard:/opt/worker/skills:ro
+      - worker-skills-guard:/opt/worker/profiles/reviewer/skills:ro
+      - type: bind
+        source: ${HERMES_REVIEWER_ROOT_CONFIG:?HERMES_REVIEWER_ROOT_CONFIG is required}
+        target: /opt/worker/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_REVIEWER_PROFILE_CONFIG:?HERMES_REVIEWER_PROFILE_CONFIG is required}
+        target: /opt/worker/profiles/reviewer/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_REVIEWER_ENV_FILE:?HERMES_REVIEWER_ENV_FILE is required}
+        target: /opt/worker/profiles/reviewer/.env
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_SOURCE_DIR:?HERMES_SOURCE_DIR is required}
+        target: /opt/coferlandia-source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_SKILLS_DIR:?HERMES_SKILLS_DIR is required}
+        target: /opt/coferlandia-skills
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_REVIEWER_WORKSPACE:?HERMES_REVIEWER_WORKSPACE is required}
+        target: /workspace
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_REVIEW_OUTPUT_DIR:?HERMES_REVIEW_OUTPUT_DIR is required}
+        target: /review-output
+        bind:
+          create_host_path: false
+
+volumes:
+  supervisor-home:
+  developer-home:
+  reviewer-home:
+  kanban:
+  worker-skills-guard:

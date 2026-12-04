@@ -77,6 +77,9 @@ jobs:
       - name: Vendor distribution integrity tests
         run: python -m unittest _protocol.distribution.test_vendor_manifest
 
+      - name: Hermes Docker provisioning tests
+        run: python -m unittest integrations.hermes.docker.tests.test_runner
+
       - name: Hermes clean-room harness tests
         run: python integrations/hermes/cleanroom/test_harness.py
 
