@@ -36,7 +36,7 @@ Compose is their external process supervisor; container `restart: unless-stopped
 ## Declarative inputs
 
 Copy `instance.env.example` outside the distributed tree and fill it with installation-specific
-absolute paths. Secret env files are inputs, not distributable artifacts. The supervisor's
+absolute paths plus the exact Coferlandia Skills source SHA. `init`, `up` and `restart` materialize that exact public checkout into `HERMES_SOURCE_DIR` with native Git, resume an interrupted unborn checkout safely, then invoke the canonical `install_global_skills.py` into `HERMES_SKILLS_DIR`. Existing source checkouts at another revision, dirty checkouts, non-canonical origins and flattened-skill byte drift fail closed. Secret env files are inputs, not distributable artifacts. The supervisor's
 non-secret `config.yaml` is synchronized into its project-scoped Docker volume by the one-shot
 `bootstrap` service before gateway startup. Worker root/profile configs and profile `.env` files remain read-only bind mounts. Worker configs
 should keep `skills.project_discovery: false` and `skills.write_approval: true`; the read-only local
@@ -66,7 +66,7 @@ python integrations/hermes/docker/runner.py \
   cli profile list
 ```
 
-`init`, `up`, `restart` and `check` first ask Docker Compose to resolve the configuration and image
+`init`, `up`, `restart` and `check` first resolve the declared source revision and paths through Docker Compose's interpolation environment. Mutation-capable operations provision/verify the exact source and flattened skills before container lifecycle; `check` verifies them without mutation. They then ask Docker Compose to resolve the configuration and image
 references. Every resolved image must be a versioned `@sha256:` pin; floating `latest`, `stable`,
 `main` and `canary` tags fail closed. `init` runs only the idempotent bootstrap. `up` always runs that
 bootstrap first and then reconciles the services. `restart` deliberately uses `compose up

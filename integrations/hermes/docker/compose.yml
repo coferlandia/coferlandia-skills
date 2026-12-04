@@ -1,3 +1,6 @@
+x-coferlandia-source:
+  revision: ${COFERLANDIA_SOURCE_REVISION:?COFERLANDIA_SOURCE_REVISION is required}
+
 x-worker-common: &worker-common
   image: ${HERMES_IMAGE:?HERMES_IMAGE is required}
   platform: ${HERMES_PLATFORM:-linux/amd64}
