@@ -47,7 +47,7 @@ class HermesDockerRunnerTests(unittest.TestCase):
         (source / "_protocol" / "scripts" / "install_global_skills.py").write_text("", encoding="utf-8")
         (source / "_protocol" / "distribution" / "vendor_manifest.py").write_text("", encoding="utf-8")
         (source / ".claude-plugin" / "plugin.json").write_text(
-            json.dumps({"version": "2.32.0"}) + "\n", encoding="utf-8"
+            json.dumps({"version": "9.9.9"}) + "\n", encoding="utf-8"
         )
         skill = source / "skills" / "engineering" / "demo"
         skill.mkdir(parents=True)
