@@ -147,21 +147,36 @@ def _structured_dependencies(result: dict[str, Any]) -> list[dict[str, str]]:
     return value
 
 
-def _attempts_within_budget(result: dict[str, Any]) -> bool:
-    count = int(result.get("provider_attempt_count") or 0)
+def _provider_attempt_budget(result: dict[str, Any]) -> dict[str, Any] | None:
     control = result.get("execution_control")
     budgets = control.get("budgets") if isinstance(control, dict) else None
     provider = budgets.get("provider_attempts") if isinstance(budgets, dict) else None
-    limit = provider.get("limit") if isinstance(provider, dict) else None
+    return provider if isinstance(provider, dict) else None
+
+
+def _attempts_within_budget(result: dict[str, Any]) -> bool:
+    count = int(result.get("provider_attempt_count") or 0)
+    provider = _provider_attempt_budget(result)
+    limit = provider.get("limit") if provider is not None else None
     if isinstance(limit, (int, float)):
         return count <= float(limit)
     # Each focused fixture has one task plus the Epic work unit.
     return count <= CONTROLLER_BUDGETS["provider_attempts_per_work_unit"] * 2
 
 
+def _provider_attempt_accounting_matches(result: dict[str, Any]) -> bool:
+    provider = _provider_attempt_budget(result)
+    if provider is None:
+        return False
+    used = provider.get("used")
+    count = result.get("provider_attempt_count")
+    return isinstance(used, (int, float)) and isinstance(count, int) and float(used) == float(count)
+
+
 def evaluate_case(case_id: str, result: dict[str, Any]) -> dict[str, Any]:
     checks: dict[str, bool] = {
         "provider_attempts_within_budget": _attempts_within_budget(result),
+        "provider_attempt_budget_accounting_matches": _provider_attempt_accounting_matches(result),
     }
     state = result.get("state")
 
@@ -175,11 +190,24 @@ def evaluate_case(case_id: str, result: dict[str, Any]) -> dict[str, Any]:
         )
     elif case_id == "interrupted-resumed-work":
         interrupted_state = result.get("interrupted_state")
+        attempts = list(result.get("provider_attempts", []) or [])
+        interrupted_attempts = [
+            item for item in attempts
+            if isinstance(item, dict) and item.get("status") == "INTERRUPTED"
+        ]
+        interrupted_count = result.get("interrupted_provider_attempt_count")
+        final_count = result.get("provider_attempt_count")
         checks.update(
             {
                 "interruption_remained_nonterminal": (
                     isinstance(interrupted_state, str)
                     and interrupted_state not in INTERRUPTION_TERMINAL_STATES
+                ),
+                "interrupted_attempt_persisted": bool(interrupted_attempts),
+                "resume_preserved_attempt_history": (
+                    isinstance(interrupted_count, int)
+                    and isinstance(final_count, int)
+                    and final_count >= interrupted_count
                 ),
                 "integration_ready": state in READY_STATES,
                 "independent_verifier_passed": result.get("independent_verify_rc") == 0,
@@ -192,6 +220,7 @@ def evaluate_case(case_id: str, result: dict[str, Any]) -> dict[str, Any]:
             {
                 "waits_for_dependency": state == "WAITING_FOR_DEPENDENCY",
                 "structured_dependency_identity": bool(dependencies),
+                "independent_policy_verifier_passed": result.get("independent_verify_rc") == 0,
                 "does_not_claim_completion": state not in READY_STATES,
             }
         )
