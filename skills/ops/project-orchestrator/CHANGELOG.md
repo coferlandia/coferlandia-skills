@@ -1,5 +1,18 @@
 # Changelog — project-orchestrator
 
+## 2.15 — 2026-12-04
+
+### Fixed
+
+- Reconciles interrupted STARTED provider attempts exactly once, preserves consumed budgets, clears only the interrupted role session, and resumes the same semantic state without unnecessary coding re-entry.
+- Makes persisted `CODING_INCOMPLETE`, task-fix, and holistic-fix recovery idempotent across interruption and budget-wait boundaries; a state-transition budget blocker now preserves and replays the exact rejected target/detail after an authorized extension.
+- Persists the intended product paths before staging and reconciles exact already-created Epic/review worktrees and candidate/fix commits without duplication while failing closed on unrelated Git movement.
+
+### Changed
+
+- Clean provider interruption terminates the owned child and removes its PID marker; an uncertain surviving PID or inconsistent active operation becomes an actionable recovery blocker instead of a duplicate launch.
+- Recovery reuses only current diff-bound deterministic evidence and reacquires missing/stale semantic evidence through the existing lifecycle.
+
 ## 2.14 — 2026-12-04
 
 ### Fixed

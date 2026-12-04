@@ -80,22 +80,22 @@ TRANSITIONS: dict[str, set[str]] = {
     "CODING_REPORTED": {"COMPLETION_VERIFYING", "CODING_INCOMPLETE", "BLOCKED_BY_SPECIFICATION"},
     "CODING_INCOMPLETE": {"CODING_RUNNING", "WAITING_FOR_PROVIDER", "WAITING_FOR_DEPENDENCY", "BLOCKED_BY_NO_PROGRESS", "CANCELLED"},
     "COMPLETION_VERIFYING": {"CANDIDATE_PREPARING", "CODING_INCOMPLETE", "WAITING_FOR_PROVIDER", "BLOCKED_BY_CONFIGURATION", "BLOCKED_BY_SPECIFICATION", "TERMINAL_FAILURE"},
-    "CANDIDATE_PREPARING": {"CANDIDATE_COMMITTED", "BLOCKED_BY_NO_PROGRESS", "TERMINAL_FAILURE"},
+    "CANDIDATE_PREPARING": {"CANDIDATE_COMMITTED", "BLOCKED_BY_NO_PROGRESS", "BLOCKED_BY_GIT_STATE", "TERMINAL_FAILURE"},
     "CANDIDATE_COMMITTED": {"REVIEW_WORKTREE_CREATING", "HOLISTIC_REVIEW_WORKTREE_CREATING", "CANCELLED"},
     "REVIEW_WORKTREE_CREATING": {"REVIEW_WORKTREE_CREATED", "BLOCKED_BY_GIT_STATE"},
     "REVIEW_WORKTREE_CREATED": {"REVIEW_RUNNING", "CANCELLED"},
-    "REVIEW_RUNNING": {"REVIEW_PASSED", "FIXES_REQUIRED", "WAITING_FOR_PROVIDER", "CANCELLED", "TERMINAL_FAILURE"},
+    "REVIEW_RUNNING": {"REVIEW_PASSED", "FIXES_REQUIRED", "WAITING_FOR_PROVIDER", "BLOCKED_BY_GIT_STATE", "CANCELLED", "TERMINAL_FAILURE"},
     "FIXES_REQUIRED": {"FIXING", "CANCELLED"},
     "FIXING": {"FIX_COMMIT_PREPARING", "WAITING_FOR_PROVIDER", "BLOCKED_BY_CONFIGURATION", "BLOCKED_BY_NO_PROGRESS", "CANCELLED"},
-    "FIX_COMMIT_PREPARING": {"CANDIDATE_COMMITTED", "BLOCKED_BY_NO_PROGRESS", "TERMINAL_FAILURE"},
+    "FIX_COMMIT_PREPARING": {"CANDIDATE_COMMITTED", "BLOCKED_BY_NO_PROGRESS", "BLOCKED_BY_GIT_STATE", "TERMINAL_FAILURE"},
     "REVIEW_PASSED": {"TASK_READY_FOR_MERGE", "CANCELLED"},
     "TASK_READY_FOR_MERGE": {"TASK_SELECTED", "HOLISTIC_REVIEW_WORKTREE_CREATING", "CANCELLED"},
     "HOLISTIC_REVIEW_WORKTREE_CREATING": {"HOLISTIC_REVIEW_WORKTREE_CREATED", "BLOCKED_BY_GIT_STATE"},
     "HOLISTIC_REVIEW_WORKTREE_CREATED": {"HOLISTIC_REVIEW_RUNNING", "CANCELLED"},
-    "HOLISTIC_REVIEW_RUNNING": {"EPIC_READY_FOR_INTEGRATION", "HOLISTIC_FIXES_REQUIRED", "WAITING_FOR_PROVIDER", "CANCELLED", "TERMINAL_FAILURE"},
+    "HOLISTIC_REVIEW_RUNNING": {"EPIC_READY_FOR_INTEGRATION", "HOLISTIC_FIXES_REQUIRED", "WAITING_FOR_PROVIDER", "BLOCKED_BY_GIT_STATE", "CANCELLED", "TERMINAL_FAILURE"},
     "HOLISTIC_FIXES_REQUIRED": {"HOLISTIC_FIXING", "CANCELLED"},
     "HOLISTIC_FIXING": {"HOLISTIC_FIX_COMMIT_PREPARING", "WAITING_FOR_PROVIDER", "BLOCKED_BY_CONFIGURATION", "BLOCKED_BY_NO_PROGRESS", "CANCELLED"},
-    "HOLISTIC_FIX_COMMIT_PREPARING": {"CANDIDATE_COMMITTED", "BLOCKED_BY_NO_PROGRESS", "TERMINAL_FAILURE"},
+    "HOLISTIC_FIX_COMMIT_PREPARING": {"CANDIDATE_COMMITTED", "BLOCKED_BY_NO_PROGRESS", "BLOCKED_BY_GIT_STATE", "TERMINAL_FAILURE"},
     "EPIC_READY_FOR_INTEGRATION": {"PR_OPEN_AWAITING_MERGE_APPROVAL", "INTEGRATING", "CANCELLED", "BLOCKED_BY_BASE_MOVED"},
     "PR_OPEN_AWAITING_MERGE_APPROVAL": {"WAITING_FOR_INTEGRATION_CHECKS", "INTEGRATION_CHECKS_FAILED", "INTEGRATING", "CANCELLED", "BLOCKED_BY_BASE_MOVED"},
     "WAITING_FOR_INTEGRATION_CHECKS": {"WAITING_FOR_INTEGRATION_CHECKS", "INTEGRATION_CHECKS_FAILED", "INTEGRATING", "CANCELLED", "BLOCKED_BY_BASE_MOVED", "BLOCKED_BY_AUTHENTICATION"},
@@ -400,6 +400,55 @@ class RunStore:
         atomic_json(self.state_file, value)
         return value
 
+    def reconcile_interrupted_provider_attempt(self, operation_id: str) -> dict[str, Any]:
+        value = self.load()
+        records = value.setdefault("provider_attempts", [])
+        record = next((item for item in records if item.get("operation_id") == operation_id), None)
+        if record is None:
+            raise ValidationError(f"provider operation not found: {operation_id}")
+        if record.get("status") == "INTERRUPTED":
+            return value
+        if record.get("status") != "STARTED":
+            raise ValidationError(
+                f"provider operation cannot be reconciled as interrupted from status: {record.get('status')}"
+            )
+
+        control = value.get("execution_control")
+        active = control.get("active_operation") if isinstance(control, dict) else None
+        if not isinstance(active, dict) or active.get("operation_id") != operation_id:
+            raise ValidationError(
+                f"active provider operation does not match interrupted attempt: {operation_id}"
+            )
+
+        at = utcnow()
+        record.update(
+            {
+                "status": "INTERRUPTED",
+                "classification": "INTERRUPTED",
+                "finished_at": at,
+                "elapsed_seconds": None,
+            }
+        )
+        control["active_operation"] = None
+        value["updated_at"] = at
+        value.setdefault("events", []).append(
+            {
+                "at": at,
+                "type": "OPERATION_INTERRUPTED",
+                "detail": {
+                    "operation_id": operation_id,
+                    "work_item_id": record.get("work_item_id"),
+                    "role": record.get("role"),
+                    "provider": record.get("provider"),
+                    "model": record.get("model"),
+                    "elapsed_seconds": None,
+                    "usage": "unknown",
+                },
+            }
+        )
+        atomic_json(self.state_file, value)
+        return value
+
     def extend_budget(self, name: str, amount: float, *, authority: str) -> dict[str, Any]:
         if amount <= 0:
             raise ValidationError("budget extension must be positive")
@@ -431,6 +480,31 @@ class RunStore:
         resume_state = str(blocker.get("resume_state") or "")
         if resume_state not in STATES or resume_state in TERMINAL or resume_state == "WAITING_FOR_BUDGET":
             raise ValidationError(f"invalid budget resume state: {resume_state}")
+        pending_target = None
+        pending_detail = None
+        blocker_detail = blocker.get("detail")
+        if name == "state_transitions" and isinstance(blocker_detail, dict):
+            requested_target = blocker_detail.get("requested_target")
+            if isinstance(requested_target, str) and requested_target:
+                pending_target = requested_target
+                requested_detail = blocker_detail.get("requested_detail")
+                pending_detail = requested_detail if isinstance(requested_detail, dict) else None
+        if pending_target is not None:
+            pending = {
+                "source_state": resume_state,
+                "target_state": pending_target,
+                "detail": pending_detail or {},
+            }
+            existing = control.get("pending_transition")
+            if isinstance(existing, dict):
+                existing_identity = {
+                    "source_state": existing.get("source_state"),
+                    "target_state": existing.get("target_state"),
+                    "detail": existing.get("detail") if isinstance(existing.get("detail"), dict) else {},
+                }
+                if existing_identity != pending:
+                    raise ValidationError("pending transition identity conflicts with budget extension")
+            control["pending_transition"] = pending
         control["budget_blocker"] = None
         value["state"] = resume_state
         value["updated_at"] = at
@@ -444,7 +518,41 @@ class RunStore:
             }
         )
         atomic_json(self.state_file, value)
+        if pending_target is not None:
+            return self.replay_pending_transition()
         return value
+
+    def replay_pending_transition(self) -> dict[str, Any]:
+        value = self.load()
+        control = value.get("execution_control")
+        pending = control.get("pending_transition") if isinstance(control, dict) else None
+        if not isinstance(pending, dict):
+            return value
+
+        source = str(pending.get("source_state") or "")
+        target = str(pending.get("target_state") or "")
+        detail = pending.get("detail")
+        if source not in STATES or target not in STATES or not isinstance(detail, dict):
+            raise ValidationError("pending transition is malformed")
+
+        current = str(value.get("state") or "")
+        if current == target:
+            control["pending_transition"] = None
+            atomic_json(self.state_file, value)
+            return value
+        if current != source:
+            raise ValidationError(
+                f"pending transition state mismatch: expected {source} or {target}, got {current}"
+            )
+
+        result = self.transition(target, detail)
+        if result.get("state") == "WAITING_FOR_BUDGET":
+            return result
+        result_control = result.get("execution_control")
+        if isinstance(result_control, dict):
+            result_control["pending_transition"] = None
+        atomic_json(self.state_file, result)
+        return result
 
     def fail_unhandled_state(self, state_name: str) -> dict[str, Any]:
         value = self.load()
@@ -468,13 +576,22 @@ class RunStore:
         atomic_json(self.state_file, value)
         return value
 
-    def transition(self, target: str, detail: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _transition(
+        self,
+        target: str,
+        detail: dict[str, Any] | None = None,
+        *,
+        updates: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         if target not in STATES:
             raise ValidationError(f"unknown state: {target}")
         value = self.load()
         current = value["state"]
         if current != target and target not in TRANSITIONS.get(current, set()) and not (target == "CANCELLED" and current not in TERMINAL):
             raise ValidationError(f"invalid state transition: {current} -> {target}")
+
+        if updates:
+            value.update(updates)
 
         transition_budget = self._budget(value, "state_transitions")
         if (
@@ -487,7 +604,10 @@ class RunStore:
                 value,
                 "state_transitions",
                 resume_state=current,
-                detail={"requested_target": target},
+                detail={
+                    "requested_target": target,
+                    "requested_detail": detail or {},
+                },
             )
 
         value["state"] = target
@@ -497,6 +617,18 @@ class RunStore:
         value.setdefault("events", []).append({"at": value["updated_at"], "from": current, "to": target, "detail": detail or {}})
         atomic_json(self.state_file, value)
         return value
+
+    def transition(self, target: str, detail: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._transition(target, detail)
+
+    def transition_with_updates(
+        self,
+        target: str,
+        detail: dict[str, Any] | None = None,
+        *,
+        updates: dict[str, Any],
+    ) -> dict[str, Any]:
+        return self._transition(target, detail, updates=updates)
 
 
 class RunLock:

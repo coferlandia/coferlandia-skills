@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .contracts import DependencyError, OrchestratorError, ValidationError, validate_json_schema
+from .contracts import DependencyError, OrchestratorError, UnsafeOperation, ValidationError, validate_json_schema
 from .external_recommendations import dedupe_external_recommendations
 from .git_service import GitService
 from .integration_gates import validate_integration_config
@@ -20,7 +20,7 @@ from .providers import ProcessRequest, extract_agent_result, extract_provider_us
 from .state import ExecutionBudgetExceeded, RunStore, TERMINAL, atomic_json
 from .work_items import direct_plan_manifest, load_manifest, next_ready_task, record_commit, requirements_for_task, task_by_id
 
-PROJECT_ORCHESTRATOR_SKILL_VERSION = "2.13"
+PROJECT_ORCHESTRATOR_SKILL_VERSION = "2.15"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "version": 2,
@@ -235,11 +235,13 @@ _NEXT_OPERATION = {
 
 _EXECUTION_LOOP_STATES = {
     "WAITING_FOR_PROVIDER",
+    "EPIC_WORKTREE_CREATING",
     "EPIC_WORKTREE_CREATED",
     "TASK_READY_FOR_MERGE",
     "TASK_SELECTED",
     "CODING_RUNNING",
     "CODING_REPORTED",
+    "CODING_INCOMPLETE",
     "COMPLETION_VERIFYING",
     "CANDIDATE_PREPARING",
     "FIX_COMMIT_PREPARING",
@@ -248,11 +250,13 @@ _EXECUTION_LOOP_STATES = {
     "REVIEW_WORKTREE_CREATED",
     "REVIEW_RUNNING",
     "FIXES_REQUIRED",
+    "FIXING",
     "REVIEW_PASSED",
     "HOLISTIC_REVIEW_WORKTREE_CREATING",
     "HOLISTIC_REVIEW_WORKTREE_CREATED",
     "HOLISTIC_REVIEW_RUNNING",
     "HOLISTIC_FIXES_REQUIRED",
+    "HOLISTIC_FIXING",
     "HOLISTIC_FIX_COMMIT_PREPARING",
 }
 
@@ -271,6 +275,8 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
     attempts = [item for item in state.get("provider_attempts", []) if isinstance(item, dict)]
     last_attempt = attempts[-1] if attempts else None
     blocker = control.get("budget_blocker")
+    if blocker is None and isinstance(state.get("recovery_blocker"), dict):
+        blocker = state.get("recovery_blocker")
     if blocker is None and state.get("state") == "WAITING_FOR_DEPENDENCY":
         blocker = state.get("dependency_wait")
     if blocker is None and (
@@ -329,8 +335,12 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
         "epic_issue": source.get("epic_issue"),
         "current_task": current_task_id,
         "current_task_issue": current_task.get("issue") if current_task else None,
-        "next_operation": _NEXT_OPERATION.get(str(state.get("state"))) or (
-            "none" if state.get("state") in TERMINAL else "safe-stop-unhandled-state"
+        "next_operation": (
+            "resolve-active-provider-process"
+            if isinstance(state.get("recovery_blocker"), dict)
+            else _NEXT_OPERATION.get(str(state.get("state"))) or (
+                "none" if state.get("state") in TERMINAL else "safe-stop-unhandled-state"
+            )
         ),
         "controller": state.get("controller"),
         "config_fingerprint": state.get("config_fingerprint"),
@@ -431,7 +441,25 @@ def _epic_slug(manifest: dict[str, Any]) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", raw.lower()).strip("-") or "epic"
 
 
-def _worktree_assignment(repo: Path, config: dict[str, Any], run_id: str, manifest: dict[str, Any], base: str) -> dict[str, str]:
+def _contract_projection_hashes(repo: Path, manifest: dict[str, Any]) -> dict[str, str]:
+    projections: dict[str, str] = {}
+    for node in [manifest.get("epic", {}), *manifest.get("tasks", [])]:
+        raw = node.get("path")
+        if not raw:
+            continue
+        source = Path(raw)
+        source = source if source.is_absolute() else repo / source
+        if not source.is_file():
+            continue
+        try:
+            relative = source.resolve().relative_to(repo.resolve())
+        except ValueError:
+            continue
+        projections[str(relative).replace("\\", "/")] = hashlib.sha256(source.read_bytes()).hexdigest()
+    return dict(sorted(projections.items()))
+
+
+def _worktree_assignment(repo: Path, config: dict[str, Any], run_id: str, manifest: dict[str, Any], base: str) -> dict[str, Any]:
     root = (repo / config["git"]["worktree_root"]).resolve()
     branch = f"{config['git']['branch_prefix']}/{run_id}/{_epic_slug(manifest)}"
     path = root / repo.name / run_id / "implementation"
@@ -440,10 +468,16 @@ def _worktree_assignment(repo: Path, config: dict[str, Any], run_id: str, manife
         "implementation_worktree": str(path),
         "review_pattern": str(path.parent / "review-<kind>-<cycle>-<short-sha>"),
         "base_commit": base,
+        "contract_projection_hashes": _contract_projection_hashes(repo, manifest),
     }
 
 
-def _copy_contracts_to_worktree(repo: Path, worktree: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+def _copy_contracts_to_worktree(
+    repo: Path,
+    worktree: Path,
+    manifest: dict[str, Any],
+    projection_hashes: dict[str, str] | None = None,
+) -> dict[str, Any]:
     copied = json.loads(json.dumps(manifest))
     for node in [copied.get("epic", {}), *copied.get("tasks", [])]:
         raw = node.get("path")
@@ -457,10 +491,18 @@ def _copy_contracts_to_worktree(repo: Path, worktree: Path, manifest: dict[str, 
             relative = source.resolve().relative_to(repo.resolve())
         except ValueError:
             continue
+        relative_text = str(relative).replace("\\", "/")
+        if projection_hashes is not None:
+            expected_hash = projection_hashes.get(relative_text)
+            actual_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+            if not expected_hash or actual_hash != expected_hash:
+                raise UnsafeOperation(
+                    f"contract projection source changed across recovery boundary: {relative_text}"
+                )
         target = worktree / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
-        node["path"] = str(relative).replace("\\", "/")
+        node["path"] = relative_text
     manifest_path = worktree / ".agent" / "work-items" / _epic_slug(copied) / "manifest.json"
     if copied.get("source", {}).get("kind") == "github":
         manifest_path = worktree / ".agent" / "work-items" / f"epic-{copied['source']['epic_issue']}" / "manifest.json"
@@ -524,20 +566,11 @@ def prepare_run(
     atomic_json(store.root / "execution-manifest.json", manifest)
     store.transition("CONFIG_VALIDATED")
     store.transition("CONTRACT_RESOLVED")
-    store.transition("EPIC_WORKTREE_CREATING", assignment)
-    git.ensure_branch(assignment["branch"], base)
-    implementation = Path(assignment["implementation_worktree"])
-    git.add_worktree(implementation, assignment["branch"])
     value = store.load()
-    value["manifest"] = _copy_contracts_to_worktree(repo, implementation, manifest)
-    value["resources"] = {
-        "implementation_worktree": str(implementation),
-        "epic_branch": assignment["branch"],
-        "epic_base_commit": base,
-    }
-    value["cleanup_ownership"] = [{"kind": "worktree", "path": str(implementation), "scope": "epic"}]
+    value["worktree_assignment"] = assignment
     atomic_json(store.state_file, value)
-    store.transition("EPIC_WORKTREE_CREATED", assignment)
+    value = store.transition("EPIC_WORKTREE_CREATING", assignment)
+    _complete_epic_worktree_creation(store, value, repo)
     _write_reports(store, store.load())
     return result
 
@@ -593,11 +626,11 @@ def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
     }
 
     incident_states = set(TERMINAL) - {"PROJECT_COMPLETED"}
-    incident_active = state.get("state") in incident_states or state.get("state") in {
-        "WAITING_FOR_PROVIDER",
-        "WAITING_FOR_DEPENDENCY",
-        "WAITING_FOR_BUDGET",
-    }
+    incident_active = (
+        state.get("state") in incident_states
+        or state.get("state") in {"WAITING_FOR_PROVIDER", "WAITING_FOR_DEPENDENCY", "WAITING_FOR_BUDGET"}
+        or isinstance(state.get("recovery_blocker"), dict)
+    )
     incident_path = store.root / "INCIDENT.md"
     if incident_active:
         recent_transitions = [
@@ -615,6 +648,11 @@ def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
             recovery = f"resume {state['run_id']} --extend-budget {blocked_budget}=<positive amount>"
         elif state.get("state") == "WAITING_FOR_DEPENDENCY":
             recovery = f"resume {state['run_id']} after the external dependency changes"
+        elif isinstance(state.get("recovery_blocker"), dict):
+            recovery = (
+                "verify the recorded provider process is no longer active, resolve/remove only the owned PID marker, "
+                f"then resume {state['run_id']}; automatic duplicate launch is disabled"
+            )
         files["INCIDENT.md"] = (
             f"# Incident — {state['run_id']}\n\n"
             "## Deterministic facts\n\n"
@@ -926,6 +964,68 @@ def _attempt_dir(store: RunStore, work_item_id: str, role: str, number: int) -> 
     path = store.root / "work-items" / work_item_id / "attempts" / f"{role}-{number:03d}"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def _provider_attempt_dir(store: RunStore, attempt: dict[str, Any]) -> Path:
+    return (
+        store.root
+        / "work-items"
+        / str(attempt.get("work_item_id") or "unknown")
+        / "attempts"
+        / f"{attempt.get('role')}-{int(attempt.get('attempt') or 0):03d}"
+    )
+
+
+def _recover_interrupted_provider_operation(store: RunStore, state: dict[str, Any]) -> dict[str, Any]:
+    control = state.get("execution_control")
+    active = control.get("active_operation") if isinstance(control, dict) else None
+    if not isinstance(active, dict):
+        state.pop("recovery_blocker", None)
+        return state
+
+    operation_id = str(active.get("operation_id") or "")
+    attempt = next(
+        (
+            item
+            for item in state.get("provider_attempts", [])
+            if isinstance(item, dict) and item.get("operation_id") == operation_id
+        ),
+        None,
+    )
+    if not operation_id or not isinstance(attempt, dict) or attempt.get("status") != "STARTED":
+        state["recovery_blocker"] = {
+            "reason_code": "ACTIVE_PROVIDER_OPERATION_INCONSISTENT",
+            "operation_id": operation_id or None,
+            "detail": "active operation has no matching STARTED provider attempt",
+        }
+        atomic_json(store.state_file, state)
+        return state
+
+    pid_path = _provider_attempt_dir(store, attempt) / "process.pid"
+    if pid_path.exists():
+        raw_pid = pid_path.read_text(encoding="utf-8").strip()
+        try:
+            pid = int(raw_pid)
+        except ValueError:
+            pid = None
+        state["recovery_blocker"] = {
+            "reason_code": "ACTIVE_PROVIDER_PROCESS_UNCERTAIN",
+            "operation_id": operation_id,
+            "pid": pid,
+            "pid_path": str(pid_path),
+            "resume_state": active.get("resume_state") or state.get("state"),
+            "detail": "provider ownership cannot be proven safe for automatic restart while the PID marker exists",
+        }
+        atomic_json(store.state_file, state)
+        return state
+
+    recovered = store.reconcile_interrupted_provider_attempt(operation_id)
+    role = str(attempt.get("role") or "")
+    if role:
+        recovered.setdefault("sessions", {}).pop(role, None)
+    recovered.pop("recovery_blocker", None)
+    atomic_json(store.state_file, recovered)
+    return recovered
 
 
 def _role_candidates(config: dict[str, Any], role: str, provider_override: str | None = None, model_override: str | None = None) -> list[dict[str, Any]]:
@@ -1335,6 +1435,206 @@ def _review_worktree_path(implementation: Path, kind: str, cycle: int, sha: str)
     return implementation.parent / f"review-{kind}-{cycle}-{sha[:8]}"
 
 
+def _ensure_branch_worktree(
+    git: GitService,
+    path: Path,
+    branch: str,
+    base: str,
+    contract_projection_hashes: dict[str, str] | None = None,
+) -> Path:
+    git.ensure_branch(branch, base)
+    branch_head = git.head(branch)
+    if branch_head != base:
+        raise UnsafeOperation(
+            "managed implementation branch advanced across the worktree-creation recovery boundary"
+        )
+    if not path.exists():
+        git.add_worktree(path, branch)
+        return path
+
+    current_branch = git.current_branch(path)
+    current_head = git.head("HEAD", cwd=path)
+    if current_branch != branch or current_head != branch_head:
+        raise UnsafeOperation(
+            "existing implementation worktree does not match the expected managed branch/head"
+        )
+    product_changes = git.product_change_paths(path, include_work_items=False)
+    expected_projections = contract_projection_hashes or {}
+    for relative in product_changes:
+        expected_hash = expected_projections.get(relative.replace("\\", "/"))
+        if expected_hash is None:
+            raise UnsafeOperation(
+                "existing implementation worktree contains unexpected product drift across the creation recovery boundary"
+            )
+        target = path / relative
+        actual_hash = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else None
+        if actual_hash != expected_hash:
+            raise UnsafeOperation(
+                "existing implementation worktree contains changed contract projection content across the creation recovery boundary"
+            )
+    return path
+
+
+def _ensure_review_worktree(git: GitService, path: Path, commit: str) -> Path:
+    if not path.exists():
+        git.add_review_worktree(path, commit)
+        return path
+
+    current_branch = git.current_branch(path)
+    current_head = git.head("HEAD", cwd=path)
+    if current_branch or current_head != commit or not git.clean(path):
+        raise UnsafeOperation(
+            "existing review worktree does not match the expected clean detached candidate"
+        )
+    return path
+
+
+def _epic_worktree_assignment(state: dict[str, Any]) -> dict[str, Any]:
+    assignment = state.get("worktree_assignment")
+    if isinstance(assignment, dict):
+        return assignment
+    for event in reversed(state.get("events", [])):
+        if isinstance(event, dict) and event.get("to") == "EPIC_WORKTREE_CREATING":
+            detail = event.get("detail")
+            if isinstance(detail, dict):
+                return detail
+    raise UnsafeOperation("epic worktree creation has no persisted assignment")
+
+
+def _complete_epic_worktree_creation(
+    store: RunStore,
+    state: dict[str, Any],
+    repo: Path,
+) -> dict[str, Any]:
+    git = GitService(repo)
+    assignment = _epic_worktree_assignment(state)
+    branch = str(assignment.get("branch") or "")
+    raw_path = str(assignment.get("implementation_worktree") or "")
+    if not branch or not raw_path:
+        raise UnsafeOperation("epic worktree assignment is incomplete")
+    implementation = Path(raw_path)
+    raw_projections = assignment.get("contract_projection_hashes")
+    projections = raw_projections if isinstance(raw_projections, dict) else {}
+    _ensure_branch_worktree(
+        git,
+        implementation,
+        branch,
+        state["base_commit"],
+        projections,
+    )
+
+    state["manifest"] = _copy_contracts_to_worktree(
+        repo,
+        implementation,
+        state["manifest"],
+        projections,
+    )
+    state["resources"] = {
+        **state.get("resources", {}),
+        "implementation_worktree": str(implementation),
+        "epic_branch": branch,
+        "epic_base_commit": state["base_commit"],
+    }
+    owned = state.setdefault("cleanup_ownership", [])
+    marker = {"kind": "worktree", "path": str(implementation), "scope": "epic"}
+    if marker not in owned:
+        owned.append(marker)
+    state["worktree_assignment"] = assignment
+    atomic_json(store.state_file, state)
+    return store.transition("EPIC_WORKTREE_CREATED", assignment)
+
+
+def _commit_with_recovery(
+    store: RunStore,
+    state: dict[str, Any],
+    git: GitService,
+    worktree: Path,
+    *,
+    message: str,
+    operation_kind: str,
+    include_work_items: bool,
+) -> str | None:
+    recovery = state.get("commit_recovery")
+    if recovery is None:
+        recovery = {
+            "operation_kind": operation_kind,
+            "pre_head": git.head("HEAD", cwd=worktree),
+            "message": message,
+            "include_work_items": include_work_items,
+            "worktree": str(worktree),
+            "reconciled_sha": None,
+        }
+        state["commit_recovery"] = recovery
+        atomic_json(store.state_file, state)
+    elif not isinstance(recovery, dict):
+        raise UnsafeOperation("commit recovery state is malformed")
+
+    expected = {
+        "operation_kind": operation_kind,
+        "message": message,
+        "include_work_items": include_work_items,
+        "worktree": str(worktree),
+    }
+    for key, value in expected.items():
+        if recovery.get(key) != value:
+            raise UnsafeOperation(f"commit recovery identity mismatch for {key}")
+
+    pre_head = str(recovery.get("pre_head") or "")
+    if not pre_head:
+        raise UnsafeOperation("commit recovery is missing pre-commit HEAD")
+    current_head = git.head("HEAD", cwd=worktree)
+
+    if current_head == pre_head:
+        selected = recovery.get("selected_paths")
+        if selected is None:
+            selected = git.product_change_paths(worktree, include_work_items=include_work_items)
+            if not selected:
+                return None
+            recovery["selected_paths"] = selected
+            atomic_json(store.state_file, state)
+        if (
+            not isinstance(selected, list)
+            or not selected
+            or not all(isinstance(path, str) and path for path in selected)
+        ):
+            raise UnsafeOperation("commit recovery has invalid selected paths")
+        git.stage_paths(worktree, selected)
+        staged = git.staged_paths(worktree)
+        if staged != sorted(selected):
+            raise UnsafeOperation(
+                "staged paths do not match the persisted commit recovery selection"
+            )
+        expected_tree = git.index_tree(worktree)
+        recorded_tree = recovery.get("expected_tree")
+        if recorded_tree is not None and recorded_tree != expected_tree:
+            raise UnsafeOperation("commit recovery tree identity changed before commit")
+        recovery["expected_tree"] = expected_tree
+        atomic_json(store.state_file, state)
+        current_head = git.commit(message, worktree)
+    else:
+        if not git.clean(worktree):
+            raise UnsafeOperation(
+                "worktree HEAD advanced across commit boundary but the worktree is not clean"
+            )
+        parent = git.head("HEAD^", cwd=worktree)
+        actual_message = git.run("log", "-1", "--format=%B", cwd=worktree).strip()
+        expected_tree = str(recovery.get("expected_tree") or "")
+        actual_tree = git.commit_tree(current_head, worktree)
+        if (
+            parent != pre_head
+            or actual_message != message.strip()
+            or not expected_tree
+            or actual_tree != expected_tree
+        ):
+            raise UnsafeOperation(
+                "worktree HEAD advanced by an unrelated commit across the recovery boundary"
+            )
+
+    recovery["reconciled_sha"] = current_head
+    atomic_json(store.state_file, state)
+    return current_head
+
+
 def _wait_for_provider(store: RunStore, state: dict[str, Any], config: dict[str, Any], resume_state: str, exc: Exception) -> dict[str, Any]:
     try:
         state = store.consume_budget(
@@ -1360,6 +1660,31 @@ def _remove_review(git: GitService, state: dict[str, Any], config: dict[str, Any
             git.remove_worktree(path)
 
 
+def _coding_incomplete_event(state: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    for index in range(len(state.get("events", [])) - 1, -1, -1):
+        event = state["events"][index]
+        if (
+            isinstance(event, dict)
+            and event.get("to") == "CODING_INCOMPLETE"
+            and "type" not in event
+        ):
+            detail = event.get("detail")
+            return index, detail if isinstance(detail, dict) else {}
+    raise ValidationError("CODING_INCOMPLETE has no persisted source event")
+
+
+def _resume_applied_coding_incomplete(
+    store: RunStore,
+    state: dict[str, Any],
+    application: dict[str, Any],
+) -> dict[str, Any]:
+    target = str(application.get("target") or "")
+    if target not in {"CODING_RUNNING", "WAITING_FOR_DEPENDENCY", "BLOCKED_BY_NO_PROGRESS"}:
+        raise ValidationError(f"invalid persisted coding-incomplete target: {target}")
+    detail = application.get("transition_detail")
+    return store.transition(target, detail if isinstance(detail, dict) else None)
+
+
 def _retry_coding(
     store: RunStore,
     state: dict[str, Any],
@@ -1367,9 +1692,16 @@ def _retry_coding(
     detail: dict[str, Any],
     worktree: Path | None = None,
 ) -> dict[str, Any]:
-    state = store.transition("CODING_INCOMPLETE", detail)
-    if state["state"] == "WAITING_FOR_BUDGET":
-        return state
+    if state.get("state") != "CODING_INCOMPLETE":
+        state = store.transition("CODING_INCOMPLETE", detail)
+        if state["state"] == "WAITING_FOR_BUDGET":
+            return state
+
+    event_index, persisted_detail = _coding_incomplete_event(state)
+    detail = persisted_detail
+    application = state.get("coding_incomplete_application")
+    if isinstance(application, dict) and application.get("event_index") == event_index:
+        return _resume_applied_coding_incomplete(store, state, application)
 
     dependencies = _required_dependency_identities(detail)
     if dependencies:
@@ -1383,20 +1715,28 @@ def _retry_coding(
             "work_item_id": state.get("current_task_id"),
             "observed_at": now(),
         }
+        transition_detail = {
+            "reason_code": "REQUIRED_DEPENDENCY_UNAVAILABLE",
+            "dependencies": dependencies,
+            "remaining_work": wait["remaining_work"],
+        }
         state["dependency_wait"] = wait
+        state["coding_incomplete_application"] = {
+            "event_index": event_index,
+            "target": "WAITING_FOR_DEPENDENCY",
+            "transition_detail": transition_detail,
+        }
         atomic_json(store.state_file, state)
-        return store.transition(
-            "WAITING_FOR_DEPENDENCY",
-            {
-                "reason_code": "REQUIRED_DEPENDENCY_UNAVAILABLE",
-                "dependencies": dependencies,
-                "remaining_work": wait["remaining_work"],
-            },
-        )
+        return store.transition("WAITING_FOR_DEPENDENCY", transition_detail)
 
-    implementation = worktree or Path(state.get("resources", {}).get("implementation_worktree") or "")
-    if not str(implementation):
+    raw_implementation = (
+        str(worktree)
+        if worktree is not None
+        else str(state.get("resources", {}).get("implementation_worktree") or "")
+    )
+    if not raw_implementation:
         raise ValidationError("coding progress checkpoint requires an implementation worktree")
+    implementation = worktree or Path(raw_implementation)
     checkpoint = _coding_progress_checkpoint(state, implementation, detail)
     history = state.setdefault("coding_progress_checkpoints", [])
     repeated = any(
@@ -1408,23 +1748,34 @@ def _retry_coding(
     )
     history.append(checkpoint["hash"])
     state["last_coding_progress_checkpoint"] = checkpoint
-    atomic_json(store.state_file, state)
     if state["coding_no_progress_cycles"] >= config["loops"].get("max_no_progress_cycles", 3):
-        return store.transition(
-            "BLOCKED_BY_NO_PROGRESS",
-            {
-                "checkpoint": checkpoint,
-                "cycles": state["coding_no_progress_cycles"],
-            },
-        )
-    return store.transition("CODING_RUNNING")
+        target = "BLOCKED_BY_NO_PROGRESS"
+        transition_detail = {
+            "checkpoint": checkpoint,
+            "cycles": state["coding_no_progress_cycles"],
+        }
+    else:
+        target = "CODING_RUNNING"
+        transition_detail = {}
+    state["coding_incomplete_application"] = {
+        "event_index": event_index,
+        "target": target,
+        "transition_detail": transition_detail,
+    }
+    atomic_json(store.state_file, state)
+    return store.transition(target, transition_detail or None)
 
 
 def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, Any]:
     git = GitService(repo)
     store = RunStore(git.common_dir(), run_id)
     with store.lock():
-        state = store.load()
+        state = _recover_interrupted_provider_operation(store, store.load())
+        state = store.replay_pending_transition()
+        if isinstance(state.get("recovery_blocker"), dict):
+            _write_reports(store, state)
+            state["state_path"] = str(store.root)
+            return state
         while state["state"] not in TERMINAL and state["state"] not in {"EPIC_READY_FOR_INTEGRATION", "PR_OPEN_AWAITING_MERGE_APPROVAL", "WAITING_FOR_BUDGET", "WAITING_FOR_DEPENDENCY"}:
             if state["state"] not in _EXECUTION_LOOP_STATES:
                 state = store.fail_unhandled_state(state["state"])
@@ -1432,6 +1783,13 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 break
             if state["state"] == "WAITING_FOR_PROVIDER":
                 state = store.transition(state.get("resume_state", "CODING_RUNNING"))
+
+            if state["state"] == "EPIC_WORKTREE_CREATING":
+                try:
+                    state = _complete_epic_worktree_creation(store, state, repo)
+                except OrchestratorError as exc:
+                    state = store.transition("BLOCKED_BY_GIT_STATE", {"reason": "epic worktree recovery failed", "error": str(exc)})
+                    break
 
             if state["state"] in {"EPIC_WORKTREE_CREATED", "TASK_READY_FOR_MERGE"}:
                 if state["state"] == "TASK_READY_FOR_MERGE":
@@ -1478,7 +1836,40 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     continue
 
             if state["state"] == "CODING_REPORTED":
+                reported = None
+                for event in reversed(state.get("events", [])):
+                    if (
+                        isinstance(event, dict)
+                        and event.get("to") == "CODING_REPORTED"
+                        and "type" not in event
+                    ):
+                        detail = event.get("detail")
+                        reported = detail if isinstance(detail, dict) else {}
+                        break
+                if reported is None:
+                    state = store.fail_unhandled_state("CODING_REPORTED")
+                    _write_reports(store, state)
+                    break
+                if reported.get("status") != "completed":
+                    worktree = Path(state["resources"]["implementation_worktree"])
+                    state = _retry_coding(store, state, config, reported, worktree)
+                    if state["state"] in TERMINAL or state["state"] in {"WAITING_FOR_BUDGET", "WAITING_FOR_DEPENDENCY"}:
+                        break
+                    continue
                 state = store.transition("COMPLETION_VERIFYING")
+
+            if state["state"] == "CODING_INCOMPLETE":
+                try:
+                    _, detail = _coding_incomplete_event(state)
+                    worktree = Path(state["resources"]["implementation_worktree"])
+                except (ValidationError, KeyError):
+                    state = store.fail_unhandled_state("CODING_INCOMPLETE")
+                    _write_reports(store, state)
+                    break
+                state = _retry_coding(store, state, config, detail, worktree)
+                if state["state"] in TERMINAL or state["state"] in {"WAITING_FOR_BUDGET", "WAITING_FOR_DEPENDENCY"}:
+                    break
+                continue
 
             if state["state"] == "COMPLETION_VERIFYING":
                 task = task_by_id(state["manifest"], state["current_task_id"])
@@ -1518,20 +1909,39 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
             if state["state"] in {"CANDIDATE_PREPARING", "FIX_COMMIT_PREPARING"}:
                 task = task_by_id(state["manifest"], state["current_task_id"])
                 worktree = Path(state["resources"]["implementation_worktree"])
-                selected = git.stage_product_changes(worktree, include_work_items=state["manifest"].get("source", {}).get("kind") == "local")
-                if not selected:
-                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "no implementation changes to commit", "task": task["id"]})
-                    break
                 reviews = state.setdefault("task_reviews", {}).setdefault(task["id"], [])
                 kind = "review-fix" if state["state"] == "FIX_COMMIT_PREPARING" else "candidate"
                 review_round = len(reviews) if kind == "review-fix" else None
-                sha = git.commit(_commit_message(state["manifest"], task, kind=kind, review_round=review_round), worktree)
+                message = _commit_message(state["manifest"], task, kind=kind, review_round=review_round)
+                try:
+                    sha = _commit_with_recovery(
+                        store,
+                        state,
+                        git,
+                        worktree,
+                        message=message,
+                        operation_kind=kind,
+                        include_work_items=state["manifest"].get("source", {}).get("kind") == "local",
+                    )
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "candidate commit recovery failed", "error": str(exc), "kind": kind},
+                    )
+                    break
+                if not sha:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "no implementation changes to commit", "task": task["id"]})
+                    break
                 record_commit(task, sha, kind, review_round)
                 state["candidate_commit"] = sha
                 atomic_json(store.state_file, state)
                 state = store.transition("CANDIDATE_COMMITTED", {"task": task["id"], "candidate": sha, "kind": kind})
+                if state["state"] == "WAITING_FOR_BUDGET":
+                    break
 
             if state["state"] == "CANDIDATE_COMMITTED":
+                if state.pop("commit_recovery", None) is not None:
+                    atomic_json(store.state_file, state)
                 if state.get("holistic_fix_pending"):
                     state["holistic_fix_pending"] = False
                     atomic_json(store.state_file, state)
@@ -1545,7 +1955,14 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 sha = git.head(state["resources"]["epic_branch"])
                 cycle = len(state.setdefault("task_reviews", {}).setdefault(task["id"], [])) + 1
                 review = _review_worktree_path(worktree, "task", cycle, sha)
-                git.add_review_worktree(review, sha)
+                try:
+                    _ensure_review_worktree(git, review, sha)
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "task review worktree recovery failed", "error": str(exc), "candidate": sha},
+                    )
+                    break
                 state["resources"]["review_worktree"] = str(review)
                 state["candidate_commit"] = sha
                 atomic_json(store.state_file, state)
@@ -1559,6 +1976,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 sha = state["candidate_commit"]
                 review = Path(state["resources"]["review_worktree"])
                 try:
+                    _ensure_review_worktree(git, review, sha)
                     result = _invoke(store, state, config, task, "code-reviewer", review, _contract_prompt(state, task, "code-reviewer", review, sha), sha)
                 except ExecutionBudgetExceeded:
                     state = store.load()
@@ -1568,6 +1986,12 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     break
                 except ValidationError as exc:
                     state = store.transition("TERMINAL_FAILURE", {"reason": "invalid code-reviewer result", "error": str(exc)})
+                    break
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "task review worktree changed during recovery", "error": str(exc), "candidate": sha},
+                    )
                     break
                 if result.get("status") == "approved":
                     implementation = Path(state["resources"]["implementation_worktree"])
@@ -1589,8 +2013,6 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
 
             if state["state"] == "FIXES_REQUIRED":
                 task = task_by_id(state["manifest"], state["current_task_id"])
-                worktree = Path(state["resources"]["implementation_worktree"])
-                findings = state["task_reviews"][task["id"]][-1].get("findings", [])
                 try:
                     state = store.consume_budget(
                         "review_fix_cycles",
@@ -1605,6 +2027,11 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 state = store.transition("FIXING")
                 if state["state"] == "WAITING_FOR_BUDGET":
                     break
+
+            if state["state"] == "FIXING":
+                task = task_by_id(state["manifest"], state["current_task_id"])
+                worktree = Path(state["resources"]["implementation_worktree"])
+                findings = state["task_reviews"][task["id"]][-1].get("findings", [])
                 try:
                     result = _invoke(store, state, config, task, "fix-agent", worktree, _contract_prompt(state, task, "fix-agent", worktree, findings=findings))
                 except ExecutionBudgetExceeded:
@@ -1651,7 +2078,14 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 sha = git.head(state["resources"]["epic_branch"])
                 cycle = len(state.get("holistic_reviews", [])) + 1
                 review = _review_worktree_path(worktree, "epic", cycle, sha)
-                git.add_review_worktree(review, sha)
+                try:
+                    _ensure_review_worktree(git, review, sha)
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "holistic review worktree recovery failed", "error": str(exc), "candidate": sha},
+                    )
+                    break
                 state["resources"]["review_worktree"] = str(review)
                 state["candidate_commit"] = sha
                 atomic_json(store.state_file, state)
@@ -1669,6 +2103,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 sha = state["candidate_commit"]
                 review = Path(state["resources"]["review_worktree"])
                 try:
+                    _ensure_review_worktree(git, review, sha)
                     result = _invoke(store, state, config, synthetic, "code-reviewer", review, _contract_prompt(state, synthetic, "code-reviewer", review, sha, holistic=True), sha)
                 except ExecutionBudgetExceeded:
                     state = store.load()
@@ -1678,6 +2113,12 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     break
                 except ValidationError as exc:
                     state = store.transition("TERMINAL_FAILURE", {"reason": "invalid holistic code-reviewer result", "error": str(exc)})
+                    break
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "holistic review worktree changed during recovery", "error": str(exc), "candidate": sha},
+                    )
                     break
                 if result.get("status") == "approved":
                     implementation = Path(state["resources"]["implementation_worktree"])
@@ -1725,6 +2166,16 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 state = store.transition("HOLISTIC_FIXING")
                 if state["state"] == "WAITING_FOR_BUDGET":
                     break
+
+            if state["state"] == "HOLISTIC_FIXING":
+                synthetic = {
+                    "id": "EPIC-REVIEW",
+                    "title": state["manifest"].get("epic", {}).get("title", "Epic holistic review"),
+                    "path": state["manifest"].get("epic", {}).get("path"),
+                    "issue": None,
+                }
+                worktree = Path(state["resources"]["implementation_worktree"])
+                findings = state["holistic_reviews"][-1].get("findings", [])
                 try:
                     result = _invoke(store, state, config, synthetic, "fix-agent", worktree, _contract_prompt(state, synthetic, "fix-agent", worktree, findings=findings, holistic=True))
                 except ExecutionBudgetExceeded:
@@ -1755,19 +2206,37 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
 
             if state["state"] == "HOLISTIC_FIX_COMMIT_PREPARING":
                 worktree = Path(state["resources"]["implementation_worktree"])
-                selected = git.stage_product_changes(worktree, include_work_items=state["manifest"].get("source", {}).get("kind") == "local")
-                if not selected:
-                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "holistic fix produced no changes"})
-                    break
                 epic_issue = state["manifest"].get("source", {}).get("epic_issue")
                 message = "fix: address holistic Epic review"
                 if epic_issue is not None:
                     message += f"\n\nEpic: #{epic_issue}\nReview: holistic round {len(state['holistic_reviews'])}"
-                sha = git.commit(message, worktree)
-                state.setdefault("holistic_fix_commits", []).append({"sha": sha, "review_round": len(state["holistic_reviews"])})
+                try:
+                    sha = _commit_with_recovery(
+                        store,
+                        state,
+                        git,
+                        worktree,
+                        message=message,
+                        operation_kind="holistic-review-fix",
+                        include_work_items=state["manifest"].get("source", {}).get("kind") == "local",
+                    )
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "holistic fix commit recovery failed", "error": str(exc)},
+                    )
+                    break
+                if not sha:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "holistic fix produced no changes"})
+                    break
+                commits = state.setdefault("holistic_fix_commits", [])
+                if not any(item.get("sha") == sha for item in commits if isinstance(item, dict)):
+                    commits.append({"sha": sha, "review_round": len(state["holistic_reviews"])})
                 state["candidate_commit"] = sha
                 atomic_json(store.state_file, state)
                 state = store.transition("CANDIDATE_COMMITTED", {"candidate": sha, "kind": "holistic-review-fix"})
+                if state["state"] == "WAITING_FOR_BUDGET":
+                    break
 
             atomic_json(store.state_file, state)
             _write_reports(store, state)

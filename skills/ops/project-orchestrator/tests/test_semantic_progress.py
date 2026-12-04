@@ -388,14 +388,25 @@ class SemanticProgressTests(unittest.TestCase):
 
         blocked = _resume_dependency_wait(store, store.load())
         self.assertEqual(blocked["state"], "WAITING_FOR_BUDGET")
+        self.assertIsNone(blocked["dependency_wait"])
+        self.assertEqual(len(blocked["dependency_wait_history"]), 1)
         self.assertEqual(
-            blocked["dependency_wait"]["resume_state"],
+            blocked["dependency_wait_history"][0]["resume_state"],
             "COMPLETION_VERIFYING",
         )
+        blocker = blocked["execution_control"]["budget_blocker"]
+        self.assertEqual(blocker["detail"]["requested_target"], "COMPLETION_VERIFYING")
+        self.assertEqual(
+            blocker["detail"]["requested_detail"]["dependencies"],
+            [
+                {
+                    "provider_id": "coferlandia",
+                    "skill_id": "coferlandia-missing-generator",
+                }
+            ],
+        )
 
-        waiting = store.extend_budget("state_transitions", 1, authority="test")
-        self.assertEqual(waiting["state"], "WAITING_FOR_DEPENDENCY")
-        resumed = _resume_dependency_wait(store, waiting)
+        resumed = store.extend_budget("state_transitions", 1, authority="test")
 
         self.assertEqual(resumed["state"], "COMPLETION_VERIFYING")
         self.assertIsNone(resumed["dependency_wait"])

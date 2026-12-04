@@ -233,19 +233,19 @@ def _resume_dependency_wait(store: RunStore, value: dict) -> dict:
     wait = value.get("dependency_wait") if isinstance(value.get("dependency_wait"), dict) else {}
     resume_state = str(wait.get("resume_state") or "CODING_RUNNING")
     dependencies = list(wait.get("dependencies", []) or [])
-    resumed = store.transition(
+    history = [*list(value.get("dependency_wait_history", []) or []), dict(wait)]
+
+    return store.transition_with_updates(
         resume_state,
         {
             "reason_code": "DEPENDENCY_RETRY_REQUESTED",
             "dependencies": dependencies,
         },
+        updates={
+            "dependency_wait_history": history,
+            "dependency_wait": None,
+        },
     )
-    if resumed.get("state") != resume_state:
-        return resumed
-    resumed.setdefault("dependency_wait_history", []).append(dict(wait))
-    resumed["dependency_wait"] = None
-    atomic_json(store.state_file, resumed)
-    return resumed
 
 
 def dispatch(args: argparse.Namespace) -> Envelope:
