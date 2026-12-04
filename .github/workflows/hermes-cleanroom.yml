@@ -92,13 +92,30 @@ jobs:
         run: |
           python "$RUNNER_TEMP/coferlandia/integrations/hermes/cleanroom/test_harness.py"
 
+      - name: Mint repository-scoped GitHub App token
+        id: app-token
+        continue-on-error: true
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.HERMES_CLEANROOM_GITHUB_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HERMES_CLEANROOM_GITHUB_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: read
+          permission-checks: read
+          permission-contents: write
+          permission-issues: write
+          permission-metadata: read
+          permission-pull-requests: write
+          permission-statuses: read
+
       - name: Execute clean-room acceptance
         id: acceptance
         shell: bash
         continue-on-error: true
         env:
           HERMES_CLEANROOM_MODEL_API_KEY: ${{ secrets.HERMES_CLEANROOM_MODEL_API_KEY }}
-          HERMES_CLEANROOM_GITHUB_TOKEN: ${{ secrets.HERMES_CLEANROOM_GITHUB_TOKEN }}
+          HERMES_CLEANROOM_GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           REVISION: ${{ steps.revision.outputs.revision }}
           HERMES_COMMIT: ${{ inputs.hermes_commit }}
           PROVIDER: ${{ inputs.provider }}

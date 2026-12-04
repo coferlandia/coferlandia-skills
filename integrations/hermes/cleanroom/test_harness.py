@@ -196,11 +196,38 @@ class CleanroomHarnessTests(unittest.TestCase):
         for forbidden in ("\n  push:", "\n  pull_request:", "\n  schedule:", "\n  repository_dispatch:"):
             self.assertNotIn(forbidden, workflow)
         self.assertIn("permissions:\n  contents: read", workflow)
-        before, after = workflow.split("- name: Execute clean-room acceptance", 1)
-        self.assertNotIn("HERMES_CLEANROOM_MODEL_API_KEY", before)
-        self.assertNotIn("HERMES_CLEANROOM_GITHUB_TOKEN", before)
-        self.assertIn("HERMES_CLEANROOM_MODEL_API_KEY: ${{ secrets.HERMES_CLEANROOM_MODEL_API_KEY }}", after)
-        self.assertIn("HERMES_CLEANROOM_GITHUB_TOKEN: ${{ secrets.HERMES_CLEANROOM_GITHUB_TOKEN }}", after)
+        before_execute, after_execute = workflow.split("- name: Execute clean-room acceptance", 1)
+        before_harness_validation, after_harness_validation = workflow.split(
+            "- name: Validate clean-room harness mechanics", 1
+        )
+        self.assertNotIn("HERMES_CLEANROOM_MODEL_API_KEY", before_execute)
+        self.assertNotIn("HERMES_CLEANROOM_GITHUB_APP_PRIVATE_KEY", before_harness_validation)
+        self.assertNotIn("secrets.HERMES_CLEANROOM_GITHUB_TOKEN", workflow)
+        self.assertIn(
+            "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0",
+            after_harness_validation,
+        )
+        self.assertIn(
+            "client-id: ${{ vars.HERMES_CLEANROOM_GITHUB_APP_CLIENT_ID }}",
+            after_harness_validation,
+        )
+        self.assertIn(
+            "private-key: ${{ secrets.HERMES_CLEANROOM_GITHUB_APP_PRIVATE_KEY }}",
+            after_harness_validation,
+        )
+        for required_permission in (
+            "permission-actions: read",
+            "permission-checks: read",
+            "permission-contents: write",
+            "permission-issues: write",
+            "permission-metadata: read",
+            "permission-pull-requests: write",
+            "permission-statuses: read",
+        ):
+            self.assertIn(required_permission, after_harness_validation)
+        self.assertIn("continue-on-error: true", after_harness_validation)
+        self.assertIn("HERMES_CLEANROOM_MODEL_API_KEY: ${{ secrets.HERMES_CLEANROOM_MODEL_API_KEY }}", after_execute)
+        self.assertIn("HERMES_CLEANROOM_GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}", after_execute)
         self.assertIn('if [[ "$DISPATCH_REF" != "$DEFAULT_BRANCH" ]]', workflow)
         self.assertIn('if [[ -n "$REQUESTED_REVISION" && "$REQUESTED_REVISION" != "$TRUSTED_REVISION" ]]', workflow)
         self.assertIn(
