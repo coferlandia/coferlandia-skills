@@ -120,7 +120,12 @@ class EvidenceReport:
     provider: str = ""
     model: str = ""
     workflow_run: str = ""
+    workflow_run_url: str = ""
     repository: str = ""
+    runner_os: str = ""
+    runner_arch: str = ""
+    runner_image_os: str = ""
+    runner_image_version: str = ""
     synthetic_issue: str = ""
     synthetic_pr: str = ""
     cleanroom_code: str = "CLEANROOM_CONFORMANCE_FAILED"
@@ -167,7 +172,12 @@ class EvidenceReport:
             "provider": self.provider,
             "model": self.model,
             "workflow_run": self.workflow_run,
+            "workflow_run_url": self.workflow_run_url,
             "repository": self.repository,
+            "runner_os": self.runner_os,
+            "runner_arch": self.runner_arch,
+            "runner_image_os": self.runner_image_os,
+            "runner_image_version": self.runner_image_version,
             "synthetic_issue": self.synthetic_issue,
             "synthetic_pr": self.synthetic_pr,
             "properties": dict(sorted(self.properties.items())),
@@ -331,6 +341,8 @@ def write_report(report: EvidenceReport, out_dir: Path, secrets: Iterable[str]) 
         f"- Backend: {obj['backend']}",
         f"- Provider/model: {obj['provider']} / {obj['model']}",
         f"- Repository: {obj['repository']}",
+        f"- Workflow run: {obj['workflow_run_url'] or obj['workflow_run']}",
+        f"- Runner: {obj['runner_os']} / {obj['runner_arch']} / {obj['runner_image_os']} {obj['runner_image_version']}",
         f"- Synthetic Issue: {obj['synthetic_issue'] or 'n/a'}",
         f"- Synthetic PR: {obj['synthetic_pr'] or 'n/a'}",
         f"- Cleanup: **{obj['cleanup']}**",
@@ -1838,7 +1850,12 @@ def run(args: argparse.Namespace) -> int:
         provider=args.provider,
         model=args.model,
         workflow_run=args.run_id,
+        workflow_run_url=f"https://github.com/{args.repository}/actions/runs/{args.run_id}",
         repository=args.repository,
+        runner_os=os.environ.get("RUNNER_OS", ""),
+        runner_arch=os.environ.get("RUNNER_ARCH", ""),
+        runner_image_os=os.environ.get("ImageOS", ""),
+        runner_image_version=os.environ.get("ImageVersion", ""),
     )
 
     root_parent = Path(args.work_root).resolve() if args.work_root else Path(tempfile.gettempdir()).resolve()
