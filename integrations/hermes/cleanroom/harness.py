@@ -397,10 +397,10 @@ def validate_inputs(args: argparse.Namespace, report: EvidenceReport) -> None:
                 "CLEANROOM_CONFORMANCE_FAILED",
                 "base_url must not embed credentials",
             )
-        if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname:
+        if parsed_url.scheme != "https" or not parsed_url.hostname:
             raise CleanroomFailed(
                 "CLEANROOM_CONFORMANCE_FAILED",
-                "base_url must be an absolute http(s) endpoint",
+                "public clean-room base_url must be an absolute HTTPS endpoint",
             )
     if args.provider not in PROVIDER_KEY_ENV and args.provider != "custom":
         raise CleanroomBlocked(
