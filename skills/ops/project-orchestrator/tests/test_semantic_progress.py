@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL / "scripts"))
@@ -284,6 +286,83 @@ class SemanticProgressTests(unittest.TestCase):
 
         self.assertEqual(state["state"], "WAITING_FOR_DEPENDENCY")
         self.assertEqual(state["dependency_wait"]["resume_state"], "COMPLETION_VERIFYING")
+
+    def test_controller_dependency_identity_is_not_persisted_in_agent_result(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _invoke
+
+        repo, base = self.make_repo()
+        store = self.make_store(repo, base, state_name="COMPLETION_VERIFYING")
+        state = store.load()
+        state["requested_provider"] = "codex"
+
+        class SuccessfulAdapter:
+            def probe(self):
+                return SimpleNamespace(available=True)
+
+            def resolve_model(self, requested):
+                return requested or "fake-model"
+
+            def build_command(self, **_kwargs):
+                return ["fake-provider"]
+
+            def execute(self, _request):
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout="",
+                    stderr="",
+                    events=[
+                        {
+                            "result": {
+                                "status": "incomplete",
+                                "requirement_completion": [],
+                                "remaining_work": ["generate required artifact"],
+                                "blockers": ["dependency unavailable"],
+                                "scope_deviations": [],
+                                "tests": [],
+                                "external_skill_recommendations": [
+                                    {
+                                        "provider_id": "coferlandia",
+                                        "skill_id": "coferlandia-missing-generator",
+                                        "level": "required",
+                                        "reason": "required by task",
+                                    }
+                                ],
+                            }
+                        }
+                    ],
+                    session_id=None,
+                    timed_out=False,
+                    failure_class="SUCCESS",
+                )
+
+            def classify_failure(self, _execution):
+                return "SUCCESS"
+
+        with patch("project_orchestrator_cli.engine.provider", return_value=SuccessfulAdapter()):
+            result = _invoke(
+                store,
+                state,
+                json.loads(json.dumps(DEFAULT_CONFIG)),
+                {"id": "TASK-1"},
+                "completion-verifier",
+                repo,
+                "fixture prompt",
+            )
+
+        self.assertEqual(
+            result["controller_required_dependencies"],
+            [{"provider_id": "coferlandia", "skill_id": "coferlandia-missing-generator"}],
+        )
+        attempt = (
+            store.root
+            / "work-items"
+            / "TASK-1"
+            / "attempts"
+            / "completion-verifier-001"
+            / "agent-result.json"
+        )
+        persisted = json.loads(attempt.read_text(encoding="utf-8"))
+        self.assertNotIn("controller_required_dependencies", persisted)
 
     def test_required_structured_dependency_waits_without_parsing_blocker_text(self) -> None:
         from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
