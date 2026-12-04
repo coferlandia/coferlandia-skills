@@ -63,6 +63,26 @@ Review changes use `FIXES_REQUIRED -> FIXING -> FIX_COMMIT_PREPARING -> CANDIDAT
 create a fresh detached review worktree. Holistic findings use the corresponding
 `HOLISTIC_FIX*` path. Fixes are additive commits; no v2 state implies `git commit --amend`.
 
+## Interrupted-boundary recovery
+
+Before the execution loop resumes semantic work, the controller reconciles any persisted active
+provider operation. A matching STARTED attempt with no surviving owned PID marker becomes
+INTERRUPTED exactly once and resumes its recorded semantic state without refunding provider budget
+or reusing that role's interrupted session. A surviving PID marker or inconsistent operation
+identity stops before any duplicate provider launch and is projected as an actionable recovery
+blocker.
+
+`CODING_INCOMPLETE`, `FIXING`, and `HOLISTIC_FIXING` are executable recovery states.
+Coding-incomplete application is tied to its original persisted state-transition event so a
+WAITING_FOR_BUDGET round trip cannot double-count an objective checkpoint. Fix states invoke only
+the already-authorized semantic operation; entry budgets are not consumed twice.
+
+Mechanical Git boundaries are also idempotent. `EPIC_WORKTREE_CREATING` reconciles only the exact
+managed branch/worktree at its persisted base. Task and holistic review-worktree creation accepts
+only the exact detached candidate. Candidate/fix commit preparation recognizes only the expected
+direct-child commit of the persisted pre-commit HEAD and controller message. Any unrelated branch,
+worktree, HEAD, commit, or dirty-state movement fails closed through `BLOCKED_BY_GIT_STATE`.
+
 Provider waits are durable, finite, and return to the recorded semantic state, including
 `COMPLETION_VERIFYING`; provider recovery never synthesizes completion evidence or re-enters
 `CODING_RUNNING` unless semantic completion actually reports incomplete work. An incomplete
@@ -87,8 +107,9 @@ drift is not a runtime state transition because the local snapshot is frozen bef
 The controller persists state before external/Git side effects where needed so `status`, `resume`,
 `retry`, and `integrate` can avoid duplicating completed operations. Provider attempts are reserved
 as `STARTED` immediately before process execution, so interruption cannot erase consumed attempt
-budget. Active states without an execution handler safe-stop visibly instead of spinning. Invalid
-transitions and provider execution without valid claim ownership are rejected.
+budget. Supported persisted semantic and Git-boundary states reconcile from their durable identity;
+a malformed or unsupported active state safe-stops visibly instead of spinning. Invalid transitions
+and provider execution without valid claim ownership are rejected.
 
 ## GitHub integration-check states
 
