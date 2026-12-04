@@ -19,6 +19,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -390,6 +391,18 @@ def validate_inputs(args: argparse.Namespace, report: EvidenceReport) -> None:
             "CLEANROOM_BLOCKED_MODEL_CREDENTIAL",
             "custom provider requires an explicit OpenAI-compatible base URL",
         )
+    if args.base_url:
+        parsed_url = urllib.parse.urlsplit(args.base_url)
+        if parsed_url.username or parsed_url.password:
+            raise CleanroomFailed(
+                "CLEANROOM_CONFORMANCE_FAILED",
+                "base_url must not embed credentials",
+            )
+        if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname:
+            raise CleanroomFailed(
+                "CLEANROOM_CONFORMANCE_FAILED",
+                "base_url must be an absolute http(s) endpoint",
+            )
     if args.provider not in PROVIDER_KEY_ENV and args.provider != "custom":
         raise CleanroomBlocked(
             "CLEANROOM_BLOCKED_MODEL_CREDENTIAL",
@@ -1220,6 +1233,57 @@ def rollback_probe(ctx: Context, runner: CommandRunner) -> bool:
 
 def cleanup_fixture(ctx: Context, runner: CommandRunner, github_token: str) -> bool:
     ok = True
+
+    if ctx.pr_number:
+        view = runner.run(
+            "cleanup-pr-state",
+            ["gh", "pr", "view", str(ctx.pr_number), "--repo", ctx.args.repository, "--json", "state"],
+            env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
+            timeout=180,
+            check=False,
+            record_output=True,
+        )
+        if view.returncode == 0:
+            try:
+                state = json.loads(view.stdout or "{}").get("state")
+            except json.JSONDecodeError:
+                state = ""
+            if state == "OPEN":
+                close = runner.run(
+                    "cleanup-pr-close",
+                    ["gh", "pr", "close", str(ctx.pr_number), "--repo", ctx.args.repository],
+                    env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
+                    timeout=180,
+                    check=False,
+                    record_output=True,
+                )
+                ok = ok and close.returncode == 0
+
+    if ctx.issue_number:
+        view = runner.run(
+            "cleanup-issue-state",
+            ["gh", "issue", "view", str(ctx.issue_number), "--repo", ctx.args.repository, "--json", "state"],
+            env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
+            timeout=180,
+            check=False,
+            record_output=True,
+        )
+        if view.returncode == 0:
+            try:
+                state = json.loads(view.stdout or "{}").get("state")
+            except json.JSONDecodeError:
+                state = ""
+            if state == "OPEN":
+                close = runner.run(
+                    "cleanup-issue-close",
+                    ["gh", "issue", "close", str(ctx.issue_number), "--repo", ctx.args.repository, "--reason", "not planned"],
+                    env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
+                    timeout=180,
+                    check=False,
+                    record_output=True,
+                )
+                ok = ok and close.returncode == 0
+
     for branch in (ctx.work_branch, ctx.base_branch):
         if not branch:
             continue
@@ -1228,6 +1292,18 @@ def cleanup_fixture(ctx: Context, runner: CommandRunner, github_token: str) -> b
                 Event(f"cleanup-branch:{branch}", "FAIL", detail="refused non-run-owned branch")
             )
             ok = False
+            continue
+        exists = runner.run(
+            f"cleanup-branch-exists:{branch}",
+            ["git", "ls-remote", "--heads", f"https://github.com/{ctx.args.repository}.git", branch],
+            timeout=180,
+            check=False,
+            record_output=True,
+        )
+        if exists.returncode != 0:
+            ok = False
+            continue
+        if not (exists.stdout or "").strip():
             continue
         proc = runner.run(
             f"cleanup-branch:{branch}",
