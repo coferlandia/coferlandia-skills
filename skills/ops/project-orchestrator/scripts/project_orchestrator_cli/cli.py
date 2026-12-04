@@ -227,6 +227,27 @@ def _parse_budget_extension(raw: str) -> tuple[str, float]:
     return name, amount
 
 
+def _resume_dependency_wait(store: RunStore, value: dict) -> dict:
+    if value.get("state") != "WAITING_FOR_DEPENDENCY":
+        return value
+    wait = value.get("dependency_wait") if isinstance(value.get("dependency_wait"), dict) else {}
+    resume_state = str(wait.get("resume_state") or "CODING_RUNNING")
+    dependencies = list(wait.get("dependencies", []) or [])
+    resumed = store.transition(
+        resume_state,
+        {
+            "reason_code": "DEPENDENCY_RETRY_REQUESTED",
+            "dependencies": dependencies,
+        },
+    )
+    if resumed.get("state") != resume_state:
+        return resumed
+    resumed.setdefault("dependency_wait_history", []).append(dict(wait))
+    resumed["dependency_wait"] = None
+    atomic_json(store.state_file, resumed)
+    return resumed
+
+
 def dispatch(args: argparse.Namespace) -> Envelope:
     path = repo(args)
     command_name = args.command
@@ -316,19 +337,7 @@ def dispatch(args: argparse.Namespace) -> Envelope:
         elif extension:
             raise ValidationError("--extend-budget is only valid while WAITING_FOR_BUDGET")
         if value["state"] == "WAITING_FOR_DEPENDENCY":
-            wait = value.get("dependency_wait") if isinstance(value.get("dependency_wait"), dict) else {}
-            resume_state = str(wait.get("resume_state") or "CODING_RUNNING")
-            dependencies = list(wait.get("dependencies", []) or [])
-            value.setdefault("dependency_wait_history", []).append(dict(wait))
-            value["dependency_wait"] = None
-            atomic_json(store.state_file, value)
-            value = store.transition(
-                resume_state,
-                {
-                    "reason_code": "DEPENDENCY_RETRY_REQUESTED",
-                    "dependencies": dependencies,
-                },
-            )
+            value = _resume_dependency_wait(store, value)
         if value["state"] in TERMINAL:
             raise ValidationError(f"cannot {command_name} terminal run in state {value['state']}")
         value = execute_run(path, args.run_id, config)
