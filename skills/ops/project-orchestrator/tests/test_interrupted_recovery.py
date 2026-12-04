@@ -858,5 +858,55 @@ class InterruptedRecoveryTests(unittest.TestCase):
         )
 
 
+    def test_commit_recovery_rejects_same_message_direct_child_with_different_tree(self) -> None:
+        from project_orchestrator_cli.contracts import UnsafeOperation
+        from project_orchestrator_cli.engine import _commit_with_recovery
+        from project_orchestrator_cli.git_service import GitService
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="CANDIDATE_PREPARING")
+        git = GitService(repo)
+        (repo / "status.py").write_text(
+            "def render_status(value):\n    return f'status={value}'\n",
+            encoding="utf-8",
+        )
+        message = "feat: exact tree recovery"
+
+        with patch.object(git, "commit", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                _commit_with_recovery(
+                    store,
+                    store.load(),
+                    git,
+                    repo,
+                    message=message,
+                    operation_kind="candidate",
+                    include_work_items=False,
+                )
+
+        recovery = store.load()["commit_recovery"]
+        self.assertTrue(recovery.get("expected_tree"))
+
+        subprocess.run(["git", "-C", str(repo), "reset", "--hard", base], check=True, capture_output=True)
+        (repo / "other.txt").write_text("different tree\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "other.txt"], check=True)
+        subprocess.run(
+            ["git", "-C", str(repo), "commit", "-m", message],
+            check=True,
+            capture_output=True,
+        )
+
+        with self.assertRaises(UnsafeOperation):
+            _commit_with_recovery(
+                store,
+                store.load(),
+                git,
+                repo,
+                message=message,
+                operation_kind="candidate",
+                include_work_items=False,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
