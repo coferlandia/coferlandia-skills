@@ -63,21 +63,26 @@ Review changes use `FIXES_REQUIRED -> FIXING -> FIX_COMMIT_PREPARING -> CANDIDAT
 create a fresh detached review worktree. Holistic findings use the corresponding
 `HOLISTIC_FIX*` path. Fixes are additive commits; no v2 state implies `git commit --amend`.
 
-Provider waits are durable and return to the recorded semantic state, including
+Provider waits are durable, finite, and return to the recorded semantic state, including
 `COMPLETION_VERIFYING`; provider recovery never synthesizes completion evidence or re-enters
-`CODING_RUNNING` unless semantic completion actually reports incomplete work. Deterministic
-validation with no configured commands and no explicit not-applicable justification transitions to
-`BLOCKED_BY_CONFIGURATION`.
+`CODING_RUNNING` unless semantic completion actually reports incomplete work. Cumulative provider
+attempt, malformed-result, transition, provider-time, provider-wait, and review/fix budgets are
+persisted in `run-state.json`. Exhaustion enters recoverable `WAITING_FOR_BUDGET`; ordinary resume
+cannot reset consumption, and only an explicit audited budget extension authorizes more work.
+Deterministic validation with no configured commands and no explicit not-applicable justification
+transitions to `BLOCKED_BY_CONFIGURATION`.
 
-Blocked/cancelled states
+Blocked/cancelled states and `WAITING_FOR_BUDGET`
 preserve the Epic implementation worktree/evidence by default. Important blockers include invalid
 specification/config/authentication, invalid contract identity/linkage during initialization,
 claim conflicts, Git/base movement, merge conflicts, and no semantic progress. Later contract-body
 drift is not a runtime state transition because the local snapshot is frozen before the run begins.
 
 The controller persists state before external/Git side effects where needed so `status`, `resume`,
-`retry`, and `integrate` can avoid duplicating completed operations. Invalid transitions and
-provider execution without valid claim ownership are rejected.
+`retry`, and `integrate` can avoid duplicating completed operations. Provider attempts are reserved
+as `STARTED` immediately before process execution, so interruption cannot erase consumed attempt
+budget. Active states without an execution handler safe-stop visibly instead of spinning. Invalid
+transitions and provider execution without valid claim ownership are rejected.
 
 ## GitHub integration-check states
 

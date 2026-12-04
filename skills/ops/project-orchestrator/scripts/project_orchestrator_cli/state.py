@@ -11,6 +11,11 @@ from typing import Any
 
 from .contracts import UnsafeOperation, ValidationError
 
+
+class ExecutionBudgetExceeded(ValidationError):
+    """Raised after the durable run is safely stopped on a consumed execution budget."""
+
+
 TERMINAL = {
     "PROJECT_COMPLETED",
     "CANCELLED",
@@ -59,6 +64,7 @@ STATES = {
     "INTEGRATED",
     "ARCHIVING",
     "WAITING_FOR_PROVIDER",
+    "WAITING_FOR_BUDGET",
     *TERMINAL,
 }
 
@@ -97,6 +103,7 @@ TRANSITIONS: dict[str, set[str]] = {
     "INTEGRATED": {"ARCHIVING", "PROJECT_COMPLETED", "TERMINAL_FAILURE"},
     "ARCHIVING": {"PROJECT_COMPLETED", "TERMINAL_FAILURE"},
     "WAITING_FOR_PROVIDER": {"CODING_RUNNING", "COMPLETION_VERIFYING", "REVIEW_RUNNING", "FIXING", "HOLISTIC_REVIEW_RUNNING", "HOLISTIC_FIXING", "CANCELLED", "BLOCKED_BY_AUTHENTICATION"},
+    "WAITING_FOR_BUDGET": {"CANCELLED"},
 }
 
 
@@ -160,6 +167,305 @@ class RunStore:
     def lock(self) -> "RunLock":
         return RunLock(self.root.parents[2], self.root.name)
 
+    @staticmethod
+    def _budget(value: dict[str, Any], name: str) -> dict[str, Any] | None:
+        control = value.get("execution_control")
+        budgets = control.get("budgets") if isinstance(control, dict) else None
+        budget = budgets.get(name) if isinstance(budgets, dict) else None
+        return budget if isinstance(budget, dict) else None
+
+    def _block_for_budget(
+        self,
+        value: dict[str, Any],
+        name: str,
+        *,
+        resume_state: str,
+        detail: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        control = value.setdefault("execution_control", {})
+        budget = self._budget(value, name) or {}
+        current = value["state"]
+        at = utcnow()
+        blocker = {
+            "budget": name,
+            "limit": budget.get("limit"),
+            "used": budget.get("used"),
+            "resume_state": resume_state,
+            "detail": detail or {},
+            "at": at,
+        }
+        control["budget_blocker"] = blocker
+        value["state"] = "WAITING_FOR_BUDGET"
+        value["updated_at"] = at
+        value.setdefault("events", []).append(
+            {
+                "at": at,
+                "from": current,
+                "to": "WAITING_FOR_BUDGET",
+                "type": "BUDGET_EXHAUSTED",
+                "detail": {
+                    "reason_code": "EXECUTION_BUDGET_EXHAUSTED",
+                    **blocker,
+                },
+            }
+        )
+        atomic_json(self.state_file, value)
+        return value
+
+    def consume_budget(
+        self,
+        name: str,
+        amount: float = 1,
+        *,
+        resume_state: str,
+        detail: dict[str, Any] | None = None,
+        work_item_id: str | None = None,
+    ) -> dict[str, Any]:
+        if amount < 0:
+            raise ValidationError("budget consumption must be non-negative")
+        value = self.load()
+        budget = self._budget(value, name)
+        if budget is None:
+            raise ValidationError(f"execution budget is not configured: {name}")
+        used = float(budget.get("used", 0))
+        limit = float(budget.get("limit", 0))
+        if used + amount > limit:
+            self._block_for_budget(value, name, resume_state=resume_state, detail=detail)
+            raise ExecutionBudgetExceeded(f"execution budget exhausted: {name}")
+        budget["used"] = used + amount
+        if work_item_id:
+            by_work_item = budget.setdefault("by_work_item", {})
+            by_work_item[work_item_id] = float(by_work_item.get(work_item_id, 0)) + amount
+        value["updated_at"] = utcnow()
+        atomic_json(self.state_file, value)
+        return value
+
+    def reserve_provider_attempt(
+        self,
+        *,
+        work_item_id: str,
+        role: str,
+        provider: str | None,
+        model: str | None,
+        resume_state: str,
+        timeout_seconds: float,
+    ) -> dict[str, Any]:
+        value = self.load()
+        control = value.get("execution_control")
+        if not isinstance(control, dict):
+            raise ValidationError("execution control is not initialized")
+        active = control.get("active_operation")
+        if active:
+            raise ValidationError(
+                f"provider operation is already active: {active.get('operation_id') or 'unknown'}"
+            )
+
+        seconds = self._budget(value, "provider_seconds")
+        if seconds is not None and float(seconds.get("used", 0)) >= float(seconds.get("limit", 0)):
+            self._block_for_budget(
+                value,
+                "provider_seconds",
+                resume_state=resume_state,
+                detail={"work_item_id": work_item_id, "role": role},
+            )
+            raise ExecutionBudgetExceeded("execution budget exhausted: provider_seconds")
+
+        value = self.consume_budget(
+            "provider_attempts",
+            1,
+            resume_state=resume_state,
+            detail={"work_item_id": work_item_id, "role": role},
+            work_item_id=work_item_id,
+        )
+        number = len(value.setdefault("provider_attempts", [])) + 1
+        operation_id = f"{role}:{work_item_id}:{number}"
+        at = utcnow()
+        record = {
+            "attempt": number,
+            "operation_id": operation_id,
+            "work_item_id": work_item_id,
+            "role": role,
+            "provider": provider,
+            "model": model,
+            "status": "STARTED",
+            "classification": None,
+            "session_id": None,
+            "started_at": at,
+            "finished_at": None,
+            "elapsed_seconds": None,
+            "timeout_seconds": timeout_seconds,
+            "usage": {
+                "input_tokens": None,
+                "output_tokens": None,
+                "cached_input_tokens": None,
+                "actual_cost_usd": None,
+                "equivalent_api_cost_usd": None,
+                "source": None,
+                "unit": None,
+            },
+        }
+        value["provider_attempts"].append(record)
+        control = value["execution_control"]
+        control["active_operation"] = {
+            "operation_id": operation_id,
+            "kind": "provider",
+            "work_item_id": work_item_id,
+            "role": role,
+            "provider": provider,
+            "model": model,
+            "resume_state": resume_state,
+            "started_at": at,
+        }
+        value["updated_at"] = at
+        value.setdefault("events", []).append(
+            {
+                "at": at,
+                "type": "OPERATION_STARTED",
+                "detail": {
+                    "operation_id": operation_id,
+                    "kind": "provider",
+                    "work_item_id": work_item_id,
+                    "role": role,
+                    "provider": provider,
+                    "model": model,
+                },
+            }
+        )
+        atomic_json(self.state_file, value)
+        return record
+
+    def finish_provider_attempt(
+        self,
+        operation_id: str,
+        *,
+        classification: str,
+        session_id: str | None,
+        elapsed_seconds: float,
+        usage: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        value = self.load()
+        records = value.setdefault("provider_attempts", [])
+        record = next((item for item in records if item.get("operation_id") == operation_id), None)
+        if record is None:
+            raise ValidationError(f"provider operation not found: {operation_id}")
+        if record.get("status") != "STARTED":
+            raise ValidationError(f"provider operation is already reconciled: {operation_id}")
+
+        elapsed = max(0.0, float(elapsed_seconds))
+        record.update(
+            {
+                "status": "FINISHED",
+                "classification": classification,
+                "session_id": session_id,
+                "finished_at": utcnow(),
+                "elapsed_seconds": elapsed,
+                "usage": {
+                    "input_tokens": (usage or {}).get("input_tokens"),
+                    "output_tokens": (usage or {}).get("output_tokens"),
+                    "cached_input_tokens": (usage or {}).get("cached_input_tokens"),
+                    "actual_cost_usd": (usage or {}).get("actual_cost_usd"),
+                    "equivalent_api_cost_usd": (usage or {}).get("equivalent_api_cost_usd"),
+                    "source": (usage or {}).get("source"),
+                    "unit": (usage or {}).get("unit"),
+                },
+            }
+        )
+        budget = self._budget(value, "provider_seconds")
+        if budget is not None:
+            budget["used"] = float(budget.get("used", 0)) + elapsed
+            by_work_item = budget.setdefault("by_work_item", {})
+            work_item_id = str(record.get("work_item_id") or "unknown")
+            by_work_item[work_item_id] = float(by_work_item.get(work_item_id, 0)) + elapsed
+
+        control = value.get("execution_control")
+        if isinstance(control, dict):
+            active = control.get("active_operation")
+            if isinstance(active, dict) and active.get("operation_id") == operation_id:
+                control["active_operation"] = None
+        at = utcnow()
+        value["updated_at"] = at
+        value.setdefault("events", []).append(
+            {
+                "at": at,
+                "type": "OPERATION_FINISHED",
+                "detail": {
+                    "operation_id": operation_id,
+                    "classification": classification,
+                    "elapsed_seconds": elapsed,
+                },
+            }
+        )
+        atomic_json(self.state_file, value)
+        return value
+
+    def extend_budget(self, name: str, amount: float, *, authority: str) -> dict[str, Any]:
+        if amount <= 0:
+            raise ValidationError("budget extension must be positive")
+        if not authority.strip():
+            raise ValidationError("budget extension requires authority")
+        value = self.load()
+        if value.get("state") != "WAITING_FOR_BUDGET":
+            raise ValidationError("budget extension is only valid while waiting for budget")
+        control = value.get("execution_control")
+        blocker = control.get("budget_blocker") if isinstance(control, dict) else None
+        if not isinstance(blocker, dict) or blocker.get("budget") != name:
+            raise ValidationError(f"run is not blocked on budget: {name}")
+        budget = self._budget(value, name)
+        if budget is None:
+            raise ValidationError(f"execution budget is not configured: {name}")
+
+        previous = float(budget.get("limit", 0))
+        budget["limit"] = previous + amount
+        at = utcnow()
+        extension = {
+            "at": at,
+            "budget": name,
+            "amount": amount,
+            "previous_limit": previous,
+            "new_limit": budget["limit"],
+            "authority": authority,
+        }
+        control.setdefault("extensions", []).append(extension)
+        resume_state = str(blocker.get("resume_state") or "")
+        if resume_state not in STATES or resume_state in TERMINAL or resume_state == "WAITING_FOR_BUDGET":
+            raise ValidationError(f"invalid budget resume state: {resume_state}")
+        control["budget_blocker"] = None
+        value["state"] = resume_state
+        value["updated_at"] = at
+        value.setdefault("events", []).append(
+            {
+                "at": at,
+                "from": "WAITING_FOR_BUDGET",
+                "to": resume_state,
+                "type": "BUDGET_EXTENDED",
+                "detail": extension,
+            }
+        )
+        atomic_json(self.state_file, value)
+        return value
+
+    def fail_unhandled_state(self, state_name: str) -> dict[str, Any]:
+        value = self.load()
+        if value.get("state") != state_name:
+            return value
+        at = utcnow()
+        value["state"] = "TERMINAL_FAILURE"
+        value["updated_at"] = at
+        value.setdefault("events", []).append(
+            {
+                "at": at,
+                "from": state_name,
+                "to": "TERMINAL_FAILURE",
+                "type": "SAFE_STOP",
+                "detail": {
+                    "reason_code": "UNHANDLED_ACTIVE_STATE",
+                    "state": state_name,
+                },
+            }
+        )
+        atomic_json(self.state_file, value)
+        return value
+
     def transition(self, target: str, detail: dict[str, Any] | None = None) -> dict[str, Any]:
         if target not in STATES:
             raise ValidationError(f"unknown state: {target}")
@@ -167,8 +473,25 @@ class RunStore:
         current = value["state"]
         if current != target and target not in TRANSITIONS.get(current, set()) and not (target == "CANCELLED" and current not in TERMINAL):
             raise ValidationError(f"invalid state transition: {current} -> {target}")
+
+        transition_budget = self._budget(value, "state_transitions")
+        if (
+            current != target
+            and target != "CANCELLED"
+            and transition_budget is not None
+            and float(transition_budget.get("used", 0)) + 1 > float(transition_budget.get("limit", 0))
+        ):
+            return self._block_for_budget(
+                value,
+                "state_transitions",
+                resume_state=current,
+                detail={"requested_target": target},
+            )
+
         value["state"] = target
         value["updated_at"] = utcnow()
+        if current != target and target != "CANCELLED" and transition_budget is not None:
+            transition_budget["used"] = float(transition_budget.get("used", 0)) + 1
         value.setdefault("events", []).append({"at": value["updated_at"], "from": current, "to": target, "detail": detail or {}})
         atomic_json(self.state_file, value)
         return value

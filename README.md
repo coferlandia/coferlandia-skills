@@ -181,7 +181,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.30.2 — 2026-12-04**
+**v2.31.0 — 2026-12-04**
+
+| Changed skill | Version | Main change |
+|---|---:|---|
+| project-orchestrator | 2.13 | Adds persistent bounded execution, pre-provider attempt reservation, compact operational state, incident projections, and audited budget recovery. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

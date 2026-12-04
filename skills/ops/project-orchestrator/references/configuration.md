@@ -7,7 +7,7 @@ Configuration schema version 2 covers:
 
 - Epic-scoped Git/worktree behavior;
 - role-specific primary/fallback provider, model, and reasoning settings;
-- retry and timeout policy;
+- retry, timeout, and finite cumulative execution-budget policy;
 - deterministic validation commands;
 - protocol/evidence retention;
 - optional GitHub Project coordinates and logical-to-Project `Status` mapping.
@@ -51,6 +51,26 @@ overwrite a later external status change.
 Never put credentials in config. Use native provider/GitHub authentication or environment
 variables. Providers are probed/resolved at run time; an unavailable provider is a fallback/retry
 condition, never a success signal.
+
+## Execution budgets
+
+Every new run materializes finite cumulative limits into its canonical run state. The default
+limits scale with the number of executable work units for provider attempts, malformed semantic
+results, state transitions, provider wall-clock time, provider waits, and review/fix cycles.
+Per-operation timeouts remain independent safety bounds.
+
+Consumption is persistent across fallback providers, retry, and resume. A provider attempt is
+reserved as STARTED before the provider process executes; an interrupted STARTED attempt remains
+consumed and visible. Unknown token/cost usage stays null rather than being estimated.
+
+When a cumulative limit is reached, the run moves to WAITING_FOR_BUDGET. Resume/retry does not
+reset the limit. Recovery requires an explicit positive extension:
+
+    project-orchestrator-cli.py resume <run-id> --extend-budget <budget>=<amount>
+
+The extension is appended to the run event history with its prior/new limit and the explicit CLI
+authority. Count-based budgets accept whole-number extensions; provider_seconds may be fractional.
+Cancellation remains available without extending a budget.
 
 ## Deterministic validation
 

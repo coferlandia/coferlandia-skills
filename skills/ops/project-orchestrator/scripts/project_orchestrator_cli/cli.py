@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from .contracts import Envelope, OrchestratorError, ValidationError, failure, validate_json_schema
-from .engine import DEFAULT_CONFIG, config_path, execute_run, load_config, prepare_run, validate_config
+from .engine import DEFAULT_CONFIG, _operational_snapshot, config_path, execute_run, load_config, prepare_run, validate_config
 from .git_service import GitService
 from .integration import integrate_run, prepare_final_pr
 from .providers import provider
@@ -64,6 +64,8 @@ def parser() -> argparse.ArgumentParser:
     for name in ("resume", "retry", "cancel", "cleanup", "integrate"):
         command = sub.add_parser(name)
         command.add_argument("run_id")
+        if name in {"resume", "retry"}:
+            command.add_argument("--extend-budget", metavar="NAME=AMOUNT")
         if name == "cleanup":
             command.add_argument("--dry-run", action="store_true")
 
@@ -209,6 +211,22 @@ def _execution_configured(path: Path, args: argparse.Namespace) -> bool:
     return config_path(path).exists() or bool(args.provider)
 
 
+def _parse_budget_extension(raw: str) -> tuple[str, float]:
+    name, separator, amount_text = raw.partition("=")
+    name = name.strip()
+    if not separator or not name or not amount_text.strip():
+        raise ValidationError("budget extension must use NAME=AMOUNT")
+    try:
+        amount = float(amount_text)
+    except ValueError as exc:
+        raise ValidationError("budget extension amount must be numeric") from exc
+    if amount <= 0:
+        raise ValidationError("budget extension amount must be positive")
+    if name != "provider_seconds" and not amount.is_integer():
+        raise ValidationError(f"budget extension for {name} must be a whole number")
+    return name, amount
+
+
 def dispatch(args: argparse.Namespace) -> Envelope:
     path = repo(args)
     command_name = args.command
@@ -256,9 +274,13 @@ def dispatch(args: argparse.Namespace) -> Envelope:
         git = GitService(path)
         runs = git.common_dir() / "project-orchestrator" / "runs"
         if args.run_id:
-            return Envelope("status", result=get_store(path, args.run_id).load())
+            value = get_store(path, args.run_id).load()
+            return Envelope("status", result={**value, "operational": _operational_snapshot(value)})
         values = [json.loads(file.read_text(encoding="utf-8")) for file in sorted(runs.glob("*/run-state.json"))] if runs.exists() else []
-        return Envelope("status", result={"runs": values})
+        return Envelope(
+            "status",
+            result={"runs": [{**value, "operational": _operational_snapshot(value)} for value in values]},
+        )
     if command_name == "cancel":
         store = get_store(path, args.run_id)
         value = store.load()
@@ -277,6 +299,22 @@ def dispatch(args: argparse.Namespace) -> Envelope:
         store = get_store(path, args.run_id)
         value = store.load()
         _, config = load_config(path)
+        extension = getattr(args, "extend_budget", None)
+        if value["state"] == "WAITING_FOR_BUDGET":
+            if not extension:
+                blocker = value.get("execution_control", {}).get("budget_blocker", {})
+                raise ValidationError(
+                    "run requires explicit --extend-budget "
+                    f"{blocker.get('budget') or 'NAME'}=<positive amount> or cancellation"
+                )
+            budget_name, amount = _parse_budget_extension(extension)
+            value = store.extend_budget(
+                budget_name,
+                amount,
+                authority=f"explicit-cli:{command_name}",
+            )
+        elif extension:
+            raise ValidationError("--extend-budget is only valid while WAITING_FOR_BUDGET")
         if value["state"] in TERMINAL:
             raise ValidationError(f"cannot {command_name} terminal run in state {value['state']}")
         value = execute_run(path, args.run_id, config)

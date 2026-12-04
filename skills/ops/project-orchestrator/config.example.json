@@ -42,9 +42,10 @@
     "codex": {"command": "codex", "enabled": true},
     "opencode": {"command": "opencode", "enabled": true, "server": {"enabled": false, "url": "http://localhost:4096"}}
   },
-  "retry": {"provider_wait_seconds": 300, "transient_attempts_per_provider": 2, "max_provider_wait_cycles": null, "persist_before_wait": true, "retry_jitter_seconds": 0},
+  "retry": {"provider_wait_seconds": 300, "transient_attempts_per_provider": 2, "max_provider_wait_cycles": 4, "persist_before_wait": true, "retry_jitter_seconds": 0},
   "timeouts": {"specification_analysis_seconds": 1800, "coding_seconds": 14400, "completion_verification_seconds": 1800, "review_seconds": 3600, "fix_seconds": 7200, "test_seconds": 3600, "process_termination_grace_seconds": 30},
-  "loops": {"max_no_progress_cycles": 3, "max_malformed_result_cycles": 3, "max_review_fix_cycles": null},
+  "loops": {"max_no_progress_cycles": 3, "max_malformed_result_cycles": 3, "max_review_fix_cycles": 4},
+  "budgets": {"provider_attempts_per_work_unit": 24, "malformed_results_per_work_unit": 6, "state_transitions_per_work_unit": 96, "provider_seconds_per_work_unit": 21600},
   "protocol": {"version": "1.0", "retain_full_event_streams": true, "retain_stdout": true, "retain_stderr": true, "redact_secrets": true},
   "validation": {"commands": []},
   "github_project": {

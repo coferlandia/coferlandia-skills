@@ -1,22 +1,32 @@
 # Recovery
 
-Persist each attempt and next retry time. Retry a transient provider per configuration,
-then try fallbacks. If all are temporarily unavailable, transition to
-`WAITING_FOR_PROVIDER`, persist, wait five minutes by default, probe, and resume the
-same operation; `null` maximum cycles means continue until cancellation. Compare candidate
-diff hashes, requirements, findings, test results, changed files, and commit hashes to
-detect no progress; exhaust configured providers before `BLOCKED_BY_NO_PROGRESS`.
+Every provider-side operation is reserved durably before execution. The STARTED record carries the
+operation identity, work item, role, provider, model, timeout, and explicit unknown usage fields.
+A hard interruption therefore preserves consumed attempt budget even when no terminal provider
+result was written. Terminal provider outcomes reconcile that same record instead of appending a
+second attempt.
 
-Completion verification follows the same provider-recovery rule. A provider execution failure or
-temporary unavailability persists `WAITING_FOR_PROVIDER` with
-`resume_state=COMPLETION_VERIFYING`; resume retries that verification operation and does not
-restart coding. A provider process that exits unsuccessfully cannot be accepted merely because it
-printed JSON.
+Retries and fallbacks consume the same run-wide budgets. Provider waits and review/fix cycles are
+finite, persistent, and scaled from the approved executable work graph. Malformed semantic results
+consume both the provider-attempt budget and the dedicated malformed-result budget. Provider
+wall-clock time and state transitions are cumulative as well.
 
-Structurally malformed or incomplete semantic result documents are distinct from provider
-unavailability. They consume the bounded `max_malformed_result_cycles` budget and fail visibly
-when the budget is exhausted. Legitimate semantic incompleteness remains a normal incomplete result
-and follows the existing coding/no-progress loop.
+Budget exhaustion is recoverable but never implicit. The controller persists WAITING_FOR_BUDGET,
+the exhausted budget, used/limit values, and the exact semantic state that may resume. A later
+resume/retry must supply an explicit positive --extend-budget NAME=AMOUNT. The extension is audited;
+fallback, process restart, or ordinary resume cannot reset prior consumption.
+
+WAITING_FOR_PROVIDER remains a bounded asynchronous state for temporary provider unavailability.
+It returns only to the recorded semantic state and never synthesizes completion evidence. Provider
+process failure cannot be accepted merely because output was printed.
+
+The canonical source remains run-state.json. CURRENT-STATUS.md and INCIDENT.md are deterministic
+projections and can be regenerated. Incident output separates controller-observed facts from
+semantic/root-cause interpretation and preserves the implementation worktree and evidence paths.
+
+Until dedicated interrupted-operation reconciliation handles an active STARTED operation, an
+unhandled persisted active state fails visibly instead of spinning. Recovery improvements for
+specific interrupted semantic states must reuse this same state and budget ledger.
 
 ## Integration-check recovery
 
