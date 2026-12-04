@@ -156,7 +156,13 @@ class CleanroomHarnessTests(unittest.TestCase):
 
     def test_fixture_allowlist_has_only_cleanroom_paths(self):
         prefix = "integrations/hermes/cleanroom-fixture/"
-        self.assertTrue(harness.ALLOWED_FIXTURE_PATHS)
+        self.assertEqual(
+            harness.ALLOWED_FIXTURE_PATHS,
+            {
+                "integrations/hermes/cleanroom-fixture/result.txt",
+                "integrations/hermes/cleanroom-fixture/test_result.py",
+            },
+        )
         self.assertTrue(all(path.startswith(prefix) for path in harness.ALLOWED_FIXTURE_PATHS))
 
 
