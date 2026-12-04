@@ -133,7 +133,15 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertEqual(record["elapsed_seconds"], 1.25)
         self.assertEqual(
             record["usage"],
-            {"input_tokens": None, "output_tokens": None, "cost_usd": None},
+            {
+                "input_tokens": None,
+                "output_tokens": None,
+                "cached_input_tokens": None,
+                "actual_cost_usd": None,
+                "equivalent_api_cost_usd": None,
+                "source": None,
+                "unit": None,
+            },
         )
         self.assertIsNone(persisted["execution_control"]["active_operation"])
         self.assertEqual(persisted["execution_control"]["budgets"]["provider_seconds"]["used"], 1.25)
@@ -282,6 +290,55 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertIn("resources", one)
         self.assertIsNone(one["candidate"])
         self.assertIsNone(one["blocker"])
+
+    def test_provider_usage_uses_structured_event_keys_and_keeps_cost_unknown(self) -> None:
+        from project_orchestrator_cli.providers import extract_provider_usage
+
+        usage = extract_provider_usage(
+            [
+                {
+                    "type": "turn.completed",
+                    "usage": {
+                        "input_tokens": 120,
+                        "cached_input_tokens": 40,
+                        "output_tokens": 30,
+                    },
+                }
+            ]
+        )
+
+        self.assertEqual(usage["input_tokens"], 120)
+        self.assertEqual(usage["cached_input_tokens"], 40)
+        self.assertEqual(usage["output_tokens"], 30)
+        self.assertEqual(usage["source"], "provider_events")
+        self.assertEqual(usage["unit"], "tokens")
+        self.assertIsNone(usage["actual_cost_usd"])
+        self.assertIsNone(usage["equivalent_api_cost_usd"])
+
+    def test_success_closeout_report_is_a_deterministic_projection(self) -> None:
+        from project_orchestrator_cli.engine import _write_reports
+        from project_orchestrator_cli.state import atomic_json
+
+        store = self.store(state_name="PROJECT_COMPLETED")
+        state = store.load()
+        state["candidate_commit"] = "candidate-sha"
+        state["test_evidence"] = {
+            "passed": True,
+            "status": "PASSED",
+            "diff_hash": "sha256:fixture",
+            "checks": [{"command": ["fixture"], "returncode": 0}],
+        }
+        atomic_json(store.state_file, state)
+
+        _write_reports(store, store.load())
+        first = (store.root / "FINAL-REPORT.md").read_text(encoding="utf-8")
+        _write_reports(store, store.load())
+
+        self.assertEqual(first, (store.root / "FINAL-REPORT.md").read_text(encoding="utf-8"))
+        self.assertIn("candidate-sha", first)
+        self.assertIn("Deterministic validation", first)
+        self.assertIn("Budgets", first)
+        self.assertIn("Usage", first)
 
     def test_reports_are_deterministic_projections_and_incident_is_actionable(self) -> None:
         from project_orchestrator_cli.engine import _write_reports
