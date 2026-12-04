@@ -241,6 +241,7 @@ _EXECUTION_LOOP_STATES = {
     "TASK_SELECTED",
     "CODING_RUNNING",
     "CODING_REPORTED",
+    "CODING_INCOMPLETE",
     "COMPLETION_VERIFYING",
     "CANDIDATE_PREPARING",
     "FIX_COMMIT_PREPARING",
@@ -1563,6 +1564,27 @@ def _remove_review(git: GitService, state: dict[str, Any], config: dict[str, Any
             git.remove_worktree(path)
 
 
+def _coding_incomplete_event(state: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    for index in range(len(state.get("events", [])) - 1, -1, -1):
+        event = state["events"][index]
+        if isinstance(event, dict) and event.get("to") == "CODING_INCOMPLETE":
+            detail = event.get("detail")
+            return index, detail if isinstance(detail, dict) else {}
+    raise ValidationError("CODING_INCOMPLETE has no persisted source event")
+
+
+def _resume_applied_coding_incomplete(
+    store: RunStore,
+    state: dict[str, Any],
+    application: dict[str, Any],
+) -> dict[str, Any]:
+    target = str(application.get("target") or "")
+    if target not in {"CODING_RUNNING", "WAITING_FOR_DEPENDENCY", "BLOCKED_BY_NO_PROGRESS"}:
+        raise ValidationError(f"invalid persisted coding-incomplete target: {target}")
+    detail = application.get("transition_detail")
+    return store.transition(target, detail if isinstance(detail, dict) else None)
+
+
 def _retry_coding(
     store: RunStore,
     state: dict[str, Any],
@@ -1570,9 +1592,16 @@ def _retry_coding(
     detail: dict[str, Any],
     worktree: Path | None = None,
 ) -> dict[str, Any]:
-    state = store.transition("CODING_INCOMPLETE", detail)
-    if state["state"] == "WAITING_FOR_BUDGET":
-        return state
+    if state.get("state") != "CODING_INCOMPLETE":
+        state = store.transition("CODING_INCOMPLETE", detail)
+        if state["state"] == "WAITING_FOR_BUDGET":
+            return state
+
+    event_index, persisted_detail = _coding_incomplete_event(state)
+    detail = persisted_detail
+    application = state.get("coding_incomplete_application")
+    if isinstance(application, dict) and application.get("event_index") == event_index:
+        return _resume_applied_coding_incomplete(store, state, application)
 
     dependencies = _required_dependency_identities(detail)
     if dependencies:
@@ -1586,20 +1615,28 @@ def _retry_coding(
             "work_item_id": state.get("current_task_id"),
             "observed_at": now(),
         }
+        transition_detail = {
+            "reason_code": "REQUIRED_DEPENDENCY_UNAVAILABLE",
+            "dependencies": dependencies,
+            "remaining_work": wait["remaining_work"],
+        }
         state["dependency_wait"] = wait
+        state["coding_incomplete_application"] = {
+            "event_index": event_index,
+            "target": "WAITING_FOR_DEPENDENCY",
+            "transition_detail": transition_detail,
+        }
         atomic_json(store.state_file, state)
-        return store.transition(
-            "WAITING_FOR_DEPENDENCY",
-            {
-                "reason_code": "REQUIRED_DEPENDENCY_UNAVAILABLE",
-                "dependencies": dependencies,
-                "remaining_work": wait["remaining_work"],
-            },
-        )
+        return store.transition("WAITING_FOR_DEPENDENCY", transition_detail)
 
-    implementation = worktree or Path(state.get("resources", {}).get("implementation_worktree") or "")
-    if not str(implementation):
+    raw_implementation = (
+        str(worktree)
+        if worktree is not None
+        else str(state.get("resources", {}).get("implementation_worktree") or "")
+    )
+    if not raw_implementation:
         raise ValidationError("coding progress checkpoint requires an implementation worktree")
+    implementation = worktree or Path(raw_implementation)
     checkpoint = _coding_progress_checkpoint(state, implementation, detail)
     history = state.setdefault("coding_progress_checkpoints", [])
     repeated = any(
@@ -1611,16 +1648,22 @@ def _retry_coding(
     )
     history.append(checkpoint["hash"])
     state["last_coding_progress_checkpoint"] = checkpoint
-    atomic_json(store.state_file, state)
     if state["coding_no_progress_cycles"] >= config["loops"].get("max_no_progress_cycles", 3):
-        return store.transition(
-            "BLOCKED_BY_NO_PROGRESS",
-            {
-                "checkpoint": checkpoint,
-                "cycles": state["coding_no_progress_cycles"],
-            },
-        )
-    return store.transition("CODING_RUNNING")
+        target = "BLOCKED_BY_NO_PROGRESS"
+        transition_detail = {
+            "checkpoint": checkpoint,
+            "cycles": state["coding_no_progress_cycles"],
+        }
+    else:
+        target = "CODING_RUNNING"
+        transition_detail = {}
+    state["coding_incomplete_application"] = {
+        "event_index": event_index,
+        "target": target,
+        "transition_detail": transition_detail,
+    }
+    atomic_json(store.state_file, state)
+    return store.transition(target, transition_detail or None)
 
 
 def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, Any]:
@@ -1694,6 +1737,14 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
             if state["state"] == "CODING_REPORTED":
                 state = store.transition("COMPLETION_VERIFYING")
 
+            if state["state"] == "CODING_INCOMPLETE":
+                _, detail = _coding_incomplete_event(state)
+                worktree = Path(state["resources"]["implementation_worktree"])
+                state = _retry_coding(store, state, config, detail, worktree)
+                if state["state"] in TERMINAL or state["state"] in {"WAITING_FOR_BUDGET", "WAITING_FOR_DEPENDENCY"}:
+                    break
+                continue
+
             if state["state"] == "COMPLETION_VERIFYING":
                 task = task_by_id(state["manifest"], state["current_task_id"])
                 worktree = Path(state["resources"]["implementation_worktree"])
@@ -1732,20 +1783,32 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
             if state["state"] in {"CANDIDATE_PREPARING", "FIX_COMMIT_PREPARING"}:
                 task = task_by_id(state["manifest"], state["current_task_id"])
                 worktree = Path(state["resources"]["implementation_worktree"])
-                selected = git.stage_product_changes(worktree, include_work_items=state["manifest"].get("source", {}).get("kind") == "local")
-                if not selected:
-                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "no implementation changes to commit", "task": task["id"]})
-                    break
                 reviews = state.setdefault("task_reviews", {}).setdefault(task["id"], [])
                 kind = "review-fix" if state["state"] == "FIX_COMMIT_PREPARING" else "candidate"
                 review_round = len(reviews) if kind == "review-fix" else None
-                sha = git.commit(_commit_message(state["manifest"], task, kind=kind, review_round=review_round), worktree)
+                message = _commit_message(state["manifest"], task, kind=kind, review_round=review_round)
+                sha = _commit_with_recovery(
+                    store,
+                    state,
+                    git,
+                    worktree,
+                    message=message,
+                    operation_kind=kind,
+                    include_work_items=state["manifest"].get("source", {}).get("kind") == "local",
+                )
+                if not sha:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "no implementation changes to commit", "task": task["id"]})
+                    break
                 record_commit(task, sha, kind, review_round)
                 state["candidate_commit"] = sha
                 atomic_json(store.state_file, state)
                 state = store.transition("CANDIDATE_COMMITTED", {"task": task["id"], "candidate": sha, "kind": kind})
+                if state["state"] == "WAITING_FOR_BUDGET":
+                    break
 
             if state["state"] == "CANDIDATE_COMMITTED":
+                if state.pop("commit_recovery", None) is not None:
+                    atomic_json(store.state_file, state)
                 if state.get("holistic_fix_pending"):
                     state["holistic_fix_pending"] = False
                     atomic_json(store.state_file, state)
@@ -1759,7 +1822,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 sha = git.head(state["resources"]["epic_branch"])
                 cycle = len(state.setdefault("task_reviews", {}).setdefault(task["id"], [])) + 1
                 review = _review_worktree_path(worktree, "task", cycle, sha)
-                git.add_review_worktree(review, sha)
+                _ensure_review_worktree(git, review, sha)
                 state["resources"]["review_worktree"] = str(review)
                 state["candidate_commit"] = sha
                 atomic_json(store.state_file, state)
@@ -1868,7 +1931,7 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 sha = git.head(state["resources"]["epic_branch"])
                 cycle = len(state.get("holistic_reviews", [])) + 1
                 review = _review_worktree_path(worktree, "epic", cycle, sha)
-                git.add_review_worktree(review, sha)
+                _ensure_review_worktree(git, review, sha)
                 state["resources"]["review_worktree"] = str(review)
                 state["candidate_commit"] = sha
                 atomic_json(store.state_file, state)
@@ -1982,19 +2045,30 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
 
             if state["state"] == "HOLISTIC_FIX_COMMIT_PREPARING":
                 worktree = Path(state["resources"]["implementation_worktree"])
-                selected = git.stage_product_changes(worktree, include_work_items=state["manifest"].get("source", {}).get("kind") == "local")
-                if not selected:
-                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "holistic fix produced no changes"})
-                    break
                 epic_issue = state["manifest"].get("source", {}).get("epic_issue")
                 message = "fix: address holistic Epic review"
                 if epic_issue is not None:
                     message += f"\n\nEpic: #{epic_issue}\nReview: holistic round {len(state['holistic_reviews'])}"
-                sha = git.commit(message, worktree)
-                state.setdefault("holistic_fix_commits", []).append({"sha": sha, "review_round": len(state["holistic_reviews"])})
+                sha = _commit_with_recovery(
+                    store,
+                    state,
+                    git,
+                    worktree,
+                    message=message,
+                    operation_kind="holistic-review-fix",
+                    include_work_items=state["manifest"].get("source", {}).get("kind") == "local",
+                )
+                if not sha:
+                    state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "holistic fix produced no changes"})
+                    break
+                commits = state.setdefault("holistic_fix_commits", [])
+                if not any(item.get("sha") == sha for item in commits if isinstance(item, dict)):
+                    commits.append({"sha": sha, "review_round": len(state["holistic_reviews"])})
                 state["candidate_commit"] = sha
                 atomic_json(store.state_file, state)
                 state = store.transition("CANDIDATE_COMMITTED", {"candidate": sha, "kind": "holistic-review-fix"})
+                if state["state"] == "WAITING_FOR_BUDGET":
+                    break
 
             atomic_json(store.state_file, state)
             _write_reports(store, state)
