@@ -1462,15 +1462,15 @@ def _ensure_branch_worktree(
     expected_projections = contract_projection_hashes or {}
     for relative in product_changes:
         expected_hash = expected_projections.get(relative.replace("\\", "/"))
-        target = path / relative
-        actual_hash = (
-            hashlib.sha256(target.read_bytes()).hexdigest()
-            if expected_hash and target.is_file()
-            else None
-        )
-        if actual_hash != expected_hash:
+        if expected_hash is None:
             raise UnsafeOperation(
                 "existing implementation worktree contains unexpected product drift across the creation recovery boundary"
+            )
+        target = path / relative
+        actual_hash = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else None
+        if actual_hash != expected_hash:
+            raise UnsafeOperation(
+                "existing implementation worktree contains changed contract projection content across the creation recovery boundary"
             )
     return path
 
