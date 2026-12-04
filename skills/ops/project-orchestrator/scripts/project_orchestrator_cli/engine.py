@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .contracts import DependencyError, OrchestratorError, ValidationError, validate_json_schema
+from .contracts import DependencyError, OrchestratorError, UnsafeOperation, ValidationError, validate_json_schema
 from .external_recommendations import dedupe_external_recommendations
 from .git_service import GitService
 from .integration_gates import validate_integration_config
@@ -1408,6 +1408,100 @@ def _commit_message(manifest: dict[str, Any], task: dict[str, Any], *, kind: str
 
 def _review_worktree_path(implementation: Path, kind: str, cycle: int, sha: str) -> Path:
     return implementation.parent / f"review-{kind}-{cycle}-{sha[:8]}"
+
+
+def _ensure_branch_worktree(git: GitService, path: Path, branch: str, base: str) -> Path:
+    git.ensure_branch(branch, base)
+    if not path.exists():
+        git.add_worktree(path, branch)
+        return path
+
+    current_branch = git.current_branch(path)
+    current_head = git.head("HEAD", cwd=path)
+    branch_head = git.head(branch)
+    if current_branch != branch or current_head != branch_head:
+        raise UnsafeOperation(
+            "existing implementation worktree does not match the expected managed branch/head"
+        )
+    return path
+
+
+def _ensure_review_worktree(git: GitService, path: Path, commit: str) -> Path:
+    if not path.exists():
+        git.add_review_worktree(path, commit)
+        return path
+
+    current_branch = git.current_branch(path)
+    current_head = git.head("HEAD", cwd=path)
+    if current_branch or current_head != commit:
+        raise UnsafeOperation(
+            "existing review worktree does not match the expected detached candidate"
+        )
+    return path
+
+
+def _commit_with_recovery(
+    store: RunStore,
+    state: dict[str, Any],
+    git: GitService,
+    worktree: Path,
+    *,
+    message: str,
+    operation_kind: str,
+    include_work_items: bool,
+) -> str | None:
+    recovery = state.get("commit_recovery")
+    if recovery is None:
+        recovery = {
+            "operation_kind": operation_kind,
+            "pre_head": git.head("HEAD", cwd=worktree),
+            "message": message,
+            "include_work_items": include_work_items,
+            "worktree": str(worktree),
+            "reconciled_sha": None,
+        }
+        state["commit_recovery"] = recovery
+        atomic_json(store.state_file, state)
+    elif not isinstance(recovery, dict):
+        raise UnsafeOperation("commit recovery state is malformed")
+
+    expected = {
+        "operation_kind": operation_kind,
+        "message": message,
+        "include_work_items": include_work_items,
+        "worktree": str(worktree),
+    }
+    for key, value in expected.items():
+        if recovery.get(key) != value:
+            raise UnsafeOperation(f"commit recovery identity mismatch for {key}")
+
+    pre_head = str(recovery.get("pre_head") or "")
+    if not pre_head:
+        raise UnsafeOperation("commit recovery is missing pre-commit HEAD")
+    current_head = git.head("HEAD", cwd=worktree)
+
+    if current_head == pre_head:
+        selected = git.stage_product_changes(worktree, include_work_items=include_work_items)
+        if not selected:
+            return None
+        recovery["selected_paths"] = selected
+        atomic_json(store.state_file, state)
+        current_head = git.commit(message, worktree)
+    else:
+        if not git.clean(worktree):
+            raise UnsafeOperation(
+                "worktree HEAD advanced across commit boundary but the worktree is not clean"
+            )
+        parent = git.head("HEAD^", cwd=worktree)
+        actual_message = git.run("log", "-1", "--format=%B", cwd=worktree).strip()
+        if parent != pre_head or actual_message != message.strip():
+            raise UnsafeOperation(
+                "worktree HEAD advanced by an unrelated commit across the recovery boundary"
+            )
+
+    recovery["reconciled_sha"] = current_head
+    atomic_json(store.state_file, state)
+    return current_head
 
 
 def _wait_for_provider(store: RunStore, state: dict[str, Any], config: dict[str, Any], resume_state: str, exc: Exception) -> dict[str, Any]:
