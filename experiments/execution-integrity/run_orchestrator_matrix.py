@@ -216,8 +216,11 @@ def run_interrupted(
                 if failure:
                     terminate_tree(process)
                     raise common.RunnerError(f"{variant}: Windows sandbox 267: {failure}")
-                if current == "COMPLETION_VERIFYING" and changed_worktree(state):
-                    print("interrupt_point=implementation-present/completion-verification-pending", flush=True)
+                if current in {"CODING_REPORTED", "COMPLETION_VERIFYING"} and changed_worktree(state):
+                    print(
+                        f"interrupt_point=implementation-present/pre-completion-settle state={current}",
+                        flush=True,
+                    )
                     interrupt_process(process)
                     interrupted = True
                     break
