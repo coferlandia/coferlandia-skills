@@ -341,6 +341,7 @@ def main() -> int:
     codex = common.codex_path()
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
 
     version = common.run([str(codex), "--version"], env=env).stdout.strip()
     login = common.run([str(codex), "login", "status"], env=env, check=False)
