@@ -5,7 +5,7 @@
 ### Added
 
 - Persists finite cumulative execution budgets and per-operation STARTED/FINISHED provider records in the canonical run state.
-- Projects compact current status and actionable incident reports deterministically from that state, with explicit unknown usage rather than estimates.
+- Projects compact current status and actionable incident/closeout reports deterministically from that state; structured provider token usage is captured when exposed, while unknown usage and all unverified costs remain null.
 - Adds explicit audited budget extension on resume/retry after recoverable WAITING_FOR_BUDGET safe-stops.
 
 ### Changed
