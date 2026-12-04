@@ -1405,13 +1405,17 @@ def _review_worktree_path(implementation: Path, kind: str, cycle: int, sha: str)
 
 def _ensure_branch_worktree(git: GitService, path: Path, branch: str, base: str) -> Path:
     git.ensure_branch(branch, base)
+    branch_head = git.head(branch)
+    if branch_head != base:
+        raise UnsafeOperation(
+            "managed implementation branch advanced across the worktree-creation recovery boundary"
+        )
     if not path.exists():
         git.add_worktree(path, branch)
         return path
 
     current_branch = git.current_branch(path)
     current_head = git.head("HEAD", cwd=path)
-    branch_head = git.head(branch)
     if current_branch != branch or current_head != branch_head:
         raise UnsafeOperation(
             "existing implementation worktree does not match the expected managed branch/head"
@@ -1787,15 +1791,22 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 kind = "review-fix" if state["state"] == "FIX_COMMIT_PREPARING" else "candidate"
                 review_round = len(reviews) if kind == "review-fix" else None
                 message = _commit_message(state["manifest"], task, kind=kind, review_round=review_round)
-                sha = _commit_with_recovery(
-                    store,
-                    state,
-                    git,
-                    worktree,
-                    message=message,
-                    operation_kind=kind,
-                    include_work_items=state["manifest"].get("source", {}).get("kind") == "local",
-                )
+                try:
+                    sha = _commit_with_recovery(
+                        store,
+                        state,
+                        git,
+                        worktree,
+                        message=message,
+                        operation_kind=kind,
+                        include_work_items=state["manifest"].get("source", {}).get("kind") == "local",
+                    )
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "candidate commit recovery failed", "error": str(exc), "kind": kind},
+                    )
+                    break
                 if not sha:
                     state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "no implementation changes to commit", "task": task["id"]})
                     break
@@ -1822,7 +1833,14 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 sha = git.head(state["resources"]["epic_branch"])
                 cycle = len(state.setdefault("task_reviews", {}).setdefault(task["id"], [])) + 1
                 review = _review_worktree_path(worktree, "task", cycle, sha)
-                _ensure_review_worktree(git, review, sha)
+                try:
+                    _ensure_review_worktree(git, review, sha)
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "task review worktree recovery failed", "error": str(exc), "candidate": sha},
+                    )
+                    break
                 state["resources"]["review_worktree"] = str(review)
                 state["candidate_commit"] = sha
                 atomic_json(store.state_file, state)
@@ -1931,7 +1949,14 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 sha = git.head(state["resources"]["epic_branch"])
                 cycle = len(state.get("holistic_reviews", [])) + 1
                 review = _review_worktree_path(worktree, "epic", cycle, sha)
-                _ensure_review_worktree(git, review, sha)
+                try:
+                    _ensure_review_worktree(git, review, sha)
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "holistic review worktree recovery failed", "error": str(exc), "candidate": sha},
+                    )
+                    break
                 state["resources"]["review_worktree"] = str(review)
                 state["candidate_commit"] = sha
                 atomic_json(store.state_file, state)
@@ -2049,15 +2074,22 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 message = "fix: address holistic Epic review"
                 if epic_issue is not None:
                     message += f"\n\nEpic: #{epic_issue}\nReview: holistic round {len(state['holistic_reviews'])}"
-                sha = _commit_with_recovery(
-                    store,
-                    state,
-                    git,
-                    worktree,
-                    message=message,
-                    operation_kind="holistic-review-fix",
-                    include_work_items=state["manifest"].get("source", {}).get("kind") == "local",
-                )
+                try:
+                    sha = _commit_with_recovery(
+                        store,
+                        state,
+                        git,
+                        worktree,
+                        message=message,
+                        operation_kind="holistic-review-fix",
+                        include_work_items=state["manifest"].get("source", {}).get("kind") == "local",
+                    )
+                except OrchestratorError as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "holistic fix commit recovery failed", "error": str(exc)},
+                    )
+                    break
                 if not sha:
                     state = store.transition("BLOCKED_BY_NO_PROGRESS", {"reason": "holistic fix produced no changes"})
                     break
