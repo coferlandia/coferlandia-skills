@@ -83,9 +83,12 @@ evidence.
 Credential used by the external clean-room controller to authorize the synthetic GitHub fixture and
 granted only to the Integration profile under a dedicated custom variable.
 
-For a conformance PASS, the credential must prove repository-scoped least privilege. The reference
-path is a GitHub App installation token whose installation can expose exactly this repository and an
-effective WRITE repository role without MAINTAIN/ADMIN authority.
+For a conformance PASS, the credential must prove repository-scoped least privilege **before any
+synthetic GitHub mutation**. The reference path is a GitHub App installation token whose installation
+exposes exactly this repository and whose observed repository permission is WRITE rather than
+MAINTAIN/ADMIN.
+
+The harness fails closed before creating branches, Issues, or PRs when that scope cannot be observed.
 
 A fine-grained PAT may be operationally usable, but if the run cannot independently prove its
 repository scope and effective authority, P06 remains UNVERIFIED and the clean-room run cannot PASS.
