@@ -441,7 +441,25 @@ def _epic_slug(manifest: dict[str, Any]) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", raw.lower()).strip("-") or "epic"
 
 
-def _worktree_assignment(repo: Path, config: dict[str, Any], run_id: str, manifest: dict[str, Any], base: str) -> dict[str, str]:
+def _contract_projection_hashes(repo: Path, manifest: dict[str, Any]) -> dict[str, str]:
+    projections: dict[str, str] = {}
+    for node in [manifest.get("epic", {}), *manifest.get("tasks", [])]:
+        raw = node.get("path")
+        if not raw:
+            continue
+        source = Path(raw)
+        source = source if source.is_absolute() else repo / source
+        if not source.is_file():
+            continue
+        try:
+            relative = source.resolve().relative_to(repo.resolve())
+        except ValueError:
+            continue
+        projections[str(relative).replace("\\", "/")] = hashlib.sha256(source.read_bytes()).hexdigest()
+    return dict(sorted(projections.items()))
+
+
+def _worktree_assignment(repo: Path, config: dict[str, Any], run_id: str, manifest: dict[str, Any], base: str) -> dict[str, Any]:
     root = (repo / config["git"]["worktree_root"]).resolve()
     branch = f"{config['git']['branch_prefix']}/{run_id}/{_epic_slug(manifest)}"
     path = root / repo.name / run_id / "implementation"
@@ -450,10 +468,16 @@ def _worktree_assignment(repo: Path, config: dict[str, Any], run_id: str, manife
         "implementation_worktree": str(path),
         "review_pattern": str(path.parent / "review-<kind>-<cycle>-<short-sha>"),
         "base_commit": base,
+        "contract_projection_hashes": _contract_projection_hashes(repo, manifest),
     }
 
 
-def _copy_contracts_to_worktree(repo: Path, worktree: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+def _copy_contracts_to_worktree(
+    repo: Path,
+    worktree: Path,
+    manifest: dict[str, Any],
+    projection_hashes: dict[str, str] | None = None,
+) -> dict[str, Any]:
     copied = json.loads(json.dumps(manifest))
     for node in [copied.get("epic", {}), *copied.get("tasks", [])]:
         raw = node.get("path")
@@ -467,10 +491,18 @@ def _copy_contracts_to_worktree(repo: Path, worktree: Path, manifest: dict[str, 
             relative = source.resolve().relative_to(repo.resolve())
         except ValueError:
             continue
+        relative_text = str(relative).replace("\\", "/")
+        if projection_hashes is not None:
+            expected_hash = projection_hashes.get(relative_text)
+            actual_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+            if not expected_hash or actual_hash != expected_hash:
+                raise UnsafeOperation(
+                    f"contract projection source changed across recovery boundary: {relative_text}"
+                )
         target = worktree / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
-        node["path"] = str(relative).replace("\\", "/")
+        node["path"] = relative_text
     manifest_path = worktree / ".agent" / "work-items" / _epic_slug(copied) / "manifest.json"
     if copied.get("source", {}).get("kind") == "github":
         manifest_path = worktree / ".agent" / "work-items" / f"epic-{copied['source']['epic_issue']}" / "manifest.json"
@@ -1403,7 +1435,13 @@ def _review_worktree_path(implementation: Path, kind: str, cycle: int, sha: str)
     return implementation.parent / f"review-{kind}-{cycle}-{sha[:8]}"
 
 
-def _ensure_branch_worktree(git: GitService, path: Path, branch: str, base: str) -> Path:
+def _ensure_branch_worktree(
+    git: GitService,
+    path: Path,
+    branch: str,
+    base: str,
+    contract_projection_hashes: dict[str, str] | None = None,
+) -> Path:
     git.ensure_branch(branch, base)
     branch_head = git.head(branch)
     if branch_head != base:
@@ -1421,10 +1459,19 @@ def _ensure_branch_worktree(git: GitService, path: Path, branch: str, base: str)
             "existing implementation worktree does not match the expected managed branch/head"
         )
     product_changes = git.product_change_paths(path, include_work_items=False)
-    if product_changes:
-        raise UnsafeOperation(
-            "existing implementation worktree contains product changes across the creation recovery boundary"
+    expected_projections = contract_projection_hashes or {}
+    for relative in product_changes:
+        expected_hash = expected_projections.get(relative.replace("\\", "/"))
+        target = path / relative
+        actual_hash = (
+            hashlib.sha256(target.read_bytes()).hexdigest()
+            if expected_hash and target.is_file()
+            else None
         )
+        if actual_hash != expected_hash:
+            raise UnsafeOperation(
+                "existing implementation worktree contains unexpected product drift across the creation recovery boundary"
+            )
     return path
 
 
@@ -1466,9 +1513,22 @@ def _complete_epic_worktree_creation(
     if not branch or not raw_path:
         raise UnsafeOperation("epic worktree assignment is incomplete")
     implementation = Path(raw_path)
-    _ensure_branch_worktree(git, implementation, branch, state["base_commit"])
+    raw_projections = assignment.get("contract_projection_hashes")
+    projections = raw_projections if isinstance(raw_projections, dict) else {}
+    _ensure_branch_worktree(
+        git,
+        implementation,
+        branch,
+        state["base_commit"],
+        projections,
+    )
 
-    state["manifest"] = _copy_contracts_to_worktree(repo, implementation, state["manifest"])
+    state["manifest"] = _copy_contracts_to_worktree(
+        repo,
+        implementation,
+        state["manifest"],
+        projections,
+    )
     state["resources"] = {
         **state.get("resources", {}),
         "implementation_worktree": str(implementation),
