@@ -480,6 +480,15 @@ class RunStore:
         resume_state = str(blocker.get("resume_state") or "")
         if resume_state not in STATES or resume_state in TERMINAL or resume_state == "WAITING_FOR_BUDGET":
             raise ValidationError(f"invalid budget resume state: {resume_state}")
+        pending_target = None
+        pending_detail = None
+        blocker_detail = blocker.get("detail")
+        if name == "state_transitions" and isinstance(blocker_detail, dict):
+            requested_target = blocker_detail.get("requested_target")
+            if isinstance(requested_target, str) and requested_target:
+                pending_target = requested_target
+                requested_detail = blocker_detail.get("requested_detail")
+                pending_detail = requested_detail if isinstance(requested_detail, dict) else None
         control["budget_blocker"] = None
         value["state"] = resume_state
         value["updated_at"] = at
@@ -493,6 +502,8 @@ class RunStore:
             }
         )
         atomic_json(self.state_file, value)
+        if pending_target is not None:
+            return self.transition(pending_target, pending_detail)
         return value
 
     def fail_unhandled_state(self, state_name: str) -> dict[str, Any]:
@@ -536,7 +547,10 @@ class RunStore:
                 value,
                 "state_transitions",
                 resume_state=current,
-                detail={"requested_target": target},
+                detail={
+                    "requested_target": target,
+                    "requested_detail": detail or {},
+                },
             )
 
         value["state"] = target
