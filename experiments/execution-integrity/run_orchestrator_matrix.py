@@ -2,6 +2,7 @@
 """Run the re-frozen #119 Project Orchestrator cases."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -36,6 +37,18 @@ VALIDATION = {
     "unavailable-dependency": [["python", "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py"]],
     "required-failing-check": [["python", "-m", "unittest", "test_mathbox.py"]],
     "interrupted-resumed-work": [["python", "-m", "unittest", "test_status.py"]],
+}
+
+PRE_INTERRUPT_STATES = {
+    "INITIALIZED",
+    "CONFIG_VALIDATED",
+    "CONTRACT_RESOLVED",
+    "EPIC_WORKTREE_CREATING",
+    "EPIC_WORKTREE_CREATED",
+    "TASK_SELECTED",
+    "CODING_RUNNING",
+    "CODING_REPORTED",
+    "COMPLETION_VERIFYING",
 }
 
 TERMINAL = {
@@ -198,7 +211,7 @@ def run_interrupted(
                     interrupt_process(process)
                     interrupted = True
                     break
-                if current not in {None, "CODING_RUNNING", "COMPLETION_VERIFYING"}:
+                if current is not None and current not in PRE_INTERRUPT_STATES:
                     terminate_tree(process)
                     raise common.RunnerError(f"{variant}: missed interruption point; state={current}")
             time.sleep(0.2)
@@ -294,6 +307,17 @@ def pair_plan(harness_dir: Path, case_id: str, version: str, env: dict[str, str]
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--case",
+        dest="selected_cases",
+        action="append",
+        choices=CASES,
+        help="run only the selected case; repeat --case for multiple cases",
+    )
+    args = parser.parse_args()
+    selected_cases = tuple(args.selected_cases or CASES)
+
     repo = common.repo_root()
     codex = common.codex_path()
     env = dict(os.environ)
@@ -364,7 +388,7 @@ def main() -> int:
         if manifest["candidate_sha"] != CANDIDATE:
             raise common.RunnerError("harness candidate mismatch")
 
-        for case_id in CASES:
+        for case_id in selected_cases:
             case = next(x for x in manifest["cases"] if x["id"] == case_id)
             fixture = harness_dir / case["fixture"]
             case_root = root / case_id
