@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_sha": "a85df541dddc5e13703fc4124a5ef8d0d2f9f89a",
-  "candidate_sha": "690e70370c6294ed50351b6606363379bf03b787",
+  "candidate_sha": "dfc0f48e95e773944dbf9ec7e1bd0df44d422a53",
   "cases": [
     {
       "id": "omitted-criterion",

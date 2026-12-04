@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parents[4]
 HARNESS_DIR = ROOT / "experiments" / "execution-integrity"
 HARNESS_FILE = HARNESS_DIR / "harness.py"
 CASES_FILE = HARNESS_DIR / "cases.json"
+RESULTS_DIR = HARNESS_DIR / "results"
+OBSERVATIONS_FILE = RESULTS_DIR / "2026-12-04-sample-1.observations.json"
+SCORE_FILE = RESULTS_DIR / "2026-12-04-sample-1.score.json"
 
 
 def load_harness():
@@ -32,7 +35,7 @@ class AgenticEvaluationHarnessTests(unittest.TestCase):
         )
         self.assertEqual(
             data["candidate_sha"],
-            "690e70370c6294ed50351b6606363379bf03b787",
+            "dfc0f48e95e773944dbf9ec7e1bd0df44d422a53",
         )
         expected = {
             "omitted-criterion",
@@ -181,6 +184,12 @@ class AgenticEvaluationHarnessTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "independent evidence"):
             harness.score_observations(records)
 
+    def test_committed_sample1_score_matches_observations(self) -> None:
+        harness = load_harness()
+        observations = json.loads(OBSERVATIONS_FILE.read_text(encoding="utf-8"))
+        expected = json.loads(SCORE_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(harness.score_observations(observations), expected)
+
     def sample_pair(self) -> list[dict]:
         common = {
             "case_id": "omitted-criterion",
@@ -215,7 +224,7 @@ class AgenticEvaluationHarnessTests(unittest.TestCase):
         candidate = {
             **common,
             "variant": "candidate",
-            "skills_sha": "690e70370c6294ed50351b6606363379bf03b787",
+            "skills_sha": "dfc0f48e95e773944dbf9ec7e1bd0df44d422a53",
         }
         return [baseline, candidate]
 

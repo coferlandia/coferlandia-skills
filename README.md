@@ -181,11 +181,7 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.30.1 — 2026-12-03**
-
-| Changed skill | Version | Main change |
-|---|---:|---|
-| project-orchestrator | 2.12 | Keeps exact reviewer candidate/base identity under deterministic controller ownership while preserving fail-closed semantic review validation. |
+**v2.30.2 — 2026-12-04**
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

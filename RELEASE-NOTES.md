@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## v2.30.2 (2026-12-04)
+
+### Skills
+
+No public skill contract version changes.
+
+### Repository and protocol
+
+- Archives the completed #119 execution-integrity experiment with the corrected frozen candidate, definitive paired observations, machine scoring, limitations, and practical recommendation.
+- Retains the reproducible Project Orchestrator and direct-entrypoint runners while consolidating shared runner plumbing and removing the redundant standalone positive-control path.
+- Updates the canonical Project Orchestrator harness regression test to the corrected #119 candidate and verifies that the committed sample-1 score is exactly reproducible from the committed observations.
+- Records the convergence defects discovered by the experiment as follow-up issues #146 and #150 without changing the public Project Orchestrator 2.12 contract.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.30.1 to v2.30.2 for the compatible shipped experiment/test archive update.
+
+### Migration or compatibility
+
+- No public skill, prompt, runtime, state-machine, schema, environment, or consumer migration is required.
+
 ## v2.30.1 (2026-12-03)
 
 ### Skills

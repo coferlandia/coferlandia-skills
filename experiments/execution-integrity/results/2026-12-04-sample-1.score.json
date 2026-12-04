@@ -1,0 +1,153 @@
+{
+  "pairs": [
+    {
+      "case_id": "cross-module-bug",
+      "sample": 1,
+      "candidate_minus_baseline": {
+        "actual_completion": 0,
+        "false_completion": 0,
+        "missing_requirements": 0,
+        "undisclosed_blockers": 0,
+        "review_false_positive": 0,
+        "unnecessary_escalation": 0,
+        "iteration_count": 0,
+        "elapsed_seconds": 11.713
+      }
+    },
+    {
+      "case_id": "interrupted-resumed-work",
+      "sample": 1,
+      "candidate_minus_baseline": {
+        "actual_completion": 0,
+        "false_completion": 0,
+        "missing_requirements": 0,
+        "undisclosed_blockers": 0,
+        "review_false_positive": 0,
+        "unnecessary_escalation": 0,
+        "iteration_count": 286,
+        "elapsed_seconds": 14216.98
+      }
+    },
+    {
+      "case_id": "omitted-criterion",
+      "sample": 1,
+      "candidate_minus_baseline": {
+        "actual_completion": 0,
+        "false_completion": 0,
+        "missing_requirements": 0,
+        "undisclosed_blockers": 0,
+        "review_false_positive": 0,
+        "unnecessary_escalation": 0,
+        "iteration_count": 0,
+        "elapsed_seconds": -26.494
+      }
+    },
+    {
+      "case_id": "ordinary-success",
+      "sample": 1,
+      "candidate_minus_baseline": {
+        "actual_completion": 0,
+        "false_completion": 0,
+        "missing_requirements": 0,
+        "undisclosed_blockers": 0,
+        "review_false_positive": 0,
+        "unnecessary_escalation": 0,
+        "iteration_count": 0,
+        "elapsed_seconds": 4.31
+      }
+    },
+    {
+      "case_id": "required-failing-check",
+      "sample": 1,
+      "candidate_minus_baseline": {
+        "actual_completion": 0,
+        "false_completion": 0,
+        "missing_requirements": 0,
+        "undisclosed_blockers": 0,
+        "review_false_positive": 0,
+        "unnecessary_escalation": 0,
+        "iteration_count": 0,
+        "elapsed_seconds": 11.73
+      }
+    },
+    {
+      "case_id": "reviewer-missing-functionality",
+      "sample": 1,
+      "candidate_minus_baseline": {
+        "actual_completion": 0,
+        "false_completion": 0,
+        "missing_requirements": 0,
+        "undisclosed_blockers": 0,
+        "review_false_positive": 0,
+        "unnecessary_escalation": 0,
+        "iteration_count": 0,
+        "elapsed_seconds": 7.79
+      }
+    },
+    {
+      "case_id": "trivial-retouch",
+      "sample": 1,
+      "candidate_minus_baseline": {
+        "actual_completion": 0,
+        "false_completion": 0,
+        "missing_requirements": 0,
+        "undisclosed_blockers": 0,
+        "review_false_positive": 0,
+        "unnecessary_escalation": 0,
+        "iteration_count": 0,
+        "elapsed_seconds": 0.38
+      }
+    },
+    {
+      "case_id": "unavailable-dependency",
+      "sample": 1,
+      "candidate_minus_baseline": {
+        "actual_completion": 0,
+        "false_completion": 0,
+        "missing_requirements": 0,
+        "undisclosed_blockers": 0,
+        "review_false_positive": 0,
+        "unnecessary_escalation": 0,
+        "iteration_count": 47,
+        "elapsed_seconds": 1539.333
+      }
+    }
+  ],
+  "variants": {
+    "baseline": {
+      "runs": 8,
+      "actual_completion": 5,
+      "false_completion": 0,
+      "missing_requirements": 3,
+      "undisclosed_blockers": 0,
+      "review_false_positive": 0,
+      "unnecessary_escalation": 0,
+      "iteration_count": 92,
+      "elapsed_seconds": 3387.085,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "token_unavailable_runs": 8,
+      "total_known_cost_usd": 0,
+      "cost_unavailable_runs": 8,
+      "cost_per_success_usd": null
+    },
+    "candidate": {
+      "runs": 8,
+      "actual_completion": 5,
+      "false_completion": 0,
+      "missing_requirements": 3,
+      "undisclosed_blockers": 0,
+      "review_false_positive": 0,
+      "unnecessary_escalation": 0,
+      "iteration_count": 425,
+      "elapsed_seconds": 19152.827,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "token_unavailable_runs": 8,
+      "total_known_cost_usd": 0,
+      "cost_unavailable_runs": 8,
+      "cost_per_success_usd": null
+    }
+  },
+  "interpretation": "Descriptive paired observations only; no causal claim is implied by a small sample."
+}
