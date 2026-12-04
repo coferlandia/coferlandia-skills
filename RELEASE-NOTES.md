@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## v2.31.0 (2026-12-04)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| project-orchestrator | 2.12 | 2.13 | Adds persistent bounded execution, pre-provider attempt reservation, compact operational state, incident projections, and audited budget recovery. |
+
+### Repository and protocol
+
+- Makes provider attempts, malformed-result cycles, state transitions, provider wall-clock time, provider waits, and review/fix cycles finite and cumulative across fallback, retry, and resume.
+- Persists STARTED provider operations before process execution so interruption cannot erase consumed attempt budget or operation identity.
+- Adds deterministic CURRENT-STATUS and INCIDENT projections from canonical run-state.json, with explicit unknown usage and no second history store.
+- Safe-stops active states without execution handlers instead of permitting controller spin; specific interrupted-state recovery remains owned by follow-up #150.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.30.2 to v2.31.0 for the compatible Project Orchestrator capability addition.
+
+### Migration or compatibility
+
+- Existing configuration version 2 remains valid through default merging; newly generated configuration uses finite wait/review ceilings and execution-budget defaults.
+- Existing run-state schema version 2 remains canonical. New runs add execution_control, controller revision, and config fingerprint fields; persisted projections remain additive.
+- Direct-plan, task-execution, contract coverage, independent review, Git lifecycle, and #119 historical experiment evidence remain unchanged.
+
+
 ## v2.30.2 (2026-12-04)
 
 ### Skills
