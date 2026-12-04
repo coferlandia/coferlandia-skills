@@ -42,7 +42,9 @@ does not delete it, infer process ownership, or start a duplicate provider.
 
 Persisted `CODING_INCOMPLETE`, `FIXING`, and `HOLISTIC_FIXING` have explicit idempotent recovery
 paths. A coding-incomplete result is applied once from its persisted transition event even if
-transition-budget exhaustion temporarily moves the run through WAITING_FOR_BUDGET. Fix recovery
+transition-budget exhaustion temporarily moves the run through WAITING_FOR_BUDGET. Explicit
+dependency retry moves the active wait observation into history atomically with the transition
+attempt, preserving dependency identity even when the transition budget blocks. Fix recovery
 reuses the already-consumed review/fix cycle and persisted review findings. Completion-verifier
 interruption resumes `COMPLETION_VERIFYING`; it returns to coding only when current semantic or
 deterministic evidence actually reports unresolved authorized implementation work.
