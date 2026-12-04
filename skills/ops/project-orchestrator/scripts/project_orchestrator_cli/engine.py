@@ -273,6 +273,8 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
     attempts = [item for item in state.get("provider_attempts", []) if isinstance(item, dict)]
     last_attempt = attempts[-1] if attempts else None
     blocker = control.get("budget_blocker")
+    if blocker is None and isinstance(state.get("recovery_blocker"), dict):
+        blocker = state.get("recovery_blocker")
     if blocker is None and state.get("state") == "WAITING_FOR_DEPENDENCY":
         blocker = state.get("dependency_wait")
     if blocker is None and (
@@ -331,8 +333,12 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
         "epic_issue": source.get("epic_issue"),
         "current_task": current_task_id,
         "current_task_issue": current_task.get("issue") if current_task else None,
-        "next_operation": _NEXT_OPERATION.get(str(state.get("state"))) or (
-            "none" if state.get("state") in TERMINAL else "safe-stop-unhandled-state"
+        "next_operation": (
+            "resolve-active-provider-process"
+            if isinstance(state.get("recovery_blocker"), dict)
+            else _NEXT_OPERATION.get(str(state.get("state"))) or (
+                "none" if state.get("state") in TERMINAL else "safe-stop-unhandled-state"
+            )
         ),
         "controller": state.get("controller"),
         "config_fingerprint": state.get("config_fingerprint"),
@@ -595,11 +601,11 @@ def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
     }
 
     incident_states = set(TERMINAL) - {"PROJECT_COMPLETED"}
-    incident_active = state.get("state") in incident_states or state.get("state") in {
-        "WAITING_FOR_PROVIDER",
-        "WAITING_FOR_DEPENDENCY",
-        "WAITING_FOR_BUDGET",
-    }
+    incident_active = (
+        state.get("state") in incident_states
+        or state.get("state") in {"WAITING_FOR_PROVIDER", "WAITING_FOR_DEPENDENCY", "WAITING_FOR_BUDGET"}
+        or isinstance(state.get("recovery_blocker"), dict)
+    )
     incident_path = store.root / "INCIDENT.md"
     if incident_active:
         recent_transitions = [
@@ -617,6 +623,11 @@ def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
             recovery = f"resume {state['run_id']} --extend-budget {blocked_budget}=<positive amount>"
         elif state.get("state") == "WAITING_FOR_DEPENDENCY":
             recovery = f"resume {state['run_id']} after the external dependency changes"
+        elif isinstance(state.get("recovery_blocker"), dict):
+            recovery = (
+                "verify the recorded provider process is no longer active, resolve/remove only the owned PID marker, "
+                f"then resume {state['run_id']}; automatic duplicate launch is disabled"
+            )
         files["INCIDENT.md"] = (
             f"# Incident — {state['run_id']}\n\n"
             "## Deterministic facts\n\n"
@@ -1488,7 +1499,11 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
     git = GitService(repo)
     store = RunStore(git.common_dir(), run_id)
     with store.lock():
-        state = store.load()
+        state = _recover_interrupted_provider_operation(store, store.load())
+        if isinstance(state.get("recovery_blocker"), dict):
+            _write_reports(store, state)
+            state["state_path"] = str(store.root)
+            return state
         while state["state"] not in TERMINAL and state["state"] not in {"EPIC_READY_FOR_INTEGRATION", "PR_OPEN_AWAITING_MERGE_APPROVAL", "WAITING_FOR_BUDGET", "WAITING_FOR_DEPENDENCY"}:
             if state["state"] not in _EXECUTION_LOOP_STATES:
                 state = store.fail_unhandled_state(state["state"])
