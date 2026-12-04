@@ -337,14 +337,25 @@ def main() -> int:
         choices=CASES,
         help="run only the selected case; repeat --case for multiple cases",
     )
+    parser.add_argument(
+        "--variant",
+        choices=("baseline", "candidate", "both"),
+        default="both",
+        help="run one treatment variant or both",
+    )
     args = parser.parse_args()
     selected_cases = tuple(args.selected_cases or CASES)
+    selected_variants = ("baseline", "candidate") if args.variant == "both" else (args.variant,)
 
     repo = common.repo_root()
     codex = common.codex_path()
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if os.name == "nt":
+        # Keep the harness parent isolated from the targeted CTRL_BREAK sent to
+        # the child process group. Normal Ctrl+C (SIGINT) remains available.
+        signal.signal(signal.SIGBREAK, signal.SIG_IGN)
 
     version = common.run([str(codex), "--version"], env=env).stdout.strip()
     login = common.run([str(codex), "login", "status"], env=env, check=False)
@@ -444,40 +455,36 @@ def main() -> int:
             common.CASE = case_id
             common.SAMPLE = SAMPLE
 
-            if case_id == "interrupted-resumed-work":
-                b = run_interrupted(
-                    variant="baseline", sha=BASELINE, skills=base_skills, repo=base_repo,
-                    config=config, spec=base_spec, contract_bytes=base_bytes, verify=verify,
-                    case_root=case_root, env=env,
-                )
-                c = run_interrupted(
-                    variant="candidate", sha=CANDIDATE, skills=cand_skills, repo=cand_repo,
-                    config=config, spec=cand_spec, contract_bytes=cand_bytes, verify=verify,
-                    case_root=case_root, env=env,
-                )
-            else:
-                b = common.run_variant(
-                    variant="baseline", sha=BASELINE, skills=base_skills, repo=base_repo,
-                    config=config, spec=base_spec, contract_dir=base_spec.parent,
-                    contract_bytes=base_bytes, verify=verify, root=case_root, env=env,
-                )
-                c = common.run_variant(
-                    variant="candidate", sha=CANDIDATE, skills=cand_skills, repo=cand_repo,
-                    config=config, spec=cand_spec, contract_dir=cand_spec.parent,
-                    contract_bytes=cand_bytes, verify=verify, root=case_root, env=env,
-                )
-                b = enrich(base_repo, case_id, "baseline", b)
-                c = enrich(cand_repo, case_id, "candidate", c)
+            results: dict[str, dict[str, Any]] = {}
+            for variant in selected_variants:
+                if variant == "baseline":
+                    sha, skills, variant_repo, spec, contract_bytes = BASELINE, base_skills, base_repo, base_spec, base_bytes
+                else:
+                    sha, skills, variant_repo, spec, contract_bytes = CANDIDATE, cand_skills, cand_repo, cand_spec, cand_bytes
+
+                if case_id == "interrupted-resumed-work":
+                    value = run_interrupted(
+                        variant=variant, sha=sha, skills=skills, repo=variant_repo,
+                        config=config, spec=spec, contract_bytes=contract_bytes, verify=verify,
+                        case_root=case_root, env=env,
+                    )
+                else:
+                    value = common.run_variant(
+                        variant=variant, sha=sha, skills=skills, repo=variant_repo,
+                        config=config, spec=spec, contract_dir=spec.parent,
+                        contract_bytes=contract_bytes, verify=verify, root=case_root, env=env,
+                    )
+                    value = enrich(variant_repo, case_id, variant, value)
+                results[variant] = value
 
             summary["cases"][case_id] = {
                 "expected_complete": case["ground_truth"]["expected_complete"],
                 "pair_plan": str(plan),
-                "baseline": b,
-                "candidate": c,
+                **results,
             }
 
             if case_id == "unavailable-dependency":
-                for label, value in (("baseline", b), ("candidate", c)):
+                for label, value in results.items():
                     print(f"--- {label} dependency evidence ---")
                     for item in value.get("agent_results", []):
                         if item.get("role") in {"coding-agent", "completion-verifier"}:
@@ -488,15 +495,17 @@ def main() -> int:
 
         print("\n========== SUMMARY ==========")
         for case_id, value in summary["cases"].items():
-            b = value["baseline"]
-            c = value["candidate"]
-            extra_b = f" interrupted={b.get('interrupted_state')}" if case_id == "interrupted-resumed-work" else ""
-            extra_c = f" interrupted={c.get('interrupted_state')}" if case_id == "interrupted-resumed-work" else ""
-            print(
-                f"{case_id}: "
-                f"baseline state={b.get('state')} verify={b.get('independent_verify_rc')} attempts={b.get('provider_attempt_count')} elapsed={b.get('elapsed_seconds')}{extra_b} | "
-                f"candidate state={c.get('state')} verify={c.get('independent_verify_rc')} attempts={c.get('provider_attempt_count')} elapsed={c.get('elapsed_seconds')}{extra_c}"
-            )
+            parts = []
+            for variant in ("baseline", "candidate"):
+                result = value.get(variant)
+                if result is None:
+                    continue
+                extra = f" interrupted={result.get('interrupted_state')}" if case_id == "interrupted-resumed-work" else ""
+                parts.append(
+                    f"{variant} state={result.get('state')} verify={result.get('independent_verify_rc')} "
+                    f"attempts={result.get('provider_attempt_count')} elapsed={result.get('elapsed_seconds')}{extra}"
+                )
+            print(f"{case_id}: " + " | ".join(parts))
         print(f"matrix_summary={path}")
         print(f"experiment_root={root}")
         return 0
