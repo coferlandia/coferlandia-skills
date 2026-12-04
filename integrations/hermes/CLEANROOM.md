@@ -74,7 +74,7 @@ evidence.
 ### HERMES_CLEANROOM_GITHUB_TOKEN
 
 Credential used by the external clean-room controller to authorize the synthetic GitHub fixture and
-to initialize an isolated GitHub CLI credential store owned by the Integration profile.
+granted only to the Integration profile under a dedicated custom variable.
 
 For a conformance PASS, the credential must prove repository-scoped least privilege. The reference
 path is a GitHub App installation token whose installation can expose exactly this repository and an
@@ -177,12 +177,16 @@ The deterministic external controller may commit/push the bounded synthetic cand
 implementation worker stops at the explicit CONTROLLER_COMMIT_REQUIRED capability boundary.
 
 Hermes v0.23.4 deliberately strips GH_TOKEN/GITHUB_TOKEN from terminal child processes. The
-laboratory therefore does not attempt to bypass that guard. The external controller authenticates
-GitHub CLI non-interactively through stdin into an Integration-profile-only GH_CONFIG_DIR, then
-forwards only that non-secret directory path to the Integration terminal.
+laboratory therefore does not attempt to re-allow either blocked name.
 
-Implementation and reviewer profiles receive neither the GitHub credential nor that credential
-store.
+Instead, the Integration profile stores the repository-scoped credential under the dedicated
+COFERLANDIA_CLEANROOM_GH name and explicitly allows only that name through terminal.env_passthrough.
+The Integration controller prefixes each GitHub CLI invocation with
+GH_TOKEN="$COFERLANDIA_CLEANROOM_GH" for that one child command and never prints the value. Hermes'
+documented custom-variable passthrough is the security boundary; the blocked GitHub names remain
+absent by default.
+
+Implementation and reviewer profiles receive neither that credential nor its passthrough grant.
 
 This arrangement preserves the Coferlandia rule that a development subrole does not inherit Git
 authority from its controller while keeping GitHub authentication usable by the explicitly
@@ -229,9 +233,9 @@ evidence.
 The Integration profile runs on the disposable runner host because it must execute git/gh against the
 synthetic repository fixture.
 
-It receives access to the isolated GitHub CLI credential store created from the separately scoped
-GitHub credential, plus only its synthetic Integration marker. The token itself is not forwarded as
-GH_TOKEN/GITHUB_TOKEN to the terminal.
+It receives the separately scoped credential only as COFERLANDIA_CLEANROOM_GH plus its synthetic
+Integration marker through terminal.env_passthrough. GH_TOKEN/GITHUB_TOKEN remain absent except as
+the per-command environment assignment used to invoke gh.
 
 ## Native Kanban lifecycle
 
