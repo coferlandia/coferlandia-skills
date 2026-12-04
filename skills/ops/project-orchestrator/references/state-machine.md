@@ -81,8 +81,9 @@ states invoke only the already-authorized semantic operation; entry budgets are 
 
 Mechanical Git boundaries are also idempotent. `EPIC_WORKTREE_CREATING` reconciles only the exact
 managed branch/worktree at its persisted base. Task and holistic review-worktree creation accepts
-only the exact detached candidate. Candidate/fix commit preparation recognizes only the expected
-direct-child commit of the persisted pre-commit HEAD and controller message. Any unrelated branch,
+only the exact detached candidate. Candidate/fix commit preparation persists its product paths and
+expected index tree before commit, and recognizes only the expected direct-child commit of the
+persisted pre-commit HEAD with that exact tree and controller message. Any unrelated branch,
 worktree, HEAD, commit, or dirty-state movement fails closed through `BLOCKED_BY_GIT_STATE`.
 
 Provider waits are durable, finite, and return to the recorded semantic state, including
