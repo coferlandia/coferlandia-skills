@@ -117,6 +117,7 @@ class EvidenceReport:
     hermes_version: str = HERMES_RELEASE
     hermes_commit: str = HERMES_COMMIT
     coferlandia_revision: str = ""
+    coferlandia_manifest_fingerprint: str = ""
     backend: str = "docker workers + local dispatcher/integration"
     provider: str = ""
     model: str = ""
@@ -170,6 +171,7 @@ class EvidenceReport:
             "hermes_version": self.hermes_version,
             "hermes_commit": self.hermes_commit,
             "coferlandia_revision": self.coferlandia_revision,
+            "coferlandia_manifest_fingerprint": self.coferlandia_manifest_fingerprint,
             "backend": self.backend,
             "provider": self.provider,
             "model": self.model,
@@ -341,6 +343,7 @@ def write_report(report: EvidenceReport, out_dir: Path, secrets: Iterable[str]) 
         f"- Mode: {obj['mode']}",
         f"- Hermes: {obj['hermes_version']} / {obj['hermes_commit']}",
         f"- Coferlandia revision: {obj['coferlandia_revision']}",
+        f"- Manifest fingerprint: {obj['coferlandia_manifest_fingerprint'] or 'n/a'}",
         f"- Backend: {obj['backend']}",
         f"- Provider/model: {obj['provider']} / {obj['model']}",
         f"- Base URL: {obj['base_url'] or 'provider default'}",
@@ -628,6 +631,14 @@ def provision_coferlandia(ctx: Context, runner: CommandRunner) -> None:
         ],
         timeout=180,
     )
+    manifest_payload = json.loads(ctx.manifest.read_text(encoding="utf-8"))
+    fingerprint = manifest_payload.get("manifest_fingerprint")
+    if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+        raise CleanroomFailed(
+            "CLEANROOM_PROVISIONING_FAILED",
+            "generated Coferlandia manifest fingerprint is missing or invalid",
+        )
+    runner.report.coferlandia_manifest_fingerprint = fingerprint
 
     ctx.runtime_skills.parent.mkdir(parents=True, exist_ok=True)
     installer = ctx.source_root / "_protocol" / "scripts" / "install_global_skills.py"
