@@ -267,6 +267,8 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
     control = state.get("execution_control") if isinstance(state.get("execution_control"), dict) else {}
     budgets = control.get("budgets") if isinstance(control.get("budgets"), dict) else {}
     evidence = state.get("test_evidence") if isinstance(state.get("test_evidence"), dict) else None
+    attempts = [item for item in state.get("provider_attempts", []) if isinstance(item, dict)]
+    last_attempt = attempts[-1] if attempts else None
     blocker = control.get("budget_blocker")
     if blocker is None and (
         str(state.get("state", "")).startswith("BLOCKED_")
@@ -274,19 +276,38 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
     ):
         events = state.get("events") or []
         blocker = (events[-1].get("detail") if events and isinstance(events[-1], dict) else None) or state.get("retry")
+
+    manifest = state.get("manifest") if isinstance(state.get("manifest"), dict) else {}
+    tasks = [item for item in manifest.get("tasks", []) if isinstance(item, dict)]
+    current_task_id = state.get("current_task_id")
+    current_task = next((item for item in tasks if item.get("id") == current_task_id), None)
+    source = manifest.get("source") if isinstance(manifest.get("source"), dict) else {}
+
+    def usage_total(name: str) -> float | int | None:
+        values = [
+            item.get("usage", {}).get(name)
+            for item in attempts
+            if isinstance(item.get("usage"), dict)
+            and isinstance(item.get("usage", {}).get(name), (int, float))
+        ]
+        return sum(values) if values else None
+
     resources = state.get("resources") if isinstance(state.get("resources"), dict) else {}
     return {
         "run_id": state.get("run_id"),
         "state": state.get("state"),
-        "current_task": state.get("current_task_id"),
+        "epic_issue": source.get("epic_issue"),
+        "current_task": current_task_id,
+        "current_task_issue": current_task.get("issue") if current_task else None,
         "next_operation": _NEXT_OPERATION.get(str(state.get("state"))) or (
             "none" if state.get("state") in TERMINAL else "safe-stop-unhandled-state"
         ),
+        "controller": state.get("controller"),
+        "config_fingerprint": state.get("config_fingerprint"),
         "candidate": state.get("candidate_commit") or state.get("final_reviewed_sha"),
         "work_items": [
-            {"id": item.get("id"), "status": item.get("status", "pending")}
-            for item in state.get("manifest", {}).get("tasks", [])
-            if isinstance(item, dict)
+            {"id": item.get("id"), "issue": item.get("issue"), "status": item.get("status", "pending")}
+            for item in tasks
         ],
         "resources": {
             "implementation_worktree": resources.get("implementation_worktree"),
@@ -296,18 +317,35 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
         "evidence": {
             "deterministic_validation": evidence.get("status") if evidence else None,
             "diff_hash": evidence.get("diff_hash") if evidence else None,
-            "provider_attempts": len(state.get("provider_attempts", [])),
+            "provider_attempts": len(attempts),
             "task_review_rounds": sum(len(value) for value in state.get("task_reviews", {}).values()),
             "holistic_review_rounds": len(state.get("holistic_reviews", [])),
+        },
+        "last_provider_operation": (
+            {
+                "operation_id": last_attempt.get("operation_id"),
+                "status": last_attempt.get("status"),
+                "role": last_attempt.get("role"),
+                "provider": last_attempt.get("provider"),
+                "model": last_attempt.get("model"),
+                "classification": last_attempt.get("classification"),
+                "elapsed_seconds": last_attempt.get("elapsed_seconds"),
+            }
+            if last_attempt
+            else None
+        ),
+        "usage": {
+            "input_tokens": usage_total("input_tokens"),
+            "output_tokens": usage_total("output_tokens"),
+            "cost_usd": usage_total("cost_usd"),
         },
         "budgets": {
             name: {
                 "limit": value.get("limit"),
                 "used": value.get("used"),
-                "remaining": (
-                    max(0, float(value.get("limit", 0)) - float(value.get("used", 0)))
-                    if isinstance(value, dict)
-                    else None
+                "remaining": max(
+                    0,
+                    float(value.get("limit", 0)) - float(value.get("used", 0)),
                 ),
             }
             for name, value in sorted(budgets.items())
@@ -316,7 +354,6 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
         "active_operation": control.get("active_operation"),
         "blocker": blocker,
     }
-
 
 def _resolve_manifest(
     repo: Path,
