@@ -256,6 +256,75 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertEqual(persisted["execution_control"]["budgets"]["provider_attempts"]["used"], 1)
         self.assertIsNotNone(persisted["execution_control"]["active_operation"])
 
+    def test_successful_invoke_persists_structured_provider_usage(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _invoke
+
+        store = self.store(state_name="CODING_RUNNING")
+        state = store.load()
+        state["requested_provider"] = "codex"
+        worktree = Path(tempfile.mkdtemp())
+
+        class SuccessfulAdapter:
+            def probe(self):
+                return SimpleNamespace(available=True)
+
+            def resolve_model(self, requested):
+                return requested or "fake-model"
+
+            def build_command(self, **_kwargs):
+                return ["fake-provider"]
+
+            def execute(self, _request):
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout="",
+                    stderr="",
+                    events=[
+                        {
+                            "type": "turn.completed",
+                            "usage": {
+                                "input_tokens": 50,
+                                "cached_input_tokens": 10,
+                                "output_tokens": 7,
+                            },
+                        },
+                        {
+                            "result": {
+                                "status": "completed",
+                                "remaining_work": [],
+                                "changed_files": [],
+                                "tests": [],
+                                "blockers": [],
+                                "scope_deviations": [],
+                            }
+                        },
+                    ],
+                    session_id=None,
+                    timed_out=False,
+                    failure_class="SUCCESS",
+                )
+
+            def classify_failure(self, _execution):
+                return "SUCCESS"
+
+        with patch("project_orchestrator_cli.engine.provider", return_value=SuccessfulAdapter()):
+            result = _invoke(
+                store,
+                state,
+                json.loads(json.dumps(DEFAULT_CONFIG)),
+                {"id": "TASK-1"},
+                "coding-agent",
+                worktree,
+                "fixture prompt",
+            )
+
+        self.assertEqual(result["status"], "completed")
+        usage = store.load()["provider_attempts"][0]["usage"]
+        self.assertEqual(usage["input_tokens"], 50)
+        self.assertEqual(usage["cached_input_tokens"], 10)
+        self.assertEqual(usage["output_tokens"], 7)
+        self.assertEqual(usage["source"], "provider_events")
+
     def test_provider_wait_cycles_are_cumulative_and_safe_stop_on_limit(self) -> None:
         from project_orchestrator_cli.engine import DEFAULT_CONFIG, _wait_for_provider
         from project_orchestrator_cli.state import atomic_json
