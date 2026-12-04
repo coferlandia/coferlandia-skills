@@ -1,0 +1,143 @@
+name: Hermes clean-room acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      coferlandia_revision:
+        description: Exact 40-char Coferlandia revision. Empty uses the trusted workflow revision.
+        required: false
+        type: string
+      hermes_commit:
+        description: Exact approved Hermes v0.23.4 source commit.
+        required: true
+        default: 8fc0374447313e276f6b9a2764bfc750190c966a
+        type: string
+      provider:
+        description: Hermes provider route. custom is the provider-neutral reference path.
+        required: true
+        default: custom
+        type: string
+      model:
+        description: Exact tool-capable model identifier for the clean-room run.
+        required: true
+        type: string
+      base_url:
+        description: OpenAI-compatible endpoint for provider=custom. Never include credentials.
+        required: false
+        type: string
+      mode:
+        description: Acceptance mode. Phase A verifies controller-supervised first.
+        required: true
+        default: controller-supervised
+        type: choice
+        options:
+          - controller-supervised
+      confirm_disposable_writes:
+        description: Confirm creation of synthetic branches, Issue, PR and merge into an ephemeral base branch.
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hermes-cleanroom-acceptance
+  cancel-in-progress: false
+
+jobs:
+  cleanroom:
+    name: Fresh Hermes v0.23.4 / controller-supervised
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    env:
+      HERMES_CLEANROOM_MODEL_API_KEY: ${{ secrets.HERMES_CLEANROOM_MODEL_API_KEY }}
+      HERMES_CLEANROOM_GITHUB_TOKEN: ${{ secrets.HERMES_CLEANROOM_GITHUB_TOKEN }}
+
+    steps:
+      - name: Resolve exact trusted Coferlandia revision
+        id: revision
+        shell: bash
+        env:
+          REQUESTED_REVISION: ${{ inputs.coferlandia_revision }}
+          TRUSTED_REVISION: ${{ github.sha }}
+        run: |
+          revision="$REQUESTED_REVISION"
+          if [[ -z "$revision" ]]; then
+            revision="$TRUSTED_REVISION"
+          fi
+          if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Coferlandia revision must be a full lowercase SHA." >&2
+            exit 2
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+      - name: Clone exact Coferlandia source
+        shell: bash
+        env:
+          REVISION: ${{ steps.revision.outputs.revision }}
+        run: |
+          target="$RUNNER_TEMP/coferlandia"
+          git clone --filter=blob:none --no-checkout "https://github.com/$GITHUB_REPOSITORY.git" "$target"
+          git -C "$target" fetch origin "$REVISION"
+          git -C "$target" checkout --detach "$REVISION"
+          test "$(git -C "$target" rev-parse HEAD)" = "$REVISION"
+          test -z "$(git -C "$target" status --porcelain)"
+
+      - name: Validate clean-room harness mechanics
+        shell: bash
+        run: |
+          python "$RUNNER_TEMP/coferlandia/integrations/hermes/cleanroom/test_harness.py"
+
+      - name: Execute clean-room acceptance
+        id: acceptance
+        shell: bash
+        continue-on-error: true
+        env:
+          REVISION: ${{ steps.revision.outputs.revision }}
+          HERMES_COMMIT: ${{ inputs.hermes_commit }}
+          PROVIDER: ${{ inputs.provider }}
+          MODEL: ${{ inputs.model }}
+          BASE_URL: ${{ inputs.base_url }}
+          MODE: ${{ inputs.mode }}
+          CONFIRM_DISPOSABLE_WRITES: ${{ inputs.confirm_disposable_writes }}
+        run: |
+          evidence="$RUNNER_TEMP/hermes-cleanroom-evidence"
+          mkdir -p "$evidence"
+          rc=0
+          python "$RUNNER_TEMP/coferlandia/integrations/hermes/cleanroom/harness.py" run             --source-root "$RUNNER_TEMP/coferlandia"             --output-dir "$evidence"             --work-root "$RUNNER_TEMP"             --repository "$GITHUB_REPOSITORY"             --run-id "$GITHUB_RUN_ID"             --coferlandia-revision "$REVISION"             --hermes-commit "$HERMES_COMMIT"             --provider "$PROVIDER"             --model "$MODEL"             --base-url "$BASE_URL"             --mode "$MODE"             --confirm-disposable-writes "$CONFIRM_DISPOSABLE_WRITES" || rc=$?
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload sanitized clean-room evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hermes-cleanroom-${{ github.run_id }}
+          path: ${{ runner.temp }}/hermes-cleanroom-evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish acceptance summary
+        if: always()
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/hermes-cleanroom-evidence/hermes-cleanroom.md"
+          if [[ -f "$report" ]]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Clean-room report was not produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Enforce clean-room result
+        if: always()
+        shell: bash
+        env:
+          EXIT_CODE: ${{ steps.acceptance.outputs.exit_code }}
+        run: |
+          if [[ -z "$EXIT_CODE" ]]; then
+            echo "Clean-room harness did not produce an exit code." >&2
+            exit 1
+          fi
+          exit "$EXIT_CODE"
