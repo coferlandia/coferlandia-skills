@@ -219,6 +219,35 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertEqual(len(semantic), 1)
         self.assertEqual(semantic[0]["detail"], {"source": "fixture"})
 
+    def test_interrupted_transition_replay_remains_durable_after_budget_extension(self) -> None:
+        store = self.store(transition_limit=0)
+        blocked = store.transition("CONFIG_VALIDATED", {"source": "fixture"})
+        self.assertEqual(blocked["state"], "WAITING_FOR_BUDGET")
+
+        with patch.object(store, "transition", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                store.extend_budget("state_transitions", 1, authority="test-authority")
+
+        interrupted = store.load()
+        self.assertEqual(interrupted["state"], "INITIALIZED")
+        self.assertEqual(
+            interrupted["execution_control"]["pending_transition"],
+            {
+                "source_state": "INITIALIZED",
+                "target_state": "CONFIG_VALIDATED",
+                "detail": {"source": "fixture"},
+            },
+        )
+
+        resumed = store.replay_pending_transition()
+
+        self.assertEqual(resumed["state"], "CONFIG_VALIDATED")
+        self.assertIsNone(resumed["execution_control"]["pending_transition"])
+        self.assertEqual(
+            resumed["execution_control"]["budgets"]["state_transitions"]["used"],
+            1,
+        )
+
     def test_retry_coding_does_not_continue_after_transition_budget_safe_stop(self) -> None:
         from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
         from project_orchestrator_cli.state import atomic_json
