@@ -298,6 +298,17 @@ The implementation worker then refreshes candidate-bound evidence for B and requ
 
 Only the fresh review may complete Card A.
 
+After Card A reaches accepted terminal state, the external controller verifies the exact PR head,
+reruns the bounded fixture test and `git diff --check`, and mechanically projects two canonical
+durable GitHub comments from the structured Card A evidence:
+
+- `<!-- independent-review:v1 -->`;
+- `<!-- coferlandia-ready-for-ci:v1 -->`.
+
+The projection may only occur when the reviewer supplied exact zero-blocker/COMPLETE/READY evidence
+for the current candidate. The controller does not invent a review verdict or Development readiness;
+it transports already-verified runtime evidence to the GitHub destination required by Qualification.
+
 ## Terminality boundary
 
 Immediately after Card A becomes terminal, the harness verifies:
