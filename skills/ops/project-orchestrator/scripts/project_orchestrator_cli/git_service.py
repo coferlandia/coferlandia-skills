@@ -119,12 +119,17 @@ class GitService:
             normalized = normalized[2:]
         return normalized.startswith(".agent/work-items/")
 
-    def stage_product_changes(self, cwd: Path, *, include_work_items: bool = False) -> list[str]:
+    def product_change_paths(self, cwd: Path, *, include_work_items: bool = False) -> list[str]:
         paths = self.changed_paths(cwd)
-        selected = [path for path in paths if include_work_items or not self._operational_projection(path)]
-        if not selected:
-            return []
-        self.run("add", "--", *selected, cwd=cwd)
+        return [path for path in paths if include_work_items or not self._operational_projection(path)]
+
+    def stage_paths(self, cwd: Path, paths: list[str]) -> None:
+        if paths:
+            self.run("add", "--", *paths, cwd=cwd)
+
+    def stage_product_changes(self, cwd: Path, *, include_work_items: bool = False) -> list[str]:
+        selected = self.product_change_paths(cwd, include_work_items=include_work_items)
+        self.stage_paths(cwd, selected)
         return selected
 
     def commit(self, message: str, cwd: Path) -> str:
