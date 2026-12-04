@@ -125,6 +125,38 @@ class InterruptedRecoveryTests(unittest.TestCase):
         terminate.assert_called_once_with(process, 1)
         self.assertFalse(pid_path.exists())
 
+    def test_process_runner_interrupt_during_pid_marker_write_terminates_child(self) -> None:
+        from project_orchestrator_cli.providers import ProcessRequest, ProcessRunner
+
+        class StartedProcess:
+            pid = 424243
+            returncode = None
+
+            def communicate(self, *_args, **_kwargs):
+                raise AssertionError("communicate must not run after pid-marker interruption")
+
+        pid_root = Path(tempfile.mkdtemp())
+        pid_path = pid_root / "process.pid"
+        process = StartedProcess()
+        runner = ProcessRunner(popen=lambda *_args, **_kwargs: process)
+
+        with patch.object(Path, "write_text", side_effect=KeyboardInterrupt):
+            with patch.object(runner, "_terminate") as terminate:
+                with self.assertRaises(KeyboardInterrupt):
+                    runner.execute(
+                        ProcessRequest(
+                            command=["fake"],
+                            cwd=pid_root,
+                            stdin="fixture",
+                            timeout=30,
+                            termination_grace=1,
+                            pid_path=pid_path,
+                        )
+                    )
+
+        terminate.assert_called_once_with(process, 1)
+        self.assertFalse(pid_path.exists())
+
     def test_reconcile_interrupted_attempt_is_idempotent_and_never_refunds_budget(self) -> None:
         repo, base = self.make_repo()
         store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
