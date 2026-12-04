@@ -320,8 +320,10 @@ After provisioning/workflow setup, security and conformance claims may be establ
 [VALIDATION.md](./VALIDATION.md). Configuration, profile names, or expected topology alone are not
 runtime proof.
 
-None of these procedures authorizes clean-room compatibility claims until the clean-room acceptance
-stage has executed the required runtime matrix.
+Public clean-room compatibility claims may be established only through
+[CLEANROOM.md](./CLEANROOM.md), using its trusted disposable acceptance laboratory and the complete
+applicable validation matrix. A clean-room workflow definition is infrastructure, not acceptance
+evidence; the runtime experiment must actually execute and its sanitized evidence must be integrated.
 
 If a required public procedure is missing or does not cover the selected environment safely:
 
@@ -374,6 +376,8 @@ controller_catalog = PASS | FAIL | UNVERIFIED
 workflow = CONFIGURED_CANDIDATE | NOT_CONFIGURED | NOT_REQUIRED | BLOCKED
 conformance = PASS | FAIL | UNVERIFIED | NOT_RUN
 validation_evidence = <sanitized reference or NONE>
+cleanroom = PASS | FAIL | BLOCKED | NOT_RUN
+cleanroom_evidence = <sanitized public reference or NONE>
 unsupported_guarantees = <none | summary>
 collisions = <none | summary>
 security_boundary = PASS | FAIL | UNVERIFIED
@@ -389,7 +393,9 @@ limitations = <summary>
 Before approval, `mutations_performed` must always be `none`. A successful run of
 [PROVISIONING.md](./PROVISIONING.md) may return `PROVISIONED_CANDIDATE`. A successful
 [VALIDATION.md](./VALIDATION.md) run may record conformance `PASS` for the selected environment, but
-that still does not mean the public clean-room compatibility matrix has been accepted.
+that still does not mean the public clean-room compatibility matrix has been accepted. Only a
+successful [CLEANROOM.md](./CLEANROOM.md) execution with integrated sanitized evidence may record
+`cleanroom = PASS` and support `VERIFIED_COMPATIBLE` for the exact tested combination.
 
 ## Public evidence rule
 

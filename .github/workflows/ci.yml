@@ -77,6 +77,9 @@ jobs:
       - name: Vendor distribution integrity tests
         run: python -m unittest _protocol.distribution.test_vendor_manifest
 
+      - name: Hermes clean-room harness tests
+        run: python integrations/hermes/cleanroom/test_harness.py
+
       - name: Local CI skill tests
         run: python -m unittest discover -s skills/engineering/local-ci/tests -p "test_*.py"
 
