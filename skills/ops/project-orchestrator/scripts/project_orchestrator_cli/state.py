@@ -576,13 +576,22 @@ class RunStore:
         atomic_json(self.state_file, value)
         return value
 
-    def transition(self, target: str, detail: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _transition(
+        self,
+        target: str,
+        detail: dict[str, Any] | None = None,
+        *,
+        updates: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         if target not in STATES:
             raise ValidationError(f"unknown state: {target}")
         value = self.load()
         current = value["state"]
         if current != target and target not in TRANSITIONS.get(current, set()) and not (target == "CANCELLED" and current not in TERMINAL):
             raise ValidationError(f"invalid state transition: {current} -> {target}")
+
+        if updates:
+            value.update(updates)
 
         transition_budget = self._budget(value, "state_transitions")
         if (
@@ -608,6 +617,18 @@ class RunStore:
         value.setdefault("events", []).append({"at": value["updated_at"], "from": current, "to": target, "detail": detail or {}})
         atomic_json(self.state_file, value)
         return value
+
+    def transition(self, target: str, detail: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._transition(target, detail)
+
+    def transition_with_updates(
+        self,
+        target: str,
+        detail: dict[str, Any] | None = None,
+        *,
+        updates: dict[str, Any],
+    ) -> dict[str, Any]:
+        return self._transition(target, detail, updates=updates)
 
 
 class RunLock:
