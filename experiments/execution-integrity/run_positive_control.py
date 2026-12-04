@@ -352,24 +352,7 @@ def run_variant(
             stdout=stdout_file,
             stderr=stderr_file,
         )
-        last_progress: tuple[str | None, int] | None = None
         while process.poll() is None:
-            if state_path.is_file():
-                try:
-                    live_state = json.loads(state_path.read_text(encoding="utf-8"))
-                    progress = (
-                        live_state.get("state"),
-                        len(live_state.get("provider_attempts", [])),
-                    )
-                    if progress != last_progress:
-                        print(
-                            f"progress: state={progress[0]} "
-                            f"provider_attempts={progress[1]}",
-                            flush=True,
-                        )
-                        last_progress = progress
-                except (OSError, json.JSONDecodeError):
-                    pass
             sandbox_failure = windows_sandbox_267(state_path.parent)
             if sandbox_failure is not None:
                 process.terminate()
