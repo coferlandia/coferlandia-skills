@@ -250,6 +250,53 @@ def normalize_codex_transport_result(value: dict[str, Any], historical_schema: P
     return normalized if isinstance(normalized, dict) else value
 
 
+def extract_provider_usage(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Extract provider-native structured token counters without estimating cost."""
+
+    aliases = {
+        "input_tokens": "input_tokens",
+        "inputtokens": "input_tokens",
+        "output_tokens": "output_tokens",
+        "outputtokens": "output_tokens",
+        "cached_input_tokens": "cached_input_tokens",
+        "cachedinputtokens": "cached_input_tokens",
+        "cache_read_input_tokens": "cached_input_tokens",
+        "cachereadinputtokens": "cached_input_tokens",
+    }
+    totals = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cached_input_tokens": 0,
+    }
+    seen: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                normalized = aliases.get(str(key).lower())
+                if normalized and isinstance(item, (int, float)) and not isinstance(item, bool):
+                    totals[normalized] += int(item)
+                    seen.add(normalized)
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for event in events:
+        walk(event)
+
+    observed = bool(seen)
+    return {
+        "input_tokens": totals["input_tokens"] if "input_tokens" in seen else None,
+        "output_tokens": totals["output_tokens"] if "output_tokens" in seen else None,
+        "cached_input_tokens": totals["cached_input_tokens"] if "cached_input_tokens" in seen else None,
+        "actual_cost_usd": None,
+        "equivalent_api_cost_usd": None,
+        "source": "provider_events" if observed else None,
+        "unit": "tokens" if observed else None,
+    }
+
+
 def extract_agent_result(events: list[dict[str, Any]], last_message: str | None = None) -> dict[str, Any]:
     """Extract the controller contract from provider protocol events."""
     candidates: list[Any] = [last_message] if last_message else []
