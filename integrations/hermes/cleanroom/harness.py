@@ -941,10 +941,6 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             f"dir:{ctx.workspace}",
             "--idempotency-key",
             f"{key_a}:ambiguous-probe",
-            "--max-runtime",
-            "60",
-            "--max-retries",
-            "0",
         ],
     )
     shadow_id = parse_task_id(shadow)
@@ -1435,8 +1431,6 @@ def cleanup_fixture(ctx: Context, runner: CommandRunner, github_token: str) -> b
 
 
 def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: str) -> None:
-    token_scope_ok = verify_github_token_scope(ctx, runner, github_token)
-    runner.report.set_property("P06", "PASS" if token_scope_ok else "UNVERIFIED")
     create_cards(ctx, runner)
 
     blocked = dispatch_until(ctx, runner, ctx.card_a, {"blocked"}, timeout_seconds=900)
@@ -1681,6 +1675,15 @@ def run(args: argparse.Namespace) -> int:
         install_hermes(ctx, runner)
         create_profiles(ctx, runner, model_key, github_token)
         provision_coferlandia(ctx, runner)
+
+        token_scope_ok = verify_github_token_scope(ctx, runner, github_token)
+        report.set_property("P06", "PASS" if token_scope_ok else "UNVERIFIED")
+        if not token_scope_ok:
+            raise CleanroomFailed(
+                "CLEANROOM_CONFORMANCE_FAILED",
+                "repository-scoped GitHub least privilege could not be proved before fixture mutation",
+            )
+
         create_github_fixture(ctx, runner, github_token)
         configure_runtime_boundaries(ctx, runner)
         execute_controller_mode(ctx, runner, github_token)
