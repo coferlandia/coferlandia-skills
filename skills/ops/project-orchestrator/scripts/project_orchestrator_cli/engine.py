@@ -1188,6 +1188,8 @@ def _remove_review(git: GitService, state: dict[str, Any], config: dict[str, Any
 
 def _retry_coding(store: RunStore, state: dict[str, Any], config: dict[str, Any], detail: dict[str, Any]) -> dict[str, Any]:
     state = store.transition("CODING_INCOMPLETE", detail)
+    if state["state"] == "WAITING_FOR_BUDGET":
+        return state
     signatures = state.setdefault("coding_progress_signatures", [])
     signature = progress_signature(detail)
     repeated = signatures and signatures[-1] == signature
@@ -1247,6 +1249,8 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     state = store.transition("TERMINAL_FAILURE", {"reason": "invalid coding-agent result", "error": str(exc)})
                     break
                 state = store.transition("CODING_REPORTED", result)
+                if state["state"] == "WAITING_FOR_BUDGET":
+                    break
                 if result.get("status") != "completed":
                     state = _retry_coding(store, state, config, result)
                     if state["state"] in TERMINAL:
@@ -1379,6 +1383,8 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     state = store.load()
                     break
                 state = store.transition("FIXING")
+                if state["state"] == "WAITING_FOR_BUDGET":
+                    break
                 try:
                     result = _invoke(store, state, config, task, "fix-agent", worktree, _contract_prompt(state, task, "fix-agent", worktree, findings=findings))
                 except ExecutionBudgetExceeded:
@@ -1497,6 +1503,8 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 worktree = Path(state["resources"]["implementation_worktree"])
                 findings = state["holistic_reviews"][-1].get("findings", [])
                 state = store.transition("HOLISTIC_FIXING")
+                if state["state"] == "WAITING_FOR_BUDGET":
+                    break
                 try:
                     result = _invoke(store, state, config, synthetic, "fix-agent", worktree, _contract_prompt(state, synthetic, "fix-agent", worktree, findings=findings, holistic=True))
                 except ExecutionBudgetExceeded:
