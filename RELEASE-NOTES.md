@@ -14,7 +14,7 @@
 
 - Makes provider attempts, malformed-result cycles, state transitions, provider wall-clock time, provider waits, and review/fix cycles finite and cumulative across fallback, retry, and resume.
 - Persists STARTED provider operations before process execution so interruption cannot erase consumed attempt budget or operation identity.
-- Adds deterministic CURRENT-STATUS and INCIDENT projections from canonical run-state.json, with explicit unknown usage and no second history store.
+- Adds deterministic CURRENT-STATUS, INCIDENT, and success closeout projections from canonical run-state.json, with structured provider token usage captured when exposed, explicit unknowns, no inferred costs, and no second history store.
 - Safe-stops active states without execution handlers instead of permitting controller spin; specific interrupted-state recovery remains owned by follow-up #150.
 
 ### Plugin and packaging
