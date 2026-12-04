@@ -1420,6 +1420,11 @@ def _ensure_branch_worktree(git: GitService, path: Path, branch: str, base: str)
         raise UnsafeOperation(
             "existing implementation worktree does not match the expected managed branch/head"
         )
+    product_changes = git.product_change_paths(path, include_work_items=False)
+    if product_changes:
+        raise UnsafeOperation(
+            "existing implementation worktree contains product changes across the creation recovery boundary"
+        )
     return path
 
 
