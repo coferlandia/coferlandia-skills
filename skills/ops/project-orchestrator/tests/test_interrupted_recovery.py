@@ -186,6 +186,114 @@ class InterruptedRecoveryTests(unittest.TestCase):
         )
         self.assertEqual(recovered["recovery_blocker"]["pid"], 424242)
 
+    def test_managed_worktree_recovery_accepts_only_exact_existing_identity(self) -> None:
+        from project_orchestrator_cli.contracts import UnsafeOperation
+        from project_orchestrator_cli.engine import _ensure_branch_worktree, _ensure_review_worktree
+        from project_orchestrator_cli.git_service import GitService
+
+        repo, base = self.make_repo()
+        git = GitService(repo)
+        branch = "orchestrator/recover-run"
+        implementation = repo.parent / f"{repo.name}-implementation"
+        review = repo.parent / f"{repo.name}-review"
+
+        _ensure_branch_worktree(git, implementation, branch, base)
+        self.assertEqual(_ensure_branch_worktree(git, implementation, branch, base), implementation)
+        self.assertEqual(git.current_branch(implementation), branch)
+
+        _ensure_review_worktree(git, review, base)
+        self.assertEqual(_ensure_review_worktree(git, review, base), review)
+        self.assertEqual(git.current_branch(review), "")
+        self.assertEqual(git.head("HEAD", cwd=review), base)
+
+        subprocess.run(
+            ["git", "-C", str(review), "checkout", "-B", "wrong-branch"],
+            check=True,
+            capture_output=True,
+        )
+        with self.assertRaises(UnsafeOperation):
+            _ensure_review_worktree(git, review, base)
+
+    def test_commit_recovery_recognizes_exact_already_created_commit_without_duplicate(self) -> None:
+        from project_orchestrator_cli.engine import _commit_with_recovery
+        from project_orchestrator_cli.git_service import GitService
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="CANDIDATE_PREPARING")
+        git = GitService(repo)
+        (repo / "status.py").write_text(
+            "def render_status(value):\n    return f'status={value}'\n",
+            encoding="utf-8",
+        )
+        state = store.load()
+        message = "feat: recover interrupted commit"
+
+        first = _commit_with_recovery(
+            store,
+            state,
+            git,
+            repo,
+            message=message,
+            operation_kind="candidate",
+            include_work_items=False,
+        )
+        count_after_first = int(
+            subprocess.check_output(["git", "-C", str(repo), "rev-list", "--count", "HEAD"], text=True)
+        )
+        second = _commit_with_recovery(
+            store,
+            store.load(),
+            git,
+            repo,
+            message=message,
+            operation_kind="candidate",
+            include_work_items=False,
+        )
+        count_after_second = int(
+            subprocess.check_output(["git", "-C", str(repo), "rev-list", "--count", "HEAD"], text=True)
+        )
+
+        self.assertNotEqual(first, base)
+        self.assertEqual(second, first)
+        self.assertEqual(count_after_second, count_after_first)
+
+    def test_commit_recovery_rejects_unrelated_head_advance(self) -> None:
+        from project_orchestrator_cli.contracts import UnsafeOperation
+        from project_orchestrator_cli.engine import _commit_with_recovery
+        from project_orchestrator_cli.git_service import GitService
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="CANDIDATE_PREPARING")
+        git = GitService(repo)
+        state = store.load()
+        state["commit_recovery"] = {
+            "operation_kind": "candidate",
+            "pre_head": base,
+            "message": "expected commit",
+            "include_work_items": False,
+        }
+        atomic_json(store.state_file, state)
+
+        (repo / "unrelated.txt").write_text("other\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "unrelated.txt"], check=True)
+        subprocess.run(
+            ["git", "-C", str(repo), "commit", "-m", "unrelated commit"],
+            check=True,
+            capture_output=True,
+        )
+
+        with self.assertRaises(UnsafeOperation):
+            _commit_with_recovery(
+                store,
+                store.load(),
+                git,
+                repo,
+                message="expected commit",
+                operation_kind="candidate",
+                include_work_items=False,
+            )
+
     def test_interrupted_completion_verification_resumes_without_recoding(self) -> None:
         from project_orchestrator_cli.engine import execute_run
 
