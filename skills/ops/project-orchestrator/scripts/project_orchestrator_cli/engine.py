@@ -16,7 +16,7 @@ from .external_recommendations import dedupe_external_recommendations
 from .git_service import GitService
 from .integration_gates import validate_integration_config
 from .materialization import materialize_github_epic
-from .providers import ProcessRequest, extract_agent_result, normalize_codex_transport_result, provider
+from .providers import ProcessRequest, extract_agent_result, extract_provider_usage, normalize_codex_transport_result, provider
 from .state import ExecutionBudgetExceeded, RunStore, TERMINAL, atomic_json
 from .work_items import direct_plan_manifest, load_manifest, next_ready_task, record_commit, requirements_for_task, task_by_id
 
@@ -337,7 +337,27 @@ def _operational_snapshot(state: dict[str, Any]) -> dict[str, Any]:
         "usage": {
             "input_tokens": usage_total("input_tokens"),
             "output_tokens": usage_total("output_tokens"),
-            "cost_usd": usage_total("cost_usd"),
+            "cached_input_tokens": usage_total("cached_input_tokens"),
+            "actual_cost_usd": usage_total("actual_cost_usd"),
+            "equivalent_api_cost_usd": usage_total("equivalent_api_cost_usd"),
+            "source": (
+                "provider_events"
+                if any(
+                    isinstance(item.get("usage"), dict)
+                    and item.get("usage", {}).get("source") == "provider_events"
+                    for item in attempts
+                )
+                else None
+            ),
+            "unit": (
+                "tokens"
+                if any(
+                    isinstance(item.get("usage"), dict)
+                    and item.get("usage", {}).get("unit") == "tokens"
+                    for item in attempts
+                )
+                else None
+            ),
         },
         "budgets": {
             name: {
@@ -590,7 +610,22 @@ def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
 
     if state.get("state") == "PROJECT_COMPLETED":
         files["FINAL-REPORT.md"] = (
-            f"# Final report\n\nRun {state['run_id']} completed at {state.get('updated_at')}.\n"
+            f"# Final report — {state['run_id']}\n\n"
+            "## Deterministic facts\n\n"
+            f"- State: {state.get('state')}\n"
+            f"- Epic issue: {operational.get('epic_issue') or 'none'}\n"
+            f"- Candidate: {operational.get('candidate') or 'none'}\n"
+            f"- Controller: {json.dumps(operational.get('controller'), sort_keys=True)}\n"
+            f"- Config fingerprint: {operational.get('config_fingerprint') or 'unknown'}\n"
+            f"- Deterministic validation: {operational['evidence'].get('deterministic_validation') or 'none'}\n"
+            f"- Evidence: {json.dumps(operational.get('evidence'), sort_keys=True)}\n"
+            f"- Usage: {json.dumps(operational.get('usage'), sort_keys=True)}\n\n"
+            "## Budgets\n\n"
+            + "\n".join(budget_lines)
+            + "\n\n"
+            "## Preservation\n\n"
+            f"- Run state: {store.state_file}\n"
+            f"- Implementation worktree: {operational['resources'].get('implementation_worktree') or 'none'}\n"
         )
     for name, content in files.items():
         (store.root / name).write_text(content, encoding="utf-8")
@@ -895,6 +930,7 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
 
             elapsed = time.monotonic() - started
             classification = adapter.classify_failure(execution)
+            provider_usage = extract_provider_usage(execution.events)
 
             if classification != "SUCCESS":
                 store.finish_provider_attempt(
@@ -902,7 +938,7 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
                     classification=classification,
                     session_id=execution.session_id,
                     elapsed_seconds=elapsed,
-                    usage=None,
+                    usage=provider_usage,
                 )
                 _sync_state(state, store)
                 if execution.session_id:
@@ -955,7 +991,7 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
                     classification="INVALID_RESULT",
                     session_id=execution.session_id,
                     elapsed_seconds=elapsed,
-                    usage=None,
+                    usage=provider_usage,
                 )
                 _sync_state(state, store)
                 if execution.session_id:
