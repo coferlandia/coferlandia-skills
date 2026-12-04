@@ -47,6 +47,13 @@ or external-event trigger.
 The workflow's built-in GITHUB_TOKEN is read-only. Disposable write-side GitHub operations use a
 separate explicitly supplied credential.
 
+The workflow must execute from the repository default branch. Its optional coferlandia_revision input
+is an assertion only: when supplied it must equal the exact workflow SHA. The laboratory never checks
+out an arbitrary caller-selected revision and then exposes clean-room secrets to it.
+
+The two clean-room secrets are scoped only to the harness execution step. Clone, source validation,
+and harness unit-test steps run without them.
+
 The workflow runs on a fresh GitHub-hosted Ubuntu runner and uses finite job/runtime limits.
 
 ## Required secrets
@@ -100,7 +107,8 @@ Do not use an organization-wide/admin credential.
 
 The manual workflow accepts:
 
-- coferlandia_revision — optional exact 40-character SHA; empty means the trusted workflow revision;
+- coferlandia_revision — optional exact 40-character assertion; empty means the trusted workflow
+  revision and a supplied value must equal that same SHA;
 - hermes_commit — fixed/defaulted to the approved v0.23.4 commit;
 - provider — exact Hermes provider route;
 - model — exact tool-capable model identifier;
