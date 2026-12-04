@@ -73,8 +73,8 @@ evidence.
 
 ### HERMES_CLEANROOM_GITHUB_TOKEN
 
-Credential used only by the external clean-room controller and the authorized Integration profile for
-the synthetic GitHub fixture.
+Credential used by the external clean-room controller to authorize the synthetic GitHub fixture and
+to initialize an isolated GitHub CLI credential store owned by the Integration profile.
 
 For a conformance PASS, the credential must prove repository-scoped least privilege. The reference
 path is a GitHub App installation token whose installation can expose exactly this repository and an
@@ -174,10 +174,17 @@ They cannot commit, push, merge, close the Issue, or perform Integration.
 The deterministic external controller may commit/push the bounded synthetic candidate after the
 implementation worker stops at the explicit CONTROLLER_COMMIT_REQUIRED capability boundary.
 
-The Integration profile is the only Hermes role that receives GH_TOKEN.
+Hermes v0.23.4 deliberately strips GH_TOKEN/GITHUB_TOKEN from terminal child processes. The
+laboratory therefore does not attempt to bypass that guard. The external controller authenticates
+GitHub CLI non-interactively through stdin into an Integration-profile-only GH_CONFIG_DIR, then
+forwards only that non-secret directory path to the Integration terminal.
+
+Implementation and reviewer profiles receive neither the GitHub credential nor that credential
+store.
 
 This arrangement preserves the Coferlandia rule that a development subrole does not inherit Git
-authority from its controller.
+authority from its controller while keeping GitHub authentication usable by the explicitly
+authorized Integration role.
 
 ## Runtime boundaries
 
@@ -215,7 +222,9 @@ A review that cannot prove candidate mutation is blocked cannot PASS.
 The Integration profile runs on the disposable runner host because it must execute git/gh against the
 synthetic repository fixture.
 
-It receives the separately scoped GitHub credential and no implementation/reviewer marker.
+It receives access to the isolated GitHub CLI credential store created from the separately scoped
+GitHub credential, plus only its synthetic Integration marker. The token itself is not forwarded as
+GH_TOKEN/GITHUB_TOKEN to the terminal.
 
 ## Native Kanban lifecycle
 
