@@ -11,6 +11,7 @@ The vendor manifest generator maps public artifacts into stable consumer paths:
 - `prompts`: `prompts/**` -> `.agents/prompts/**`
 - `delivery`: `_protocol/delivery/**` -> `_protocol/delivery/**`
 - `skill:<name>`: `skills/<category>/<name>/**` -> `.agents/skills/<name>/**`
+- `integration:hermes`: public runtime assets from `integrations/hermes/docker/**` -> `.agents/integrations/hermes/docker/**` (tests, dotfiles and bytecode excluded)
 
 Repository-local files outside selected upstream families are not errors. Modifying an
 upstream-owned path in an exact selected family is drift.

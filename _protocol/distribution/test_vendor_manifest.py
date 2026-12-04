@@ -169,5 +169,24 @@ class VendorManifestTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
 
 
+    def test_hermes_integration_family_excludes_local_and_test_artifacts(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "source"
+            docker = root / "integrations" / "hermes" / "docker"
+            (docker / "tests").mkdir(parents=True)
+            (docker / "compose.yml").write_text("services: {}\n", encoding="utf-8")
+            (docker / "runner.py").write_text("print('ok')\n", encoding="utf-8")
+            (docker / ".env.local").write_text("SECRET=x\n", encoding="utf-8")
+            (docker / "tests" / "test_runner.py").write_text("tests only\n", encoding="utf-8")
+            manifest = module.build_manifest(root, release_version="3.1.0", source_revision="a" * 40)
+            hermes = [entry for entry in manifest["entries"] if entry["family"] == "integration:hermes"]
+            self.assertEqual(
+                [entry["consumer_path"] for entry in hermes],
+                [
+                    ".agents/integrations/hermes/docker/compose.yml",
+                    ".agents/integrations/hermes/docker/runner.py",
+                ],
+            )
 if __name__ == "__main__":
     unittest.main()

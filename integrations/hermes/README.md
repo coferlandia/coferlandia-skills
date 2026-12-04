@@ -19,6 +19,7 @@ this guide can call that combination verified.
 |---|---|---|
 | Coferlandia Skills | exact repository revision containing this guide; record it with `git rev-parse HEAD` | candidate |
 | Hermes Agent | v0.23.4 | candidate; public interfaces reviewed |
+| Hermes Agent Docker | v0.23.6 | separate Docker candidate; public Docker/gateway/Kanban interfaces reviewed, runtime acceptance pending |
 | Other Hermes versions | capability-equivalent versions may work | unverified until tested |
 
 Do not infer compatibility from a higher or lower version number alone. A version is supported only
@@ -49,7 +50,8 @@ The integration is split into small public contracts:
 - [VALIDATION.md](./VALIDATION.md) — reproducible security/conformance probes, applicability,
   fail-closed criteria, safe evidence capture, and cleanup;
 - [CLEANROOM.md](./CLEANROOM.md) — trusted disposable acceptance laboratory for executing the
-  selected clean-room matrix and producing sanitized exact-version evidence.
+  selected clean-room matrix and producing sanitized exact-version evidence;
+- [docker/README.md](./docker/README.md) — portable Docker Compose provisioning and lifecycle surface for Human-supervised and Controller-supervised installations.
 
 The clean-room laboratory must still execute successfully before this candidate can be called
 verified. Final support/maintenance publication remains a separate later stage.

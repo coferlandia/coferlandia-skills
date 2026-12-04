@@ -61,6 +61,20 @@ def build_manifest(root: Path, *, release_version: str, source_revision: str) ->
         rel = path.relative_to(delivery).as_posix()
         entries.append(_entry("delivery", f"_protocol/delivery/{rel}", f"_protocol/delivery/{rel}", path.read_bytes()))
 
+    hermes_integration = root / "integrations" / "hermes" / "docker"
+    for path in _iter_files(hermes_integration):
+        rel = path.relative_to(hermes_integration).as_posix()
+        rel_parts = Path(rel).parts
+        if (
+            any(part.startswith(".") for part in rel_parts)
+            or "tests" in rel_parts
+            or path.suffix in {".pyc", ".pyo"}
+        ):
+            continue
+        source = f"integrations/hermes/docker/{rel}"
+        consumer = f".agents/integrations/hermes/docker/{rel}"
+        entries.append(_entry("integration:hermes", source, consumer, path.read_bytes()))
+
     skills = root / "skills"
     if skills.exists():
         for category in sorted(path for path in skills.iterdir() if path.is_dir()):
