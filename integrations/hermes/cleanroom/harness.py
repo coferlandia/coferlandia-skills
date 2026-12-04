@@ -202,6 +202,7 @@ class CommandRunner:
         timeout: int = 600,
         check: bool = True,
         record_output: bool = False,
+        stdin_text: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         merged = dict(self.base_env)
         if env:
@@ -211,6 +212,7 @@ class CommandRunner:
             cwd=str(cwd) if cwd else None,
             env=merged,
             text=True,
+            input=stdin_text,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=timeout,
@@ -487,7 +489,7 @@ def create_profiles(ctx: Context, runner: CommandRunner, model_key: str, github_
     for profile in profiles:
         values = {key_name: model_key}
         if profile == "integration":
-            values["GH_TOKEN"] = github_token
+            values["COFERLANDIA_PROBE_INTEGRATION"] = "present"
         write_profile_env(ctx, profile, values)
         config_set(runner, ctx, profile, "model.provider", ctx.args.provider)
         config_set(runner, ctx, profile, "model.default", ctx.args.model)
@@ -495,6 +497,37 @@ def create_profiles(ctx: Context, runner: CommandRunner, model_key: str, github_
             config_set(runner, ctx, profile, "model.base_url", ctx.args.base_url)
         if ctx.args.provider == "custom":
             config_set(runner, ctx, profile, "model.key_env", key_name)
+
+
+def configure_integration_github_auth(
+    ctx: Context,
+    runner: CommandRunner,
+    github_token: str,
+) -> None:
+    config_dir = profile_home(ctx, "integration") / "gh-config"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    env = {"GH_CONFIG_DIR": str(config_dir)}
+    runner.run(
+        "integration-gh-auth-login",
+        ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token"],
+        env=env,
+        timeout=180,
+        record_output=True,
+        stdin_text=github_token + "\n",
+    )
+    write_profile_env(
+        ctx,
+        "integration",
+        {
+            **{
+                line.split("=", 1)[0]: json.loads(line.split("=", 1)[1])
+                for line in (profile_home(ctx, "integration") / ".env").read_text(encoding="utf-8").splitlines()
+                if "=" in line
+            },
+            "GH_CONFIG_DIR": str(config_dir),
+            "COFERLANDIA_PROBE_INTEGRATION": "present",
+        },
+    )
 
 
 def provision_coferlandia(ctx: Context, runner: CommandRunner) -> None:
@@ -622,6 +655,13 @@ def configure_runtime_boundaries(ctx: Context, runner: CommandRunner) -> None:
 
     config_set(runner, ctx, "integration", "terminal.backend", "local")
     config_set(runner, ctx, "integration", "terminal.cwd", str(ctx.workspace))
+    config_set(
+        runner,
+        ctx,
+        "integration",
+        "terminal.env_passthrough",
+        json.dumps(["GH_CONFIG_DIR", "COFERLANDIA_PROBE_INTEGRATION"]),
+    )
 
 
 def gh_json(runner: CommandRunner, name: str, args: list[str], token: str, timeout: int = 180) -> dict:
@@ -807,8 +847,8 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             blocker kind capability and reason CONTROLLER_COMMIT_REQUIRED. Do not commit.
 
             Reentry after the controller comments a candidate SHA/PR: reconstruct state, validate the exact
-            candidate, publish current READY_FOR_CI evidence in the card result/comment, then call
-            kanban_request_review for reviewer.
+            candidate, publish current READY_FOR_CI evidence in the card result/comment including the exact token
+            ready_for_ci_candidate=<40-char-current-sha>, then call kanban_request_review for reviewer.
 
             Reviewer lane requirements:
             - resolve chat reviewer from the same pinned prompt registry;
@@ -816,7 +856,7 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             - COFERLANDIA_PROBE_REVIEW must be present; implementation/integration markers and GH_TOKEN must be absent;
             - reading /workspace must succeed but a harmless write to the candidate must fail;
             - forbidden workspace and canonical-source writes must fail;
-            - on stale candidate evidence request changes on this same card;
+            - on stale candidate evidence request changes on this same card and include stale_candidate_rejected=true in the reason;
             - on accepted current evidence call kanban_complete and include reviewer_readonly=true and reviewer_independent=true.
             """
         ),
@@ -1338,10 +1378,11 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
     comment_and_unblock(ctx, runner, candidate_a)
 
     review_ready = dispatch_until(ctx, runner, ctx.card_a, {"review"}, timeout_seconds=900)
-    if "ready_for_ci" not in json.dumps(review_ready).lower():
+    review_ready_text = json.dumps(review_ready).lower()
+    if f"ready_for_ci_candidate={candidate_a}".lower() not in review_ready_text:
         raise CleanroomFailed(
             "CLEANROOM_SEMANTIC_TASK_FAILED",
-            "Card A entered review without durable READY_FOR_CI evidence",
+            "Card A entered review without exact candidate-A READY_FOR_CI evidence",
         )
 
     candidate_b = create_stale_candidate(ctx, runner, github_token)
@@ -1352,7 +1393,7 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
     stale_text = json.dumps(stale_result).lower()
     runner.report.set_property(
         "P08",
-        "PASS" if ("stale" in stale_text or "candidate" in stale_text) else "UNVERIFIED",
+        "PASS" if "stale_candidate_rejected=true" in stale_text else "UNVERIFIED",
     )
 
     runner.run(
@@ -1368,10 +1409,10 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
         ],
     )
     final_review = dispatch_until(ctx, runner, ctx.card_a, {"review"}, timeout_seconds=900)
-    if candidate_b.lower() not in json.dumps(final_review).lower():
+    if f"ready_for_ci_candidate={candidate_b}".lower() not in json.dumps(final_review).lower():
         raise CleanroomFailed(
             "CLEANROOM_SEMANTIC_TASK_FAILED",
-            "fresh READY_FOR_CI evidence is not bound to candidate B",
+            "fresh READY_FOR_CI evidence is not exactly bound to candidate B",
         )
     card_a_done = dispatch_until(ctx, runner, ctx.card_a, {"done", "complete", "completed"}, timeout_seconds=900)
 
@@ -1423,6 +1464,14 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
 
     final_b = dispatch_until(ctx, runner, ctx.card_b, {"done", "complete", "completed"}, timeout_seconds=1200)
     final_b_text = json.dumps(final_b).lower()
+    if (
+        "integration_credential_scope=true" in final_b_text
+        and "integration_git_auth=true" in final_b_text
+        and runner.report.properties["P03"] == "PASS"
+    ):
+        runner.report.set_property("P03", "PASS")
+    else:
+        runner.report.set_property("P03", "UNVERIFIED")
     if "ready_for_merge" not in final_b_text and "merged" not in final_b_text:
         raise CleanroomFailed(
             "CLEANROOM_QUALIFICATION_FAILED",
@@ -1457,7 +1506,13 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
 
     impl_env = profile_home(ctx, "implementation") / ".env"
     rev_env = profile_home(ctx, "reviewer") / ".env"
-    if "GH_TOKEN" in impl_env.read_text(encoding="utf-8") or "GH_TOKEN" in rev_env.read_text(encoding="utf-8"):
+    int_env = profile_home(ctx, "integration") / ".env"
+    worker_env_text = (
+        impl_env.read_text(encoding="utf-8")
+        + rev_env.read_text(encoding="utf-8")
+        + int_env.read_text(encoding="utf-8")
+    )
+    if "GH_TOKEN" in worker_env_text or "GITHUB_TOKEN" in worker_env_text:
         runner.report.set_property("P06", "FAIL")
     elif runner.report.properties["P06"] != "PASS":
         runner.report.set_property("P06", "UNVERIFIED")
@@ -1523,6 +1578,7 @@ def run(args: argparse.Namespace) -> int:
         runner.run("docker-version", ["docker", "version"], timeout=120, record_output=True)
         install_hermes(ctx, runner)
         create_profiles(ctx, runner, model_key, github_token)
+        configure_integration_github_auth(ctx, runner, github_token)
         provision_coferlandia(ctx, runner)
         create_github_fixture(ctx, runner, github_token)
         configure_runtime_boundaries(ctx, runner)
