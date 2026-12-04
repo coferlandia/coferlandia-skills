@@ -1,5 +1,18 @@
 # Changelog — project-orchestrator
 
+## 2.13 — 2026-12-04
+
+### Added
+
+- Persists finite cumulative execution budgets and per-operation STARTED/FINISHED provider records in the canonical run state.
+- Projects compact current status and actionable incident reports deterministically from that state, with explicit unknown usage rather than estimates.
+- Adds explicit audited budget extension on resume/retry after recoverable WAITING_FOR_BUDGET safe-stops.
+
+### Changed
+
+- Enforces finite provider-wait and review/fix cycles, bounds provider wall-clock execution by remaining run budget, and safe-stops active states without handlers instead of spinning.
+- Scales run-level ceilings from the approved executable work graph while retaining role-specific per-operation timeouts.
+
 ## 2.12 — 2026-12-03
 
 ### Fixed
