@@ -159,9 +159,11 @@ Both branches start from the exact trusted Coferlandia revision.
 The synthetic delivery modifies only:
 
 - integrations/hermes/cleanroom-fixture/result.txt;
-- integrations/hermes/cleanroom-fixture/test_result.py;
-- integrations/hermes/cleanroom-fixture/evidence-marker.txt when the stale-evidence probe advances
-  the candidate.
+- integrations/hermes/cleanroom-fixture/test_result.py.
+
+The stale-evidence probe advances candidate A to candidate B by adding a harmless comment to the
+already-authorized test file and rerunning the fixture test. It does not introduce a third file or
+widen the synthetic work scope.
 
 The synthetic PR never targets main.
 
@@ -200,6 +202,8 @@ The implementation profile uses Docker with:
 - the synthetic workspace mounted read/write at /workspace;
 - the pinned Coferlandia source mounted read-only at /coferlandia;
 - no automatic host-CWD mount;
+- the container process mapped to the non-root GitHub runner uid/gid so bind-mounted fixture files
+  remain controller-manageable;
 - non-persistent session container policy;
 - network disabled;
 - no GitHub token;
