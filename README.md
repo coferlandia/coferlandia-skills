@@ -183,10 +183,6 @@ AGENTS.md        Entry point for agents
 
 **v2.30.2 — 2026-12-04**
 
-No public skill contract versions changed in this maintenance release.
-
-Repository maintenance: archives the completed #119 execution-integrity experiment, its reproducible runners, definitive observations/scoring, and the corrected harness regression authority.
-
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
 
