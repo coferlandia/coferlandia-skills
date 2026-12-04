@@ -489,6 +489,22 @@ class RunStore:
                 pending_target = requested_target
                 requested_detail = blocker_detail.get("requested_detail")
                 pending_detail = requested_detail if isinstance(requested_detail, dict) else None
+        if pending_target is not None:
+            pending = {
+                "source_state": resume_state,
+                "target_state": pending_target,
+                "detail": pending_detail or {},
+            }
+            existing = control.get("pending_transition")
+            if isinstance(existing, dict):
+                existing_identity = {
+                    "source_state": existing.get("source_state"),
+                    "target_state": existing.get("target_state"),
+                    "detail": existing.get("detail") if isinstance(existing.get("detail"), dict) else {},
+                }
+                if existing_identity != pending:
+                    raise ValidationError("pending transition identity conflicts with budget extension")
+            control["pending_transition"] = pending
         control["budget_blocker"] = None
         value["state"] = resume_state
         value["updated_at"] = at
@@ -503,8 +519,40 @@ class RunStore:
         )
         atomic_json(self.state_file, value)
         if pending_target is not None:
-            return self.transition(pending_target, pending_detail)
+            return self.replay_pending_transition()
         return value
+
+    def replay_pending_transition(self) -> dict[str, Any]:
+        value = self.load()
+        control = value.get("execution_control")
+        pending = control.get("pending_transition") if isinstance(control, dict) else None
+        if not isinstance(pending, dict):
+            return value
+
+        source = str(pending.get("source_state") or "")
+        target = str(pending.get("target_state") or "")
+        detail = pending.get("detail")
+        if source not in STATES or target not in STATES or not isinstance(detail, dict):
+            raise ValidationError("pending transition is malformed")
+
+        current = str(value.get("state") or "")
+        if current == target:
+            control["pending_transition"] = None
+            atomic_json(self.state_file, value)
+            return value
+        if current != source:
+            raise ValidationError(
+                f"pending transition state mismatch: expected {source} or {target}, got {current}"
+            )
+
+        result = self.transition(target, detail)
+        if result.get("state") == "WAITING_FOR_BUDGET":
+            return result
+        result_control = result.get("execution_control")
+        if isinstance(result_control, dict):
+            result_control["pending_transition"] = None
+        atomic_json(self.state_file, result)
+        return result
 
     def fail_unhandled_state(self, state_name: str) -> dict[str, Any]:
         value = self.load()
