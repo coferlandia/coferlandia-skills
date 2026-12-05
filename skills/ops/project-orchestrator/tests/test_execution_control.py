@@ -107,6 +107,88 @@ class ExecutionControlTests(unittest.TestCase):
             attempt["operation_id"],
         )
 
+    def test_provider_attempt_reservation_interrupted_before_atomic_replace_persists_nothing(self) -> None:
+        store = self.store()
+
+        with patch("project_orchestrator_cli.state.atomic_json", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                store.reserve_provider_attempt(
+                    work_item_id="TASK-1",
+                    role="coding-agent",
+                    provider="fake",
+                    model="fake-model",
+                    resume_state="CODING_RUNNING",
+                    timeout_seconds=5,
+                )
+
+        persisted = store.load()
+        self.assertEqual(persisted["provider_attempts"], [])
+        self.assertEqual(
+            persisted["execution_control"]["budgets"]["provider_attempts"]["used"],
+            0,
+        )
+        self.assertEqual(
+            persisted["execution_control"]["budgets"]["provider_attempts"]["by_work_item"],
+            {},
+        )
+        self.assertIsNone(persisted["execution_control"]["active_operation"])
+        self.assertFalse(
+            any(event.get("type") == "OPERATION_STARTED" for event in persisted["events"])
+        )
+
+    def test_provider_attempt_reservation_interrupted_after_atomic_replace_persists_everything(self) -> None:
+        from project_orchestrator_cli import state as state_module
+
+        store = self.store()
+        real_atomic_json = state_module.atomic_json
+
+        def persist_then_interrupt(path, value):
+            real_atomic_json(path, value)
+            raise KeyboardInterrupt()
+
+        with patch(
+            "project_orchestrator_cli.state.atomic_json",
+            side_effect=persist_then_interrupt,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                store.reserve_provider_attempt(
+                    work_item_id="TASK-1",
+                    role="coding-agent",
+                    provider="fake",
+                    model="fake-model",
+                    resume_state="CODING_RUNNING",
+                    timeout_seconds=5,
+                )
+
+        persisted = store.load()
+        self.assertEqual(len(persisted["provider_attempts"]), 1)
+        record = persisted["provider_attempts"][0]
+        self.assertEqual(record["attempt"], 1)
+        self.assertEqual(record["status"], "STARTED")
+        self.assertEqual(record["classification"], None)
+        self.assertEqual(
+            persisted["execution_control"]["budgets"]["provider_attempts"]["used"],
+            1,
+        )
+        self.assertEqual(
+            persisted["execution_control"]["budgets"]["provider_attempts"]["by_work_item"],
+            {"TASK-1": 1},
+        )
+        self.assertEqual(
+            persisted["execution_control"]["active_operation"]["operation_id"],
+            record["operation_id"],
+        )
+        started = [
+            event
+            for event in persisted["events"]
+            if event.get("type") == "OPERATION_STARTED"
+        ]
+        self.assertEqual(len(started), 1)
+        self.assertEqual(
+            started[0]["detail"]["operation_id"],
+            record["operation_id"],
+        )
+
     def test_provider_attempt_completion_reconciles_same_record_and_keeps_unknown_usage_null(self) -> None:
         store = self.store()
         attempt = store.reserve_provider_attempt(
