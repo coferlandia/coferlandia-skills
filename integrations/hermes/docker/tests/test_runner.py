@@ -273,6 +273,29 @@ class HermesDockerRunnerTests(unittest.TestCase):
         self.assertIn('chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /state/developer /state/reviewer', text)
         self.assertNotIn('chown -R "$HERMES_WORKER_UID:$HERMES_WORKER_GID" /state/developer /state/reviewer', text)
 
+    def test_developer_has_inert_remote_reviewer_identity_for_native_handoff(self):
+        text = COMPOSE.read_text(encoding="utf-8")
+        developer = text.split("\n  developer:", 1)[1].split("\n  reviewer:", 1)[0]
+
+        self.assertIn(
+            "mkdir -p /state/developer/profiles/reviewer /state/developer/profiles_run_elsewhere",
+            text,
+        )
+        self.assertIn("source: ./peer/reviewer/SOUL.md", developer)
+        self.assertIn("target: /opt/worker/profiles/reviewer/SOUL.md", developer)
+        self.assertIn("source: ./peer/reviewer.run-elsewhere.json", developer)
+        self.assertIn("target: /opt/worker/profiles_run_elsewhere/reviewer.json", developer)
+        self.assertNotIn("HERMES_REVIEWER_ENV_FILE", developer)
+
+        peer = ROOT / "integrations" / "hermes" / "docker" / "peer"
+        identity = peer / "reviewer" / "SOUL.md"
+        marker = json.loads((peer / "reviewer.run-elsewhere.json").read_text(encoding="utf-8"))
+        self.assertTrue(identity.read_text(encoding="utf-8").strip())
+        self.assertEqual(marker, {"plugin": "coferlandia-docker-peer"})
+        for secret_bearing in ("config.yaml", ".env", "auth.json", "state.db"):
+            self.assertFalse((identity.parent / secret_bearing).exists())
+
+
     def test_compose_template_preserves_portable_isolation_contract(self):
         text = COMPOSE.read_text(encoding="utf-8")
         for forbidden in ("container_name:", "depends_on:", "docker.sock", '["kanban", "daemon"'):
