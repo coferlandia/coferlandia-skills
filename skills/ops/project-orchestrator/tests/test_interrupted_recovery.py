@@ -1026,6 +1026,39 @@ class InterruptedRecoveryTests(unittest.TestCase):
         )
 
         self.assertNotIn("Controller execution evidence", prompt)
+        self.assertNotIn("execution evidence handling", prompt)
+        self.assertNotIn("controller-owned facts", prompt)
+
+    def test_unrelated_task_prompt_omits_interruption_evidence_and_guidance(self) -> None:
+        from project_orchestrator_cli.engine import _contract_prompt
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
+        attempt = self.reserve_interrupted(
+            store,
+            role="completion-verifier",
+            resume_state="COMPLETION_VERIFYING",
+        )
+        store.reconcile_interrupted_provider_attempt(attempt["operation_id"])
+        state = store.load()
+        unrelated = {
+            "id": "TASK-2",
+            "title": "Unrelated task",
+            "status": "in_progress",
+            "depends_on": [],
+        }
+
+        prompt = _contract_prompt(
+            state,
+            unrelated,
+            "completion-verifier",
+            repo,
+        )
+
+        self.assertNotIn("Controller execution evidence", prompt)
+        self.assertNotIn("execution evidence handling", prompt)
+        self.assertNotIn("controller-owned facts", prompt)
+        self.assertNotIn(attempt["operation_id"], prompt)
 
     def test_recovered_interruption_is_projected_as_authoritative_same_run_evidence(self) -> None:
         from project_orchestrator_cli.engine import (
@@ -1093,6 +1126,8 @@ class InterruptedRecoveryTests(unittest.TestCase):
                     "Controller execution evidence (authoritative, read-only): ",
                     prompt,
                 )
+                self.assertIn("Controller execution evidence handling:", prompt)
+                self.assertIn("controller-owned facts", prompt)
                 self.assertIn(attempt["operation_id"], prompt)
 
     def test_execution_evidence_is_task_scoped_and_holistic_can_see_all_tasks(self) -> None:
