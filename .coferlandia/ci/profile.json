@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "profile_version": "1.1.0",
+  "profile_version": "1.1.1",
   "repository": "coferlandia/coferlandia-skills",
   "documentation": [
     "AGENTS.md",
@@ -122,7 +122,10 @@
   "github": {
     "submission": {
       "mode": "existing-pr-events",
-      "workflow": ".github/workflows/ci.yml"
+      "workflow": ".github/workflows/ci.yml",
+      "activation": {
+        "kind": "ready-for-review"
+      }
     },
     "gates": [
       {
@@ -144,5 +147,5 @@
     "profile_sensitive": true
   },
   "exceptions": [],
-  "fingerprint": "0f8ba59435eb5230e7cba0b93417497e32e2ed0e990c93f17a207962708dbc68"
+  "fingerprint": "a1134ddd0e1ab9bc78f1f59067f36acf0755c6ab3bf7dbd74f56bc8c2fbb9625"
 }
