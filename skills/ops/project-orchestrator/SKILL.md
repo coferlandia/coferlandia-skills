@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.17"
+  version: "2.18"
   category: ops
   status: active
-  tested: "2026-12-05 - generic structured dependency waits, atomic provider-attempt reservation, interrupted recovery, objective progress checkpoints, bounded execution, and existing orchestration regression suite covered by repository CI."
+  tested: "2026-12-05 - controller execution-evidence projection, generic structured dependency waits, atomic provider-attempt reservation, interrupted recovery, objective progress checkpoints, bounded execution, and existing orchestration regression suite covered by repository CI."
 ---
 
 ## Context
@@ -73,11 +73,18 @@ SHA, and direct-child commit message; mismatches fail closed as Git-state blocke
 
 Completion verification resumes verification rather than recoding merely because its provider
 attempt was interrupted. Task and holistic fix states resume the already-authorized fix operation
-without consuming another review/fix-cycle budget. Current deterministic validation evidence is
-reused only through the existing diff-hash validity rule; missing or stale semantic/review evidence
-is reacquired normally. Automatic deletion of an uncertain stale controller lock or arbitrary
-surviving provider PID is intentionally outside this recovery contract because process ownership
-cannot be proven safely from those artifacts alone.
+without consuming another review/fix-cycle budget. When durable INTERRUPTED provider attempts exist,
+the controller projects a compact, versioned, read-only execution-evidence JSON block into semantic
+worker prompts. Task-scoped workers receive only relevant work-item interruption facts; holistic
+review/fix may receive relevant interruption facts across the Epic run. The projection is derived
+from canonical run state, never from agent prose, and is omitted when no relevant interruption
+exists so ordinary-success prompts remain light. Workers may interpret this evidence against the
+contract but cannot invent, overwrite, or persist controller-owned facts.
+
+Current deterministic validation evidence is reused only through the existing diff-hash validity
+rule; missing or stale semantic/review evidence is reacquired normally. Automatic deletion of an
+uncertain stale controller lock or arbitrary surviving provider PID is intentionally outside this
+recovery contract because process ownership cannot be proven safely from those artifacts alone.
 
 ### Objective progress and dependency waits
 
