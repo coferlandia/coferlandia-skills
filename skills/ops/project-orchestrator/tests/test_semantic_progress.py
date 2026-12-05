@@ -472,6 +472,247 @@ class SemanticProgressTests(unittest.TestCase):
         self.assertEqual(wait["resume_state"], "CODING_RUNNING")
         self.assertEqual(state["execution_control"]["budgets"]["provider_attempts"]["used"], 0)
 
+    def test_generic_dependency_checkpoint_ignores_reason_paraphrase(self) -> None:
+        from project_orchestrator_cli.engine import _coding_progress_checkpoint
+
+        repo, base = self.make_repo()
+        state = {
+            "current_task_id": "TASK-1",
+            "resources": {"epic_base_commit": base},
+        }
+        first = _coding_progress_checkpoint(
+            state,
+            repo,
+            {
+                "required_dependencies": [
+                    {
+                        "dependency_kind": "executable",
+                        "dependency_id": "coferlandia-missing-generator",
+                        "reason": "first explanation",
+                    }
+                ]
+            },
+        )
+        paraphrased = _coding_progress_checkpoint(
+            state,
+            repo,
+            {
+                "required_dependencies": [
+                    {
+                        "dependency_kind": "executable",
+                        "dependency_id": "coferlandia-missing-generator",
+                        "reason": "same dependency with different prose",
+                    }
+                ]
+            },
+        )
+        different = _coding_progress_checkpoint(
+            state,
+            repo,
+            {
+                "required_dependencies": [
+                    {
+                        "dependency_kind": "service",
+                        "dependency_id": "coferlandia-missing-generator",
+                        "reason": "identity kind changed",
+                    }
+                ]
+            },
+        )
+
+        self.assertEqual(first, paraphrased)
+        self.assertNotEqual(first["hash"], different["hash"])
+
+    def test_required_generic_dependency_waits_without_parsing_blocker_text(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
+
+        repo, base = self.make_repo()
+        store = self.make_store(repo, base)
+        detail = {
+            "status": "incomplete",
+            "remaining_work": ["Generate artifact after dependency is restored"],
+            "blockers": ["arbitrary prose that controller must not parse"],
+            "required_dependencies": [
+                {
+                    "dependency_kind": "executable",
+                    "dependency_id": "coferlandia-missing-generator",
+                    "reason": "the task requires this exact generator",
+                }
+            ],
+        }
+
+        state = _retry_coding(
+            store,
+            store.load(),
+            json.loads(json.dumps(DEFAULT_CONFIG)),
+            detail,
+            repo,
+        )
+
+        self.assertEqual(state["state"], "WAITING_FOR_DEPENDENCY")
+        self.assertEqual(
+            state["dependency_wait"]["dependencies"],
+            [
+                {
+                    "dependency_kind": "executable",
+                    "dependency_id": "coferlandia-missing-generator",
+                }
+            ],
+        )
+        self.assertEqual(
+            state["dependency_wait"]["remaining_work"],
+            ["Generate artifact after dependency is restored"],
+        )
+        self.assertEqual(state["dependency_wait"]["resume_state"], "CODING_RUNNING")
+
+    def test_completion_verifier_generic_dependency_wait_resumes_verification(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
+
+        repo, base = self.make_repo()
+        store = self.make_store(repo, base, state_name="COMPLETION_VERIFYING")
+        detail = {
+            "role": "completion-verifier",
+            "status": "incomplete",
+            "remaining_work": ["verify generated artifact"],
+            "required_dependencies": [
+                {
+                    "dependency_kind": "service",
+                    "dependency_id": "artifact-registry",
+                    "reason": "verification requires registry access",
+                }
+            ],
+        }
+
+        state = _retry_coding(
+            store,
+            store.load(),
+            json.loads(json.dumps(DEFAULT_CONFIG)),
+            detail,
+            repo,
+        )
+
+        self.assertEqual(state["state"], "WAITING_FOR_DEPENDENCY")
+        self.assertEqual(
+            state["dependency_wait"]["dependencies"],
+            [{"dependency_kind": "service", "dependency_id": "artifact-registry"}],
+        )
+        self.assertEqual(
+            state["dependency_wait"]["resume_state"],
+            "COMPLETION_VERIFYING",
+        )
+
+    def test_generic_dependency_persists_agent_result_but_controller_copy_does_not(self) -> None:
+        from project_orchestrator_cli.engine import DEFAULT_CONFIG, _invoke
+
+        repo, base = self.make_repo()
+        store = self.make_store(repo, base, state_name="COMPLETION_VERIFYING")
+        state = store.load()
+        state["requested_provider"] = "codex"
+
+        class SuccessfulAdapter:
+            def probe(self):
+                return SimpleNamespace(available=True)
+
+            def resolve_model(self, requested):
+                return requested or "fake-model"
+
+            def build_command(self, **_kwargs):
+                return ["fake-provider"]
+
+            def execute(self, _request):
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout="",
+                    stderr="",
+                    events=[
+                        {
+                            "result": {
+                                "status": "incomplete",
+                                "requirement_completion": [],
+                                "remaining_work": ["generate required artifact"],
+                                "blockers": ["dependency unavailable"],
+                                "scope_deviations": [],
+                                "tests": [],
+                                "required_dependencies": [
+                                    {
+                                        "dependency_kind": "executable",
+                                        "dependency_id": "coferlandia-missing-generator",
+                                        "reason": "required by task",
+                                    }
+                                ],
+                            }
+                        }
+                    ],
+                    session_id=None,
+                    timed_out=False,
+                    failure_class="SUCCESS",
+                )
+
+            def classify_failure(self, _execution):
+                return "SUCCESS"
+
+        with patch("project_orchestrator_cli.engine.provider", return_value=SuccessfulAdapter()):
+            result = _invoke(
+                store,
+                state,
+                json.loads(json.dumps(DEFAULT_CONFIG)),
+                {"id": "TASK-1"},
+                "completion-verifier",
+                repo,
+                "fixture prompt",
+            )
+
+        self.assertEqual(
+            result["controller_required_dependencies"],
+            [
+                {
+                    "dependency_kind": "executable",
+                    "dependency_id": "coferlandia-missing-generator",
+                }
+            ],
+        )
+        attempt = (
+            store.root
+            / "work-items"
+            / "TASK-1"
+            / "attempts"
+            / "completion-verifier-001"
+            / "agent-result.json"
+        )
+        persisted = json.loads(attempt.read_text(encoding="utf-8"))
+        self.assertEqual(
+            persisted["required_dependencies"],
+            [
+                {
+                    "dependency_kind": "executable",
+                    "dependency_id": "coferlandia-missing-generator",
+                    "reason": "required by task",
+                }
+            ],
+        )
+        self.assertNotIn("controller_required_dependencies", persisted)
+
+    def test_completed_result_cannot_leave_required_generic_dependency(self) -> None:
+        from project_orchestrator_cli.engine import _role_result_errors
+
+        errors = _role_result_errors(
+            "coding-agent",
+            {
+                "status": "completed",
+                "remaining_work": [],
+                "blockers": [],
+                "required_dependencies": [
+                    {
+                        "dependency_kind": "data",
+                        "dependency_id": "required-input",
+                        "reason": "still unavailable",
+                    }
+                ],
+            },
+        )
+
+        self.assertIn("completed result contains required dependencies", errors)
+
 
 if __name__ == "__main__":
     unittest.main()
