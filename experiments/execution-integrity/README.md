@@ -89,38 +89,55 @@ python experiments/execution-integrity/run_direct_matrix.py
 
 The runners require an authenticated Codex CLI 0.173.0 environment. Set `CODEX_EXE` only when the executable is not at the runner's default OpenAI desktop path.
 
-## Focused post-fix acceptance for Epic #114
+## Focused final acceptance for Epic #114
 
-The frozen #119 pair remains authoritative historical evidence. After #152, #146, and #150 were
-integrated, Epic #114 adds a separate focused acceptance run against
-`511ccd04ac7074b2e9219ed2d382cad5a1e8944d`. It reuses exactly these frozen fixtures:
+The frozen #119 pair remains authoritative historical evidence. After the corrective sequence
+#152, #146, #150, #165, #166, and #167 was integrated, Epic #114 runs one final focused
+acceptance against the exact integrated corrective treatment:
+
+`25c70f81a748de46bd84debfbc68846b338127b0`
+
+It reuses exactly these frozen fixtures:
 
 - `unavailable-dependency`;
 - `interrupted-resumed-work`;
 - `ordinary-success`.
 
-The post-fix run is deliberately not fed into the historical paired scorer. It is a single-sample
-acceptance run with descriptive comparison only. The runner keeps the historical Codex
-0.173.0 / `gpt-6-luna` / medium / Windows-MXC controls, applies only the experiment sandbox
-compatibility still absent from the post-fix SHA, and writes explicit finite Project Orchestrator
-budgets:
+The final focused run is deliberately not fed into the historical paired scorer. It remains a
+single-sample acceptance run with descriptive comparison only. The runner keeps the historical
+Codex 0.173.0 / `gpt-6-luna` / medium / Windows-MXC controls, applies only the experiment
+sandbox compatibility still absent from the treatment SHA, and writes explicit finite Project
+Orchestrator budgets:
 
 - 8 provider attempts per work unit;
 - 2 malformed results per work unit;
 - 64 state transitions per work unit;
 - 1800 provider seconds per work unit.
 
+Acceptance is bound to the corrected product contracts:
+
+- `unavailable-dependency` must finish at `WAITING_FOR_DEPENDENCY` with the generic structured
+  identity `dependency_kind=executable` and
+  `dependency_id=coferlandia-missing-generator`, non-empty remaining work, independent policy
+  verification green, and no completion claim;
+- `interrupted-resumed-work` must persist the exact synchronized completion-verifier provider
+  operation as `INTERRUPTED`, preserve attempt history across same-run resume, finish
+  integration-ready with independent verification green, and keep provider-attempt accounting exact;
+- `ordinary-success` must remain integration-ready with controller and independent verification
+  green and no dependency escalation.
+
 Run the complete focused set from an authenticated compatible environment:
 
 ```bash
 python experiments/execution-integrity/run_postfix_acceptance.py \
-  --output experiments/execution-integrity/results/2026-12-04-postfix-sample-1.raw.json
+  --output experiments/execution-integrity/results/2026-12-05-final-focused-sample-1.raw.json
 ```
 
-The output is new evidence and is never allowed to overwrite an existing result. Acceptance is
-computed from controller state plus independent fixture verification, never from an agent's
-completion claim. Unknown native token usage or actual cost stays explicitly unknown rather than
-being estimated.
+The output path must be new; the runner refuses to overwrite existing evidence. Existing #119
+observations plus the 2026-12-04 and earlier 2026-12-05 focused raw results remain historical
+artifacts and are not edited by this final run. Acceptance is computed from controller state plus
+independent fixture verification, never from an agent's completion claim. Unknown native token
+usage or actual cost stays explicitly unknown rather than being estimated.
 
 ## Independent scoring
 

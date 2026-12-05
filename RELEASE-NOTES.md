@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## v2.32.4 (2026-12-05)
+## v2.32.5 (2026-12-05)
 
 ### Skills
 
@@ -16,13 +16,35 @@ No public skill contract version changes.
 
 ### Plugin and packaging
 
-- Bumps the repository/plugin from v2.32.3 to v2.32.4 for the shipped Hermes integration correction.
+- Bumps the repository/plugin from v2.32.4 to v2.32.5 for the shipped Hermes integration correction.
 - Adds the immutable peer identity and run-elsewhere marker to the existing `integration:hermes` exact-vendoring surface.
 
 ### Migration or compatibility
 
-- No new consumer configuration or secret input is required; existing Controller-supervised installations must re-provision the exact Coferlandia revision and recreate the worker services so the new read-only peer mounts are applied.
+- No new consumer environment variable or secret input is required; existing Controller-supervised installations must re-provision the exact Coferlandia revision and recreate the worker services so the new read-only peer mounts are applied.
 - The real reviewer config, credentials, auth state and backend remain isolated in the reviewer container; Human-supervised mode is unchanged.
+
+## v2.32.4 (2026-12-05)
+
+### Skills
+
+No public skill contract version changes.
+
+### Repository and protocol
+
+- Repins the Epic #114 focused execution-integrity acceptance runner to the final integrated corrective treatment `25c70f81a748de46bd84debfbc68846b338127b0`, which includes #165, #166, and #167.
+- Updates the frozen `unavailable-dependency` acceptance contract to require the #165 generic executable identity `dependency_kind=executable` plus `dependency_id=coferlandia-missing-generator`; the pre-#165 external-skill identity no longer satisfies this fixture.
+- Preserves strict interruption acceptance: the synchronized completion-verifier operation must persist as `INTERRUPTED`, same-run resume must succeed, final state must be integration-ready, independent verification must pass, and provider-attempt accounting must match exactly.
+- Leaves all historical #119 observations and prior focused raw evidence immutable.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.32.3 to v2.32.4 for the final Epic #114 acceptance-runner contract.
+
+### Migration or compatibility
+
+- Project Orchestrator remains at 2.18; no runtime, result-schema, lifecycle, budget, environment, deployment, Qualification, or Integration contract changes are introduced.
+- The final focused run still requires the authenticated historical Codex CLI 0.173.0 environment and writes a new result file rather than overwriting prior evidence.
 
 ## v2.32.3 (2026-12-05)
 
