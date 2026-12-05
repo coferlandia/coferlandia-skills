@@ -281,10 +281,18 @@ class HermesDockerRunnerTests(unittest.TestCase):
             "mkdir -p /state/developer/profiles/reviewer /state/developer/profiles_run_elsewhere",
             text,
         )
-        self.assertIn("source: ./peer/reviewer", developer)
-        self.assertIn("target: /opt/worker/profiles/reviewer", developer)
-        self.assertIn("source: ./peer/profiles_run_elsewhere", developer)
-        self.assertIn("target: /opt/worker/profiles_run_elsewhere", developer)
+        self.assertIn(
+            "source: ./peer/reviewer\n"
+            "        target: /opt/worker/profiles/reviewer\n"
+            "        read_only: true",
+            developer,
+        )
+        self.assertIn(
+            "source: ./peer/profiles_run_elsewhere\n"
+            "        target: /opt/worker/profiles_run_elsewhere\n"
+            "        read_only: true",
+            developer,
+        )
         self.assertNotIn("HERMES_REVIEWER_ENV_FILE", developer)
 
         peer = ROOT / "integrations" / "hermes" / "docker" / "peer"
