@@ -1,5 +1,18 @@
 # Changelog — project-orchestrator
 
+## 2.17 — 2026-12-05
+
+### Added
+
+- Adds schema-valid `required_dependencies` for coding/completion results so mandatory non-specialist executables, services, tools, and data dependencies can be reported with stable machine-facing identities.
+
+### Changed
+
+- Keeps generic dependency identity separate from external specialist recommendations: generic waits use `dependency_kind + dependency_id`; required external specialists retain `provider_id + skill_id`.
+- Keeps free-form blocker/test/reason prose outside deterministic dependency discovery and objective progress hashing; only validated structured identities can enter `WAITING_FOR_DEPENDENCY`.
+- Rejects completed coding/completion results that still declare a required generic dependency and preserves explicit resume plus existing cumulative budgets.
+- Synchronizes the persisted runtime controller revision with public project-orchestrator version 2.17.
+
 ## 2.16 — 2026-12-05
 
 ### Fixed
