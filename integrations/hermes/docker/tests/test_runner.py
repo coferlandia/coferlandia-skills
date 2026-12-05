@@ -282,6 +282,22 @@ class HermesDockerRunnerTests(unittest.TestCase):
         self.assertIn('"127.0.0.1:${HERMES_DASHBOARD_PORT:-9119}:9119"'.replace("\\", ""), text)
         self.assertIn("worker-skills-guard:/opt/data/skills:ro", text)
         self.assertEqual(text.count("worker-skills-guard:/opt/worker/skills:ro"), 2)
+        for mount in (
+            "supervisor-skills-hub:/opt/data/skills/.hub:rw",
+            "developer-root-skills-hub:/opt/worker/skills/.hub:rw",
+            "developer-profile-skills-hub:/opt/worker/profiles/developer/skills/.hub:rw",
+            "reviewer-root-skills-hub:/opt/worker/skills/.hub:rw",
+            "reviewer-profile-skills-hub:/opt/worker/profiles/reviewer/skills/.hub:rw",
+        ):
+            self.assertIn(mount, text)
+        for volume in (
+            "supervisor-skills-hub",
+            "developer-root-skills-hub",
+            "developer-profile-skills-hub",
+            "reviewer-root-skills-hub",
+            "reviewer-profile-skills-hub",
+        ):
+            self.assertIn(f"  {volume}:\n", text)
         self.assertEqual(text.count('profiles: ["controller"]'), 2)
         self.assertEqual(text.count('["gateway", "run", "--no-supervise"]'), 2)
         self.assertEqual(text.count('HERMES_KANBAN_DISPATCH_IN_GATEWAY: "1"'), 1)

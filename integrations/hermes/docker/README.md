@@ -24,9 +24,11 @@ owns SDLC authority.
 The supervisor intentionally keeps the official image entrypoint. Hermes v0.23.6 uses its root
 stage-2 bootstrap to remap UID/GID, repair ownership and seed runtime files before supervised services
 drop privileges. Workers bypass that bootstrap, run as an explicit non-root UID/GID, use a read-only
-root filesystem, drop all Linux capabilities and set `no-new-privileges`. Their local skills path is
-covered by an empty read-only project volume so a worker cannot create a higher-precedence local skill
-that shadows the pinned external Coferlandia skills.
+root filesystem, drop all Linux capabilities and set `no-new-privileges`. Local skills paths are
+covered by an empty read-only project volume so supervisor/workers cannot create higher-precedence local
+skills that shadow the pinned external Coferlandia skills. Only each native `.hub` metadata subdirectory
+gets its own writable project-scoped volume; Hermes v0.23.6 excludes `.hub` from skill discovery, so the
+writable Hub state does not become a skill-content shadowing path.
 
 Developer and reviewer run Hermes' native gateway-embedded Kanban dispatcher, restricted by each
 home's `kanban.dispatch_profiles`. The generic stack deliberately does not use the deprecated

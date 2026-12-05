@@ -91,6 +91,7 @@ services:
       - supervisor-home:/opt/data:rw
       - kanban:/kanban:rw
       - worker-skills-guard:/opt/data/skills:ro
+      - supervisor-skills-hub:/opt/data/skills/.hub:rw
       - type: bind
         source: ${HERMES_SOURCE_DIR:?HERMES_SOURCE_DIR is required}
         target: /opt/coferlandia-source
@@ -120,7 +121,9 @@ services:
       - developer-home:/opt/worker:rw
       - kanban:/kanban:rw
       - worker-skills-guard:/opt/worker/skills:ro
+      - developer-root-skills-hub:/opt/worker/skills/.hub:rw
       - worker-skills-guard:/opt/worker/profiles/developer/skills:ro
+      - developer-profile-skills-hub:/opt/worker/profiles/developer/skills/.hub:rw
       - type: bind
         source: ${HERMES_DEVELOPER_ROOT_CONFIG:?HERMES_DEVELOPER_ROOT_CONFIG is required}
         target: /opt/worker/config.yaml
@@ -168,7 +171,9 @@ services:
       - reviewer-home:/opt/worker:rw
       - kanban:/kanban:rw
       - worker-skills-guard:/opt/worker/skills:ro
+      - reviewer-root-skills-hub:/opt/worker/skills/.hub:rw
       - worker-skills-guard:/opt/worker/profiles/reviewer/skills:ro
+      - reviewer-profile-skills-hub:/opt/worker/profiles/reviewer/skills/.hub:rw
       - type: bind
         source: ${HERMES_REVIEWER_ROOT_CONFIG:?HERMES_REVIEWER_ROOT_CONFIG is required}
         target: /opt/worker/config.yaml
@@ -217,3 +222,8 @@ volumes:
   reviewer-home:
   kanban:
   worker-skills-guard:
+  supervisor-skills-hub:
+  developer-root-skills-hub:
+  developer-profile-skills-hub:
+  reviewer-root-skills-hub:
+  reviewer-profile-skills-hub:
