@@ -48,7 +48,7 @@ services:
     command:
       - |
         mkdir -p /state/developer/profiles/developer /state/reviewer/profiles/reviewer
-        chown -R "$HERMES_WORKER_UID:$HERMES_WORKER_GID" /state/developer /state/reviewer
+        chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /state/developer /state/reviewer
         cp /bootstrap/config.yaml /opt/data/config.yaml
         chmod 0640 /opt/data/config.yaml
     restart: "no"
