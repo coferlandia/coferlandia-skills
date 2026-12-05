@@ -181,11 +181,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.32.2 — 2026-12-05**
+**v2.32.3 — 2026-12-05**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| project-orchestrator | 2.17 | Adds structured generic required dependencies for recoverable waits without parsing blocker prose. |
+| project-orchestrator | 2.18 | Projects durable controller-owned interruption evidence into semantic worker prompts for same-run contract verification. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
