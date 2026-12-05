@@ -31,6 +31,7 @@ gets its own writable project-scoped volume; Hermes v0.23.6 excludes `.hub` from
 writable Hub state does not become a skill-content shadowing path. The one-shot bootstrap pre-creates
 that nested mountpoint inside the guard while the guard is writable and fixes ownership on each isolated
 Hub volume before gateways start; runtime services then remount the parent local-skills trees read-only.
+The bootstrap also owns the shared Kanban volume with the configured worker UID/GID before gateways start, so supervisor, developer and reviewer can use the same durable SQLite board without root-owned lock or WAL sidecars blocking non-root workers.
 
 Developer and reviewer run Hermes' native gateway-embedded Kanban dispatcher, restricted by each
 home's `kanban.dispatch_profiles`. The generic stack deliberately does not use the deprecated
