@@ -270,7 +270,7 @@ class HermesDockerRunnerTests(unittest.TestCase):
 
     def test_bootstrap_preserves_worker_uid_gid_for_in_container_shell_expansion(self):
         text = COMPOSE.read_text(encoding="utf-8")
-        self.assertIn('chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /state/developer /state/reviewer', text)
+        self.assertIn('chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /state/developer /state/reviewer', text)
         self.assertNotIn('chown -R "$HERMES_WORKER_UID:$HERMES_WORKER_GID" /state/developer /state/reviewer', text)
 
     def test_compose_template_preserves_portable_isolation_contract(self):
