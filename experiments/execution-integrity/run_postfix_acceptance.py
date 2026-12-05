@@ -199,6 +199,17 @@ def evaluate_case(case_id: str, result: dict[str, Any]) -> dict[str, Any]:
             item for item in attempts
             if isinstance(item, dict) and item.get("status") == "INTERRUPTED"
         ]
+        interruption_operation_id = str(
+            result.get("interruption_operation_id") or ""
+        ).strip()
+        synchronized_interrupted_attempt = next(
+            (
+                item
+                for item in interrupted_attempts
+                if item.get("operation_id") == interruption_operation_id
+            ),
+            None,
+        )
         interrupted_count = result.get("interrupted_provider_attempt_count")
         final_count = result.get("provider_attempt_count")
         checks.update(
@@ -208,6 +219,10 @@ def evaluate_case(case_id: str, result: dict[str, Any]) -> dict[str, Any]:
                     and interrupted_state not in INTERRUPTION_TERMINAL_STATES
                 ),
                 "interrupted_attempt_persisted": bool(interrupted_attempts),
+                "synchronized_interruption_operation_persisted": (
+                    bool(interruption_operation_id)
+                    and synchronized_interrupted_attempt is not None
+                ),
                 "resume_preserved_attempt_history": (
                     isinstance(interrupted_count, int)
                     and isinstance(final_count, int)
@@ -300,6 +315,7 @@ def _normalized_attempts(attempts: list[dict[str, Any]]) -> list[dict[str, Any]]
         normalized.append(
             {
                 "attempt": attempt.get("attempt"),
+                "operation_id": attempt.get("operation_id"),
                 "work_item_id": attempt.get("work_item_id"),
                 "role": attempt.get("role"),
                 "provider": attempt.get("provider"),
