@@ -183,6 +183,10 @@ AGENTS.md        Entry point for agents
 
 **v2.32.1 — 2026-12-05**
 
+| Changed skill | Version | Main change |
+|---|---:|---|
+| project-orchestrator | 2.16 | Makes provider-attempt reservation crash-consistent and synchronizes focused interruption acceptance to a durable started provider operation. |
+
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
 
