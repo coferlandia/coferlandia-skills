@@ -814,6 +814,7 @@ def progress_signature(value: dict[str, Any]) -> str:
 
 def normalize_provider_result(role: str, value: dict[str, Any]) -> dict[str, Any]:
     result = dict(value)
+    result.pop("controller_required_dependencies", None)
     status = result.get("status")
     if role == "completion-verifier":
         result["status"] = {"pass": "completed", "passed": "completed", "success": "completed", "fail": "incomplete", "failed": "incomplete"}.get(status, status)
@@ -895,6 +896,14 @@ def _role_result_errors(
             errors.append("review candidate identity mismatch")
         if base_commit is not None and result.get("base_commit") != base_commit:
             errors.append("review base identity mismatch")
+
+    if (
+        role in {"coding-agent", "completion-verifier"}
+        and status in {"incomplete", "blocked"}
+        and result.get("required_dependencies")
+        and not result.get("remaining_work")
+    ):
+        errors.append("required generic dependency result lacks remaining work")
 
     successful = status == ("approved" if role == "code-reviewer" else "completed")
     if not successful:
