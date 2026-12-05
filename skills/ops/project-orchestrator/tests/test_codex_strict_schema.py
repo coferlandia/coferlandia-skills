@@ -141,36 +141,76 @@ class CodexStrictSchemaTests(unittest.TestCase):
         self.assertNotIn("external_skill_recommendations", normalized)
         self.assertNotIn("required_dependencies", normalized)
 
-    def test_required_dependency_schema_rejects_unknown_kind(self) -> None:
+    def test_required_dependency_schema_rejects_unknown_kind_and_blank_fields(self) -> None:
         from project_orchestrator_cli.contracts import ValidationError, validate_json_schema
 
-        historical = SCHEMAS / "coding-result.schema.json"
-        payload = {
-            "protocol_version": "1.0",
-            "run_id": "run",
-            "phase_id": "phase",
-            "attempt_id": "attempt",
-            "role": "coding-agent",
-            "worktree_path": "repo",
-            "status": "incomplete",
-            "remaining_work": ["wait for dependency"],
-            "changed_files": [],
-            "tests": [],
-            "blockers": ["dependency unavailable"],
-            "scope_deviations": [],
-            "required_dependencies": [
+        cases = [
+            (
+                "coding-result.schema.json",
                 {
-                    "dependency_kind": "executable",
-                    "dependency_id": "coferlandia-missing-generator",
-                    "reason": "required by contract",
-                }
-            ],
-        }
-        validate_json_schema(payload, historical)
+                    "protocol_version": "1.0",
+                    "run_id": "run",
+                    "phase_id": "phase",
+                    "attempt_id": "attempt",
+                    "role": "coding-agent",
+                    "worktree_path": "repo",
+                    "status": "incomplete",
+                    "remaining_work": ["wait for dependency"],
+                    "changed_files": [],
+                    "tests": [],
+                    "blockers": ["dependency unavailable"],
+                    "scope_deviations": [],
+                    "required_dependencies": [
+                        {
+                            "dependency_kind": "executable",
+                            "dependency_id": "coferlandia-missing-generator",
+                            "reason": "required by contract",
+                        }
+                    ],
+                },
+            ),
+            (
+                "completion-result.schema.json",
+                {
+                    "protocol_version": "1.0",
+                    "run_id": "run",
+                    "phase_id": "phase",
+                    "attempt_id": "attempt",
+                    "role": "completion-verifier",
+                    "worktree_path": "repo",
+                    "status": "incomplete",
+                    "requirement_completion": [],
+                    "remaining_work": ["wait for dependency"],
+                    "tests": [],
+                    "blockers": ["dependency unavailable"],
+                    "scope_deviations": [],
+                    "required_dependencies": [
+                        {
+                            "dependency_kind": "service",
+                            "dependency_id": "required-service",
+                            "reason": "required by contract",
+                        }
+                    ],
+                },
+            ),
+        ]
 
-        payload["required_dependencies"][0]["dependency_kind"] = "mystery"
-        with self.assertRaises(ValidationError):
-            validate_json_schema(payload, historical)
+        for schema_name, payload in cases:
+            historical = SCHEMAS / schema_name
+            with self.subTest(schema=schema_name, field="valid"):
+                validate_json_schema(payload, historical)
+
+            invalid_values = {
+                "dependency_kind": "mystery",
+                "dependency_id": "   ",
+                "reason": "\t",
+            }
+            for field, invalid_value in invalid_values.items():
+                invalid = json.loads(json.dumps(payload))
+                invalid["required_dependencies"][0][field] = invalid_value
+                with self.subTest(schema=schema_name, field=field):
+                    with self.assertRaises(ValidationError):
+                        validate_json_schema(invalid, historical)
 
     def test_opencode_command_does_not_materialize_codex_schema(self) -> None:
         from project_orchestrator_cli.providers import OpenCodeProvider
