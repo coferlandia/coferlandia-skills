@@ -38,6 +38,16 @@ home's `kanban.dispatch_profiles`. The generic stack deliberately does not use t
 `hermes kanban daemon --force` compatibility path. Workers pass `gateway run --no-supervise` because
 Compose is their external process supervisor; container `restart: unless-stopped` owns crash restart.
 
+For first-class review across the isolated worker homes, the developer root also receives a synthetic
+read-only `reviewer` identity plus a read-only
+`profiles_run_elsewhere/reviewer.json` marker. This uses Hermes v0.23.6's native split between
+`profile_exists()` and `profile_exists_here()`: `kanban_request_review(reviewer="reviewer")` can
+validate that the reviewer identity exists, while the developer dispatcher still treats that peer as
+non-spawnable because its backend runs elsewhere. The same marker makes Hermes refuse local execution
+for that peer and suppresses loading peer `.env`/secret sources and profile-owned commands. The
+developer container receives no reviewer config, credential file, auth state or writable reviewer
+profile. The real reviewer backend and credentials remain only in the reviewer container.
+
 ## Declarative inputs
 
 Copy `instance.env.example` outside the distributed tree and fill it with installation-specific
@@ -77,6 +87,40 @@ references. Every resolved image must be a versioned `@sha256:` pin; floating `l
 bootstrap first and then reconciles the services. `restart` deliberately uses `compose up
 --force-recreate` after bootstrap instead of `compose restart`, because Docker documents that plain
 restart does not apply changed Compose environment/configuration.
+
+## Cross-container review acceptance
+
+Controller-supervised Docker acceptance must prove the peer identity is routing metadata rather than
+a second runnable reviewer backend in the developer container. From the developer container, use the
+exact installed Hermes candidate to verify:
+
+```python
+from hermes_cli.profiles import get_profile_dir, profile_exists
+from hermes_cli.profiles_run_elsewhere import (
+    ProfileRunsElsewhere,
+    profile_exists_here,
+    require_home_runs_here,
+)
+
+assert profile_exists("reviewer")
+assert not profile_exists_here("reviewer")
+
+try:
+    require_home_runs_here(get_profile_dir("reviewer"))
+except ProfileRunsElsewhere:
+    pass
+else:
+    raise AssertionError("reviewer must not run in the developer Hermes root")
+```
+
+Also verify presence-only that the developer peer tree contains no reviewer `.env`, `auth.json`,
+`config.yaml` or `state.db`, and that the reviewer credential bind exists only in the reviewer
+service. Do not print secret values.
+
+The positive runtime proof is a bounded disposable Development card whose worker calls native
+`kanban_request_review(..., reviewer="reviewer")`. The handoff must succeed, the developer dispatcher
+must not spawn the reviewer assignment, and the sibling reviewer gateway must claim the same card.
+A static Compose check is not a substitute for this runtime evidence.
 
 ## Dashboard boundary
 

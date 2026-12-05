@@ -693,6 +693,22 @@ including:
 Hermes v0.23.4 documents Docker hardening, but user-selected mounts/env/extra args can widen the
 effective boundary. Backend type alone is never PASS.
 
+For the v0.23.6 Controller-supervised reference topology with implementation and reviewer in separate
+Hermes roots, additionally prove all of the following from the implementation container before P07
+can PASS:
+
+- `profile_exists(<review-profile>)` is true so native `kanban_request_review` accepts the explicit
+  reviewer identity;
+- `profile_exists_here(<review-profile>)` is false and
+  `require_home_runs_here(get_profile_dir(<review-profile>))` raises `ProfileRunsElsewhere`;
+- the implementation root contains no reviewer `.env`, `auth.json`, `config.yaml` or `state.db`
+  and receives no reviewer credential bind;
+- a disposable native request-review transition succeeds, remains unclaimable by the implementation
+  dispatcher, and is claimed by the distinct reviewer gateway on the same board.
+
+The first three observations are runtime boundary probes; the final transition is the positive native
+handoff proof. Configuration text alone is UNVERIFIED.
+
 ## SSH-specific review
 
 When terminal.backend is ssh, prove the configured remote account itself establishes the intended
