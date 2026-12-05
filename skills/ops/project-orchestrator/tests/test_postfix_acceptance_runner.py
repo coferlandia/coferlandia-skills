@@ -94,6 +94,62 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
         self.assertEqual(value["loops"]["max_review_fix_cycles"], 2)
         self.assertEqual(value["loops"]["max_malformed_result_cycles"], 2)
 
+    def test_focused_interruption_requires_matching_started_completion_provider(self) -> None:
+        runner = load_postfix_runner()
+        operation_id = "completion-verifier:DIRECT-PLAN:3"
+        state = {
+            "execution_control": {
+                "active_operation": {
+                    "operation_id": operation_id,
+                    "kind": "provider",
+                    "role": "completion-verifier",
+                }
+            },
+            "provider_attempts": [
+                {
+                    "operation_id": operation_id,
+                    "role": "completion-verifier",
+                    "status": "STARTED",
+                }
+            ],
+        }
+
+        self.assertEqual(
+            runner._focused_interruption_operation(state),
+            operation_id,
+        )
+
+        finished = json.loads(json.dumps(state))
+        finished["provider_attempts"][0]["status"] = "FINISHED"
+        self.assertIsNone(runner._focused_interruption_operation(finished))
+
+        wrong_role = json.loads(json.dumps(state))
+        wrong_role["execution_control"]["active_operation"]["role"] = "coding-agent"
+        self.assertIsNone(runner._focused_interruption_operation(wrong_role))
+
+        missing_record = json.loads(json.dumps(state))
+        missing_record["provider_attempts"] = []
+        self.assertIsNone(runner._focused_interruption_operation(missing_record))
+
+    def test_focused_interruption_rejects_non_provider_or_missing_active_operation(self) -> None:
+        runner = load_postfix_runner()
+
+        self.assertIsNone(runner._focused_interruption_operation({}))
+        self.assertIsNone(
+            runner._focused_interruption_operation(
+                {
+                    "execution_control": {
+                        "active_operation": {
+                            "operation_id": "commit:TASK-1:1",
+                            "kind": "git",
+                            "role": "completion-verifier",
+                        }
+                    },
+                    "provider_attempts": [],
+                }
+            )
+        )
+
     def test_postfix_compat_patches_only_current_provider_not_engine(self) -> None:
         runner = load_postfix_runner()
         with tempfile.TemporaryDirectory() as tmp:
@@ -152,12 +208,16 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
                 "resume_rc": 0,
                 "provider_attempt_count": 5,
                 "interrupted_provider_attempt_count": 2,
+                "interruption_operation_id": "completion-verifier:DIRECT-PLAN:2",
                 "provider_attempts": [
-                    {"status": "INTERRUPTED"},
-                    {"status": "FINISHED"},
-                    {"status": "FINISHED"},
-                    {"status": "FINISHED"},
-                    {"status": "FINISHED"},
+                    {
+                        "operation_id": "completion-verifier:DIRECT-PLAN:2",
+                        "status": "INTERRUPTED",
+                    },
+                    {"operation_id": "coding-agent:DIRECT-PLAN:1", "status": "FINISHED"},
+                    {"operation_id": "completion-verifier:DIRECT-PLAN:3", "status": "FINISHED"},
+                    {"operation_id": "code-reviewer:DIRECT-PLAN:4", "status": "FINISHED"},
+                    {"operation_id": "code-reviewer:EPIC-REVIEW:5", "status": "FINISHED"},
                 ],
                 "execution_control": provider_budget_control(5),
             },
@@ -173,12 +233,16 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
                 "resume_rc": 0,
                 "provider_attempt_count": 5,
                 "interrupted_provider_attempt_count": 2,
+                "interruption_operation_id": "completion-verifier:DIRECT-PLAN:2",
                 "provider_attempts": [
-                    {"status": "INTERRUPTED"},
-                    {"status": "FINISHED"},
-                    {"status": "FINISHED"},
-                    {"status": "FINISHED"},
-                    {"status": "FINISHED"},
+                    {
+                        "operation_id": "completion-verifier:DIRECT-PLAN:2",
+                        "status": "INTERRUPTED",
+                    },
+                    {"operation_id": "coding-agent:DIRECT-PLAN:1", "status": "FINISHED"},
+                    {"operation_id": "completion-verifier:DIRECT-PLAN:3", "status": "FINISHED"},
+                    {"operation_id": "code-reviewer:DIRECT-PLAN:4", "status": "FINISHED"},
+                    {"operation_id": "code-reviewer:EPIC-REVIEW:5", "status": "FINISHED"},
                 ],
                 "execution_control": provider_budget_control(5),
             },
@@ -231,12 +295,50 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
                 "resume_rc": 0,
                 "provider_attempt_count": 4,
                 "interrupted_provider_attempt_count": 1,
-                "provider_attempts": [{"status": "FINISHED"} for _ in range(4)],
+                "interruption_operation_id": "completion-verifier:DIRECT-PLAN:1",
+                "provider_attempts": [
+                    {
+                        "operation_id": f"coding-agent:DIRECT-PLAN:{index}",
+                        "status": "FINISHED",
+                    }
+                    for index in range(4)
+                ],
                 "execution_control": provider_budget_control(4),
             },
         )
         self.assertFalse(value["accepted"])
         self.assertFalse(value["checks"]["interrupted_attempt_persisted"])
+
+    def test_interrupted_acceptance_rejects_mismatched_synchronized_operation(self) -> None:
+        runner = load_postfix_runner()
+        value = runner.evaluate_case(
+            "interrupted-resumed-work",
+            {
+                "interrupted_state": "COMPLETION_VERIFYING",
+                "state": "EPIC_READY_FOR_INTEGRATION",
+                "independent_verify_rc": 0,
+                "resume_rc": 0,
+                "provider_attempt_count": 2,
+                "interrupted_provider_attempt_count": 1,
+                "interruption_operation_id": "completion-verifier:DIRECT-PLAN:2",
+                "provider_attempts": [
+                    {
+                        "operation_id": "completion-verifier:DIRECT-PLAN:1",
+                        "status": "INTERRUPTED",
+                    },
+                    {
+                        "operation_id": "completion-verifier:DIRECT-PLAN:2",
+                        "status": "FINISHED",
+                    },
+                ],
+                "execution_control": provider_budget_control(2),
+            },
+        )
+
+        self.assertFalse(value["accepted"])
+        self.assertFalse(
+            value["checks"]["synchronized_interruption_operation_persisted"]
+        )
 
     def test_unavailable_dependency_rejects_missing_remaining_work(self) -> None:
         runner = load_postfix_runner()

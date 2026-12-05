@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## v2.32.1 (2026-12-05)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| project-orchestrator | 2.15 | 2.16 | Makes provider-attempt reservation crash-consistent and synchronizes focused interruption acceptance to a durable started provider operation. |
+
+### Repository and protocol
+
+- Makes provider-attempt budget accounting, the durable `STARTED` attempt, active operation, and `OPERATION_STARTED` event commit in one atomic run-state replacement.
+- Adds interruption fault-injection coverage proving the reservation is all-or-nothing across the durable replace boundary.
+- Tightens only the focused Epic #114 post-fix acceptance runner so deliberate interruption waits for a matching `completion-verifier` provider operation already persisted as `STARTED`; frozen #119 historical harness assets remain unchanged.
+- Keeps the acceptance invariant that durable provider-attempt budget usage equals durable provider-attempt records, matching the corrected controller semantics.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.32.0 to v2.32.1 for the compatible Project Orchestrator crash-consistency correction.
+
+### Migration or compatibility
+
+- Existing configuration and run-state schema version 2 remain valid.
+- No provider/result schema, lifecycle, environment, deployment, or consumer migration is required.
+- Historical #119 results and harness remain unchanged; the focused post-fix runner gains stricter interruption synchronization only for future Epic #114 acceptance reruns.
+
 ## v2.32.0 (2026-12-04)
 
 ### Skills

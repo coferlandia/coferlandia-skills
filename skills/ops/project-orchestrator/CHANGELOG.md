@@ -1,5 +1,18 @@
 # Changelog — project-orchestrator
 
+## 2.16 — 2026-12-05
+
+### Fixed
+
+- Makes provider-attempt reservation crash-consistent: provider-attempt budget consumption, the durable `STARTED` record, active operation, and `OPERATION_STARTED` event now commit together in one atomic run-state replacement.
+- Prevents an interruption between budget accounting and attempt persistence from leaving a phantom consumed provider-attempt slot without the matching operation identity.
+- Makes the focused post-fix interruption harness wait for a matching durable `STARTED` completion-verifier operation before simulating controller interruption, while leaving the frozen #119 historical harness unchanged.
+
+### Changed
+
+- Preserves the exact provider-attempt accounting invariant used by focused acceptance instead of weakening it around the previously exposed crash window.
+- Records the synchronized provider operation identity in focused post-fix evidence for clearer recovery diagnostics.
+
 ## 2.15 — 2026-12-04
 
 ### Fixed
