@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.15"
+  version: "2.16"
   category: ops
   status: active
-  tested: "2026-12-04 - interrupted provider/state/Git recovery, objective coding-progress checkpoints, bounded execution, and existing orchestration regression suite covered by repository CI."
+  tested: "2026-12-05 - atomic provider-attempt reservation, interrupted provider/state/Git recovery, objective coding-progress checkpoints, bounded execution, and existing orchestration regression suite covered by repository CI."
 ---
 
 ## Context
@@ -44,8 +44,10 @@ budgets cover provider attempts, malformed semantic results, controller transiti
 wall-clock time, provider waits, and review/fix cycles. Limits scale from the approved executable
 work graph where appropriate and never reset across fallback, retry, or resume.
 
-Immediately before a provider process starts, the controller persists a STARTED attempt and active
-operation. Terminal outcomes reconcile that same record. Clean controller interruption terminates
+Immediately before a provider process starts, the controller atomically persists the provider-attempt
+budget consumption, STARTED attempt, active operation, and OPERATION_STARTED event in one durable
+state replacement. A crash cannot consume an attempt budget slot without the matching STARTED
+record. Terminal outcomes reconcile that same record. Clean controller interruption terminates
 the owned child process and removes its attempt PID marker. On resume, a matching STARTED attempt
 with no surviving PID marker is reconciled exactly once as INTERRUPTED, keeps unknown usage
 explicit, preserves consumed budget, invalidates only the interrupted role session, and re-enters
