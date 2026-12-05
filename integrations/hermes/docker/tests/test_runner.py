@@ -281,15 +281,17 @@ class HermesDockerRunnerTests(unittest.TestCase):
             "mkdir -p /state/developer/profiles/reviewer /state/developer/profiles_run_elsewhere",
             text,
         )
-        self.assertIn("source: ./peer/reviewer/SOUL.md", developer)
-        self.assertIn("target: /opt/worker/profiles/reviewer/SOUL.md", developer)
-        self.assertIn("source: ./peer/reviewer.run-elsewhere.json", developer)
-        self.assertIn("target: /opt/worker/profiles_run_elsewhere/reviewer.json", developer)
+        self.assertIn("source: ./peer/reviewer", developer)
+        self.assertIn("target: /opt/worker/profiles/reviewer", developer)
+        self.assertIn("source: ./peer/profiles_run_elsewhere", developer)
+        self.assertIn("target: /opt/worker/profiles_run_elsewhere", developer)
         self.assertNotIn("HERMES_REVIEWER_ENV_FILE", developer)
 
         peer = ROOT / "integrations" / "hermes" / "docker" / "peer"
         identity = peer / "reviewer" / "SOUL.md"
-        marker = json.loads((peer / "reviewer.run-elsewhere.json").read_text(encoding="utf-8"))
+        marker = json.loads(
+            (peer / "profiles_run_elsewhere" / "reviewer.json").read_text(encoding="utf-8")
+        )
         self.assertTrue(identity.read_text(encoding="utf-8").strip())
         self.assertEqual(marker, {"plugin": "coferlandia-docker-peer"})
         for secret_bearing in ("config.yaml", ".env", "auth.json", "state.db"):
