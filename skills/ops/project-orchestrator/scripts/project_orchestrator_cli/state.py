@@ -272,13 +272,24 @@ class RunStore:
             )
             raise ExecutionBudgetExceeded("execution budget exhausted: provider_seconds")
 
-        value = self.consume_budget(
-            "provider_attempts",
-            1,
-            resume_state=resume_state,
-            detail={"work_item_id": work_item_id, "role": role},
-            work_item_id=work_item_id,
-        )
+        attempt_budget = self._budget(value, "provider_attempts")
+        if attempt_budget is None:
+            raise ValidationError("execution budget is not configured: provider_attempts")
+        attempt_used = float(attempt_budget.get("used", 0))
+        attempt_limit = float(attempt_budget.get("limit", 0))
+        if attempt_used + 1 > attempt_limit:
+            self._block_for_budget(
+                value,
+                "provider_attempts",
+                resume_state=resume_state,
+                detail={"work_item_id": work_item_id, "role": role},
+            )
+            raise ExecutionBudgetExceeded("execution budget exhausted: provider_attempts")
+
+        attempt_budget["used"] = attempt_used + 1
+        by_work_item = attempt_budget.setdefault("by_work_item", {})
+        by_work_item[work_item_id] = float(by_work_item.get(work_item_id, 0)) + 1
+
         number = len(value.setdefault("provider_attempts", [])) + 1
         operation_id = f"{role}:{work_item_id}:{number}"
         at = utcnow()
