@@ -40,7 +40,10 @@ Compose is their external process supervisor; container `restart: unless-stopped
 
 For first-class review across the isolated worker homes, the developer root also receives a synthetic
 read-only `reviewer` identity plus a read-only
-`profiles_run_elsewhere/reviewer.json` marker. This uses Hermes v0.23.6's native split between
+`profiles_run_elsewhere/reviewer.json` marker. Bootstrap copies those two versioned peer artifacts
+into dedicated project-scoped Docker volumes, and the developer mounts those volumes read-only at the
+native Hermes paths. This avoids nested host bind mounts inside the mutable developer-home volume while
+keeping the runtime peer metadata immutable. This uses Hermes v0.23.6's native split between
 `profile_exists()` and `profile_exists_here()`: `kanban_request_review(reviewer="reviewer")` can
 validate that the reviewer identity exists, while the developer dispatcher still treats that peer as
 non-spawnable because its backend runs elsewhere. The same marker makes Hermes refuse local execution

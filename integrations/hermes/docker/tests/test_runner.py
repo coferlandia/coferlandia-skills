@@ -275,6 +275,7 @@ class HermesDockerRunnerTests(unittest.TestCase):
 
     def test_developer_has_inert_remote_reviewer_identity_for_native_handoff(self):
         text = COMPOSE.read_text(encoding="utf-8")
+        bootstrap = text.split("\n  bootstrap:", 1)[1].split("\n  supervisor:", 1)[0]
         developer = text.split("\n  developer:", 1)[1].split("\n  reviewer:", 1)[0]
 
         self.assertIn(
@@ -282,18 +283,44 @@ class HermesDockerRunnerTests(unittest.TestCase):
             text,
         )
         self.assertIn(
-            "source: ./peer/reviewer\n"
-            "        target: /opt/worker/profiles/reviewer\n"
+            "cp /bootstrap/peer-source/reviewer-SOUL.md /bootstrap/peer/reviewer/SOUL.md",
+            bootstrap,
+        )
+        self.assertIn(
+            "cp /bootstrap/peer-source/reviewer-run-elsewhere.json "
+            "/bootstrap/peer/profiles_run_elsewhere/reviewer.json",
+            bootstrap,
+        )
+        self.assertIn("developer-peer-reviewer:/bootstrap/peer/reviewer:rw", bootstrap)
+        self.assertIn(
+            "developer-peer-run-elsewhere:/bootstrap/peer/profiles_run_elsewhere:rw",
+            bootstrap,
+        )
+        self.assertIn(
+            "source: ./peer/reviewer/SOUL.md\n"
+            "        target: /bootstrap/peer-source/reviewer-SOUL.md\n"
             "        read_only: true",
+            bootstrap,
+        )
+        self.assertIn(
+            "source: ./peer/profiles_run_elsewhere/reviewer.json\n"
+            "        target: /bootstrap/peer-source/reviewer-run-elsewhere.json\n"
+            "        read_only: true",
+            bootstrap,
+        )
+        self.assertIn(
+            "developer-peer-reviewer:/opt/worker/profiles/reviewer:ro",
             developer,
         )
         self.assertIn(
-            "source: ./peer/profiles_run_elsewhere\n"
-            "        target: /opt/worker/profiles_run_elsewhere\n"
-            "        read_only: true",
+            "developer-peer-run-elsewhere:/opt/worker/profiles_run_elsewhere:ro",
             developer,
         )
+        self.assertNotIn("source: ./peer/reviewer", developer)
+        self.assertNotIn("source: ./peer/profiles_run_elsewhere", developer)
         self.assertNotIn("HERMES_REVIEWER_ENV_FILE", developer)
+        self.assertIn("  developer-peer-reviewer:\n", text)
+        self.assertIn("  developer-peer-run-elsewhere:\n", text)
 
         peer = ROOT / "integrations" / "hermes" / "docker" / "peer"
         identity = peer / "reviewer" / "SOUL.md"
@@ -329,6 +356,8 @@ class HermesDockerRunnerTests(unittest.TestCase):
             "developer-profile-skills-hub",
             "reviewer-root-skills-hub",
             "reviewer-profile-skills-hub",
+            "developer-peer-reviewer",
+            "developer-peer-run-elsewhere",
         ):
             self.assertIn(f"  {volume}:\n", text)
         self.assertIn("worker-skills-guard:/bootstrap/skills-guard:rw", text)

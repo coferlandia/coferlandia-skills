@@ -12,6 +12,7 @@ No public skill contract version changes.
 
 - Fixes the #159 Controller-supervised Docker review handoff for isolated Hermes v0.23.6 worker homes by materializing a synthetic read-only `reviewer` identity in the developer root.
 - Uses Hermes' native `profiles_run_elsewhere` marker so `kanban_request_review(reviewer="reviewer")` can validate the peer identity while the developer dispatcher still treats that backend as non-spawnable.
+- Seeds the peer identity and run-elsewhere marker through dedicated project-scoped Docker volumes instead of nested host bind mounts, preserving read-only runtime semantics on Docker Desktop.
 - Extends Docker acceptance to require a positive native cross-container review transition plus negative peer-execution and reviewer-credential-scope evidence.
 
 ### Plugin and packaging
@@ -21,7 +22,7 @@ No public skill contract version changes.
 
 ### Migration or compatibility
 
-- No new consumer environment variable or secret input is required; existing Controller-supervised installations must re-provision the exact Coferlandia revision and recreate the worker services so the new read-only peer mounts are applied.
+- No new consumer environment variable or secret input is required; existing Controller-supervised installations must re-provision the exact Coferlandia revision and recreate the worker services so bootstrap seeds the dedicated peer volumes and the new read-only runtime mounts are applied.
 - The real reviewer config, credentials, auth state and backend remain isolated in the reviewer container; Human-supervised mode is unchanged.
 
 ## v2.32.4 (2026-12-05)
