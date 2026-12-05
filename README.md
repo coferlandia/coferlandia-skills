@@ -181,11 +181,7 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.32.3 — 2026-12-05**
-
-| Changed skill | Version | Main change |
-|---|---:|---|
-| project-orchestrator | 2.18 | Projects durable controller-owned interruption evidence into semantic worker prompts for same-run contract verification. |
+**v2.32.4 — 2026-12-05**
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
