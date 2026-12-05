@@ -298,6 +298,22 @@ class HermesDockerRunnerTests(unittest.TestCase):
             "reviewer-profile-skills-hub",
         ):
             self.assertIn(f"  {volume}:\n", text)
+        self.assertIn("worker-skills-guard:/bootstrap/skills-guard:rw", text)
+        for mount in (
+            "supervisor-skills-hub:/bootstrap/skills-hub/supervisor:rw",
+            "developer-root-skills-hub:/bootstrap/skills-hub/developer-root:rw",
+            "developer-profile-skills-hub:/bootstrap/skills-hub/developer-profile:rw",
+            "reviewer-root-skills-hub:/bootstrap/skills-hub/reviewer-root:rw",
+            "reviewer-profile-skills-hub:/bootstrap/skills-hub/reviewer-profile:rw",
+        ):
+            self.assertIn(mount, text)
+        self.assertIn("mkdir -p /bootstrap/skills-guard/.hub", text)
+        dollar = chr(36)
+        expected_hub_chown = (
+            'chown -R "' + dollar * 2 + '{HERMES_WORKER_UID}:' + dollar * 2
+            + '{HERMES_WORKER_GID}" /bootstrap/skills-hub'
+        )
+        self.assertIn(expected_hub_chown, text)
         self.assertEqual(text.count('profiles: ["controller"]'), 2)
         self.assertEqual(text.count('["gateway", "run", "--no-supervise"]'), 2)
         self.assertEqual(text.count('HERMES_KANBAN_DISPATCH_IN_GATEWAY: "1"'), 1)
