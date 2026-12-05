@@ -129,6 +129,7 @@ class CodexStrictSchemaTests(unittest.TestCase):
             "documentation": None,
             "suggested_commit_message": None,
             "external_skill_recommendations": None,
+            "required_dependencies": None,
         }
 
         normalized = normalize_codex_transport_result(payload, historical)
@@ -138,6 +139,38 @@ class CodexStrictSchemaTests(unittest.TestCase):
         self.assertNotIn("documentation", normalized)
         self.assertNotIn("suggested_commit_message", normalized)
         self.assertNotIn("external_skill_recommendations", normalized)
+        self.assertNotIn("required_dependencies", normalized)
+
+    def test_required_dependency_schema_rejects_unknown_kind(self) -> None:
+        from project_orchestrator_cli.contracts import ValidationError, validate_json_schema
+
+        historical = SCHEMAS / "coding-result.schema.json"
+        payload = {
+            "protocol_version": "1.0",
+            "run_id": "run",
+            "phase_id": "phase",
+            "attempt_id": "attempt",
+            "role": "coding-agent",
+            "worktree_path": "repo",
+            "status": "incomplete",
+            "remaining_work": ["wait for dependency"],
+            "changed_files": [],
+            "tests": [],
+            "blockers": ["dependency unavailable"],
+            "scope_deviations": [],
+            "required_dependencies": [
+                {
+                    "dependency_kind": "executable",
+                    "dependency_id": "coferlandia-missing-generator",
+                    "reason": "required by contract",
+                }
+            ],
+        }
+        validate_json_schema(payload, historical)
+
+        payload["required_dependencies"][0]["dependency_kind"] = "mystery"
+        with self.assertRaises(ValidationError):
+            validate_json_schema(payload, historical)
 
     def test_opencode_command_does_not_materialize_codex_schema(self) -> None:
         from project_orchestrator_cli.providers import OpenCodeProvider
