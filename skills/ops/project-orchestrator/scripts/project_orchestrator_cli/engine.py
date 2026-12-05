@@ -20,7 +20,7 @@ from .providers import ProcessRequest, extract_agent_result, extract_provider_us
 from .state import ExecutionBudgetExceeded, RunStore, TERMINAL, atomic_json
 from .work_items import direct_plan_manifest, load_manifest, next_ready_task, record_commit, requirements_for_task, task_by_id
 
-PROJECT_ORCHESTRATOR_SKILL_VERSION = "2.15"
+PROJECT_ORCHESTRATOR_SKILL_VERSION = "2.17"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "version": 2,
@@ -703,29 +703,39 @@ def _write_reports(store: RunStore, state: dict[str, Any]) -> None:
         (store.root / name).write_text(content, encoding="utf-8")
 
 def _required_dependency_identities(value: dict[str, Any]) -> list[dict[str, str]]:
-    identities: dict[tuple[str, str], dict[str, str]] = {}
+    identities: dict[tuple[str, ...], dict[str, str]] = {}
 
-    for item in value.get("controller_required_dependencies", []) or []:
+    def add_identity(item: Any) -> None:
         if not isinstance(item, dict):
-            continue
+            return
+
         provider_id = str(item.get("provider_id") or "").strip()
         skill_id = str(item.get("skill_id") or "").strip()
         if provider_id and skill_id:
-            identities[(provider_id, skill_id)] = {
+            identities[("external-skill", provider_id, skill_id)] = {
                 "provider_id": provider_id,
                 "skill_id": skill_id,
             }
+            return
+
+        dependency_kind = str(item.get("dependency_kind") or "").strip().lower()
+        dependency_id = str(item.get("dependency_id") or "").strip()
+        if dependency_kind in {"executable", "service", "tool", "data"} and dependency_id:
+            identities[("generic", dependency_kind, dependency_id)] = {
+                "dependency_kind": dependency_kind,
+                "dependency_id": dependency_id,
+            }
+
+    for item in value.get("controller_required_dependencies", []) or []:
+        add_identity(item)
+
+    for item in value.get("required_dependencies", []) or []:
+        add_identity(item)
 
     for item in value.get("external_skill_recommendations", []) or []:
         if not isinstance(item, dict) or str(item.get("level") or "").strip().lower() != "required":
             continue
-        provider_id = str(item.get("provider_id") or "").strip()
-        skill_id = str(item.get("skill_id") or "").strip()
-        if provider_id and skill_id:
-            identities[(provider_id, skill_id)] = {
-                "provider_id": provider_id,
-                "skill_id": skill_id,
-            }
+        add_identity(item)
 
     return [identities[key] for key in sorted(identities)]
 
@@ -814,7 +824,7 @@ def normalize_provider_result(role: str, value: dict[str, Any]) -> dict[str, Any
                 if isinstance(acceptance, dict)
                 else acceptance
             )
-        keys = ("protocol_version", "run_id", "phase_id", "attempt_id", "role", "worktree_path", "status", "requirement_completion", "remaining_work", "blockers", "scope_deviations", "tests", "external_skill_recommendations")
+        keys = ("protocol_version", "run_id", "phase_id", "attempt_id", "role", "worktree_path", "status", "requirement_completion", "remaining_work", "blockers", "scope_deviations", "tests", "external_skill_recommendations", "required_dependencies")
         result = {key: result[key] for key in keys if key in result}
     elif role == "code-reviewer":
         result["status"] = {"pass": "approved", "passed": "approved", "success": "approved", "fail": "changes-required", "failed": "changes-required"}.get(status, status)
@@ -895,6 +905,8 @@ def _role_result_errors(
             errors.append("completed result contains remaining work")
         if result.get("blockers"):
             errors.append("completed result contains blockers")
+        if result.get("required_dependencies"):
+            errors.append("completed result contains required dependencies")
     elif role == "fix-agent" and result.get("blockers"):
         errors.append("completed result contains blockers")
 
@@ -1294,6 +1306,14 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
     manifest = state["manifest"]
     coverage = requirements_for_task(manifest, work_item["id"], holistic=holistic)
     coverage_text = json.dumps(coverage, ensure_ascii=False, sort_keys=True)
+    generic_dependency_guidance = (
+        "For coding/completion only: when a mandatory non-specialist dependency is unavailable, report it in "
+        "required_dependencies using dependency_kind (executable, service, tool, or data), a canonical machine-facing "
+        "dependency_id, and reason. Do not encode external specialist skills there, do not report optional/already-satisfied "
+        "dependencies, and do not vary dependency_id merely to paraphrase the same dependency. "
+        if role in {"coding-agent", "completion-verifier"}
+        else ""
+    )
     return (
         f"You are the {role} in project-orchestrator v2.\n"
         f"Use exactly this worktree: {worktree}\n"
@@ -1323,10 +1343,11 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
         "valid; a structured semantic proposal followed by deterministic validation/authorization/execution is also valid; evaluate semantic quality "
         "separately from transport/protocol/mechanical correctness. When reviewing, any "
         "responsibility-placement finding must name the concrete misplacement, risk, and simpler boundary; this criterion adds no gate. "
-        "Do not browse GitHub or redesign the contract. If a relevant external specialist is unavailable, "
-        "report it in external_skill_recommendations with provider_id, skill_id, level, and reason; optional "
-        "capabilities remain silent. The controller deduplicates recommendations across the run. "
-        "Return the required agent-result.json protocol as the final JSON object."
+        "Do not browse GitHub or redesign the contract. "
+        + generic_dependency_guidance
+        + "If a relevant external specialist is unavailable, report it in external_skill_recommendations with provider_id, "
+        "skill_id, level, and reason; optional capabilities remain silent. The controller deduplicates recommendations across "
+        "the run. Return the required agent-result.json protocol as the final JSON object."
     )
 
 
