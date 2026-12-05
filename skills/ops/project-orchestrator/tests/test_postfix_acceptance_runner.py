@@ -94,6 +94,62 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
         self.assertEqual(value["loops"]["max_review_fix_cycles"], 2)
         self.assertEqual(value["loops"]["max_malformed_result_cycles"], 2)
 
+    def test_focused_interruption_requires_matching_started_completion_provider(self) -> None:
+        runner = load_postfix_runner()
+        operation_id = "completion-verifier:DIRECT-PLAN:3"
+        state = {
+            "execution_control": {
+                "active_operation": {
+                    "operation_id": operation_id,
+                    "kind": "provider",
+                    "role": "completion-verifier",
+                }
+            },
+            "provider_attempts": [
+                {
+                    "operation_id": operation_id,
+                    "role": "completion-verifier",
+                    "status": "STARTED",
+                }
+            ],
+        }
+
+        self.assertEqual(
+            runner._focused_interruption_operation(state),
+            operation_id,
+        )
+
+        finished = json.loads(json.dumps(state))
+        finished["provider_attempts"][0]["status"] = "FINISHED"
+        self.assertIsNone(runner._focused_interruption_operation(finished))
+
+        wrong_role = json.loads(json.dumps(state))
+        wrong_role["execution_control"]["active_operation"]["role"] = "coding-agent"
+        self.assertIsNone(runner._focused_interruption_operation(wrong_role))
+
+        missing_record = json.loads(json.dumps(state))
+        missing_record["provider_attempts"] = []
+        self.assertIsNone(runner._focused_interruption_operation(missing_record))
+
+    def test_focused_interruption_rejects_non_provider_or_missing_active_operation(self) -> None:
+        runner = load_postfix_runner()
+
+        self.assertIsNone(runner._focused_interruption_operation({}))
+        self.assertIsNone(
+            runner._focused_interruption_operation(
+                {
+                    "execution_control": {
+                        "active_operation": {
+                            "operation_id": "commit:TASK-1:1",
+                            "kind": "git",
+                            "role": "completion-verifier",
+                        }
+                    },
+                    "provider_attempts": [],
+                }
+            )
+        )
+
     def test_postfix_compat_patches_only_current_provider_not_engine(self) -> None:
         runner = load_postfix_runner()
         with tempfile.TemporaryDirectory() as tmp:
