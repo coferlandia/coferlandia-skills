@@ -13,7 +13,8 @@ No public skill contract version changes.
 - Fixes the #159 Controller-supervised Docker review handoff for isolated Hermes v0.23.6 worker homes by materializing a synthetic read-only `reviewer` identity in the developer root.
 - Uses Hermes' native `profiles_run_elsewhere` marker so `kanban_request_review(reviewer="reviewer")` can validate the peer identity while the developer dispatcher still treats that backend as non-spawnable.
 - Seeds the peer identity and run-elsewhere marker through dedicated project-scoped Docker volumes instead of nested host bind mounts, preserving read-only runtime semantics on Docker Desktop.
-- Extends Docker acceptance to require a positive native cross-container review transition plus negative peer-execution and reviewer-credential-scope evidence.
+- Reuses the developer candidate workspace as the reviewer's `/workspace` mount in read-only mode, preserving Hermes' path-stable same-card scratch workspace contract across isolated gateways.
+- Extends Docker acceptance to require a positive native cross-container review transition plus negative peer-execution, reviewer-credential-scope, exact-workspace, and reviewer-write-isolation evidence.
 
 ### Plugin and packaging
 
@@ -23,7 +24,9 @@ No public skill contract version changes.
 ### Migration or compatibility
 
 - No new consumer environment variable or secret input is required; existing Controller-supervised installations must re-provision the exact Coferlandia revision and recreate the worker services so bootstrap seeds the dedicated peer volumes and the new read-only runtime mounts are applied.
-- The real reviewer config, credentials, auth state and backend remain isolated in the reviewer container; Human-supervised mode is unchanged.
+- `HERMES_REVIEWER_WORKSPACE` is no longer consumed. Existing consumer env files may retain that now-unused key during migration; `HERMES_DEVELOPER_WORKSPACE` is mounted read-write by developer and read-only by reviewer at `/workspace`.
+- The real reviewer config, credentials, auth state and backend remain isolated in the reviewer container; the candidate mount stays read-only, reviewer-authored review artifacts use `HERMES_REVIEW_OUTPUT_DIR`, and Human-supervised mode is unchanged.
+- Hermes scratch cleanup remains best-effort. When reviewer completion leaves a disposable scratch directory behind its read-only candidate mount, cleanup/archival must run from the developer-owned writable workspace context rather than widening reviewer permissions.
 
 ## v2.32.4 (2026-12-05)
 

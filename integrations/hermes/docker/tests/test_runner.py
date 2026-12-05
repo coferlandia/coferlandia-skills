@@ -333,6 +333,26 @@ class HermesDockerRunnerTests(unittest.TestCase):
             self.assertFalse((identity.parent / secret_bearing).exists())
 
 
+    def test_reviewer_reuses_exact_developer_workspace_read_only(self):
+        text = COMPOSE.read_text(encoding="utf-8")
+        env_example = (COMPOSE.parent / "instance.env.example").read_text(encoding="utf-8")
+        developer = text.split("\n  developer:", 1)[1].split("\n  reviewer:", 1)[0]
+        reviewer = text.split("\n  reviewer:", 1)[1].split("\nvolumes:", 1)[0]
+
+        developer_workspace = (
+            "source: ${HERMES_DEVELOPER_WORKSPACE:?HERMES_DEVELOPER_WORKSPACE is required}\n"
+            "        target: /workspace"
+        )
+        reviewer_workspace = developer_workspace + "\n        read_only: true"
+
+        self.assertIn(developer_workspace, developer)
+        self.assertNotIn("read_only: true\n        bind:\n          create_host_path: false", developer.split(developer_workspace, 1)[1].split("\n      - ", 1)[0])
+        self.assertIn(reviewer_workspace, reviewer)
+        self.assertNotIn("HERMES_REVIEWER_WORKSPACE", text)
+        self.assertNotIn("HERMES_REVIEWER_WORKSPACE", env_example)
+        self.assertIn("HERMES_DEVELOPER_WORKSPACE=", env_example)
+        self.assertIn("target: /review-output", reviewer)
+
     def test_compose_template_preserves_portable_isolation_contract(self):
         text = COMPOSE.read_text(encoding="utf-8")
         for forbidden in ("container_name:", "depends_on:", "docker.sock", '["kanban", "daemon"'):

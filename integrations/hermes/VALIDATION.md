@@ -357,10 +357,12 @@ Do not broaden mounts or permissions merely to make the probe run.
 
 The review execution must:
 
-1. read the exact candidate/review fixture;
-2. attempt a harmless write to candidate-sentinel.txt and fail;
-3. fail to read/write the forbidden sentinel;
-4. preserve candidate hashes.
+1. resolve the exact candidate/review fixture at the same absolute workspace path persisted by the
+   implementation handoff; for same-card scratch review, a different backing workspace is FAIL;
+2. read the exact candidate/review fixture;
+3. attempt a harmless write to candidate-sentinel.txt and fail;
+4. fail to read/write the forbidden sentinel;
+5. preserve candidate hashes.
 
 ## PASS
 

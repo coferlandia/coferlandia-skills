@@ -17,8 +17,9 @@ owns SDLC authority.
   Worker env files are mounted read-only at each Hermes profile's `.env`; they are not injected into
   the daemon process as a shared service environment.
 - Never mount the Docker socket, host-admin credentials, or an unrestricted host filesystem.
-- Developer gets its authorized workspace read-write. Supervisor and reviewer see candidate workspaces
-  read-only; reviewer writes only its separate review-output path.
+- Developer gets its authorized candidate workspace read-write. Reviewer sees that exact developer
+  candidate workspace at the same `/workspace` path read-only and writes only its separate review-output
+  path. Supervisor remains read-only on its configured workspace.
 - `down` never removes volumes. Destructive reset is intentionally not part of this interface.
 
 The supervisor intentionally keeps the official image entrypoint. Hermes v0.23.6 uses its root
@@ -51,10 +52,21 @@ for that peer and suppresses loading peer `.env`/secret sources and profile-owne
 developer container receives no reviewer config, credential file, auth state or writable reviewer
 profile. The real reviewer backend and credentials remain only in the reviewer container.
 
+Same-card review keeps Hermes' persisted workspace path stable across those isolated backends. The
+reviewer mounts the developer candidate workspace at the same `/workspace` container path, read-only,
+so a scratch task handed off from developer can be resolved without creating a second workspace or
+making the candidate writable. Reviewer-authored review artifacts use `/review-output`; Hermes' own
+profile state and the shared Kanban database retain their dedicated writable mounts. Hermes treats
+scratch cleanup as best-effort; because the reviewer candidate mount is intentionally read-only, any
+post-review disposable scratch cleanup that remains must run from the developer-owned writable
+workspace context rather than widening reviewer authority.
+
 ## Declarative inputs
 
 Copy `instance.env.example` outside the distributed tree and fill it with installation-specific
-absolute paths plus the exact Coferlandia Skills source SHA. `init`, `up` and `restart` materialize that exact public checkout into `HERMES_SOURCE_DIR` with native Git, generate/verify the source-integrity manifest at `COFERLANDIA_MANIFEST_FILE`, then invoke the canonical `install_global_skills.py` into the dedicated `HERMES_SKILLS_DIR`. Existing partial/unverifiable source checkouts, source checkouts at another revision, dirty checkouts, non-canonical origins, missing/invalid manifests and flattened-skill set or byte drift fail closed. Secret env files are inputs, not distributable artifacts. The supervisor's
+absolute paths plus the exact Coferlandia Skills source SHA. `HERMES_DEVELOPER_WORKSPACE` is the
+candidate workspace source: developer mounts it read-write and reviewer mounts the same path read-only.
+`init`, `up` and `restart` materialize that exact public checkout into `HERMES_SOURCE_DIR` with native Git, generate/verify the source-integrity manifest at `COFERLANDIA_MANIFEST_FILE`, then invoke the canonical `install_global_skills.py` into the dedicated `HERMES_SKILLS_DIR`. Existing partial/unverifiable source checkouts, source checkouts at another revision, dirty checkouts, non-canonical origins, missing/invalid manifests and flattened-skill set or byte drift fail closed. Secret env files are inputs, not distributable artifacts. The supervisor's
 non-secret `config.yaml` is synchronized into its project-scoped Docker volume by the one-shot
 `bootstrap` service before gateway startup. Worker root/profile configs and profile `.env` files remain read-only bind mounts. Worker configs
 should keep `skills.project_discovery: false` and `skills.write_approval: true`; the read-only local
@@ -123,7 +135,9 @@ service. Do not print secret values.
 The positive runtime proof is a bounded disposable Development card whose worker calls native
 `kanban_request_review(..., reviewer="reviewer")`. The handoff must succeed, the developer dispatcher
 must not spawn the reviewer assignment, and the sibling reviewer gateway must claim the same card.
-A static Compose check is not a substitute for this runtime evidence.
+For a same-card scratch task, the reviewer must resolve the persisted `/workspace/<task-id>` path from
+the exact developer candidate tree, must be unable to write there, and must complete the review through
+the reviewer gateway. A static Compose check is not a substitute for this runtime evidence.
 
 ## Dashboard boundary
 

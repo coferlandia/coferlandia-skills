@@ -236,7 +236,7 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${HERMES_REVIEWER_WORKSPACE:?HERMES_REVIEWER_WORKSPACE is required}
+        source: ${HERMES_DEVELOPER_WORKSPACE:?HERMES_DEVELOPER_WORKSPACE is required}
         target: /workspace
         read_only: true
         bind:
