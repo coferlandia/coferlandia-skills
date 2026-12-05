@@ -1363,6 +1363,8 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
         "Controller execution evidence (authoritative, read-only): "
         + json.dumps(execution_evidence, ensure_ascii=False, sort_keys=True)
         + "\n"
+        + "Controller execution evidence handling: interpret these controller-owned facts against the contract, "
+        + "but do not invent, overwrite, or project them back as agent-owned facts.\n"
         if execution_evidence is not None
         else ""
     )
@@ -1399,10 +1401,8 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
         "and for holistic review reconcile shared/cross-task requirements plus authorized not-applicable dispositions. "
         "Use risk-proportionate correctness: no placeholders, weakened tests, or skipped applicable failure paths. "
         "Responsibility placement: keep formally decidable identity/state/authorization/budgets/structural validation/execution/objective evidence "
-        "deterministic and bind semantic outputs to verified execution context; controller execution evidence above, when present, is authoritative "
-        "read-only state that may be interpreted against the contract but must not be invented, overwritten, or projected back as agent-owned fact; "
-        "delegate open-ended semantic interpretation and judgment to the model instead of growing keyword/regex/linguistic-exception heuristics. "
-        "Closed formal contracts such as finite enums/schemas/exact matching remain "
+        "deterministic and bind semantic outputs to verified execution context; delegate open-ended semantic interpretation and judgment to the model "
+        "instead of growing keyword/regex/linguistic-exception heuristics. Closed formal contracts such as finite enums/schemas/exact matching remain "
         "valid; a structured semantic proposal followed by deterministic validation/authorization/execution is also valid; evaluate semantic quality "
         "separately from transport/protocol/mechanical correctness. When reviewing, any "
         "responsibility-placement finding must name the concrete misplacement, risk, and simpler boundary; this criterion adds no gate. "
