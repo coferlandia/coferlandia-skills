@@ -285,6 +285,8 @@ class HermesDockerRunnerTests(unittest.TestCase):
         self.assertIn("cap_drop:\n    - ALL", text)
         self.assertIn('"host.docker.internal:host-gateway"', text)
         self.assertGreaterEqual(text.count("create_host_path: false"), 10)
+        self.assertIn('chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}"', text)
+        self.assertNotIn('chown -R "$HERMES_WORKER_UID:$HERMES_WORKER_GID"', text)
 
 
 if __name__ == "__main__":
