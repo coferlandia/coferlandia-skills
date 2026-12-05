@@ -385,7 +385,7 @@ class InterruptedRecoveryTests(unittest.TestCase):
             encoding="utf-8",
         )
         store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
-        self.reserve_interrupted(
+        interrupted_attempt = self.reserve_interrupted(
             store,
             role="completion-verifier",
             resume_state="COMPLETION_VERIFYING",
@@ -401,6 +401,13 @@ class InterruptedRecoveryTests(unittest.TestCase):
             roles.append(role)
             if role == "completion-verifier":
                 self.assertNotIn("completion-verifier", _state.get("sessions", {}))
+                prompt = _args[1]
+                self.assertIn(
+                    "Controller execution evidence (authoritative, read-only): ",
+                    prompt,
+                )
+                self.assertIn(interrupted_attempt["operation_id"], prompt)
+                self.assertIn('"same_persisted_run": true', prompt)
                 return {
                     "role": role,
                     "status": "completed",
@@ -1002,6 +1009,195 @@ class InterruptedRecoveryTests(unittest.TestCase):
         spec.write_text("changed after persistence\n", encoding="utf-8")
         with self.assertRaises(UnsafeOperation):
             _copy_contracts_to_worktree(repo, worktree, manifest, projection_hashes)
+
+    def test_prompt_omits_controller_execution_evidence_without_interruption(self) -> None:
+        from project_orchestrator_cli.engine import _contract_prompt
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
+        state = store.load()
+        task = state["manifest"]["tasks"][0]
+
+        prompt = _contract_prompt(
+            state,
+            task,
+            "completion-verifier",
+            repo,
+        )
+
+        self.assertNotIn("Controller execution evidence", prompt)
+        self.assertNotIn("execution evidence handling", prompt)
+        self.assertNotIn("controller-owned facts", prompt)
+
+    def test_unrelated_task_prompt_omits_interruption_evidence_and_guidance(self) -> None:
+        from project_orchestrator_cli.engine import _contract_prompt
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
+        attempt = self.reserve_interrupted(
+            store,
+            role="completion-verifier",
+            resume_state="COMPLETION_VERIFYING",
+        )
+        store.reconcile_interrupted_provider_attempt(attempt["operation_id"])
+        state = store.load()
+        unrelated = {
+            "id": "TASK-2",
+            "title": "Unrelated task",
+            "status": "in_progress",
+            "depends_on": [],
+        }
+
+        prompt = _contract_prompt(
+            state,
+            unrelated,
+            "completion-verifier",
+            repo,
+        )
+
+        self.assertNotIn("Controller execution evidence", prompt)
+        self.assertNotIn("execution evidence handling", prompt)
+        self.assertNotIn("controller-owned facts", prompt)
+        self.assertNotIn(attempt["operation_id"], prompt)
+
+    def test_recovered_interruption_is_projected_as_authoritative_same_run_evidence(self) -> None:
+        from project_orchestrator_cli.engine import (
+            _contract_prompt,
+            _recover_interrupted_provider_operation,
+        )
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
+        attempt = self.reserve_interrupted(
+            store,
+            role="completion-verifier",
+            resume_state="COMPLETION_VERIFYING",
+        )
+
+        recovered = _recover_interrupted_provider_operation(store, store.load())
+        task = recovered["manifest"]["tasks"][0]
+        prompt = _contract_prompt(
+            recovered,
+            task,
+            "completion-verifier",
+            repo,
+        )
+
+        line = next(
+            item
+            for item in prompt.splitlines()
+            if item.startswith("Controller execution evidence (authoritative, read-only): ")
+        )
+        evidence = json.loads(line.split(": ", 1)[1])
+
+        self.assertEqual(evidence["schema_version"], 1)
+        self.assertEqual(evidence["run_id"], "recover-run")
+        self.assertEqual(evidence["current_state"], "COMPLETION_VERIFYING")
+        self.assertEqual(evidence["current_work_item_id"], "TASK-1")
+        self.assertIs(evidence["same_persisted_run"], True)
+        self.assertEqual(len(evidence["interrupted_provider_attempts"]), 1)
+        projected = evidence["interrupted_provider_attempts"][0]
+        self.assertEqual(projected["operation_id"], attempt["operation_id"])
+        self.assertEqual(projected["work_item_id"], "TASK-1")
+        self.assertEqual(projected["role"], "completion-verifier")
+        self.assertEqual(projected["status"], "INTERRUPTED")
+        self.assertEqual(projected["classification"], "INTERRUPTED")
+
+    def test_interruption_evidence_is_available_to_all_semantic_roles(self) -> None:
+        from project_orchestrator_cli.engine import (
+            _contract_prompt,
+            _recover_interrupted_provider_operation,
+        )
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
+        attempt = self.reserve_interrupted(
+            store,
+            role="completion-verifier",
+            resume_state="COMPLETION_VERIFYING",
+        )
+        recovered = _recover_interrupted_provider_operation(store, store.load())
+        task = recovered["manifest"]["tasks"][0]
+
+        for role in ("coding-agent", "completion-verifier", "code-reviewer", "fix-agent"):
+            with self.subTest(role=role):
+                prompt = _contract_prompt(recovered, task, role, repo)
+                self.assertIn(
+                    "Controller execution evidence (authoritative, read-only): ",
+                    prompt,
+                )
+                self.assertIn("Controller execution evidence handling:", prompt)
+                self.assertIn("controller-owned facts", prompt)
+                self.assertIn(attempt["operation_id"], prompt)
+
+    def test_execution_evidence_is_task_scoped_and_holistic_can_see_all_tasks(self) -> None:
+        from project_orchestrator_cli.engine import _controller_execution_evidence
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
+        first = store.reserve_provider_attempt(
+            work_item_id="TASK-1",
+            role="completion-verifier",
+            provider="fake",
+            model="fake-model",
+            resume_state="COMPLETION_VERIFYING",
+            timeout_seconds=30,
+        )
+        store.reconcile_interrupted_provider_attempt(first["operation_id"])
+        second = store.reserve_provider_attempt(
+            work_item_id="TASK-2",
+            role="coding-agent",
+            provider="fake",
+            model="fake-model",
+            resume_state="CODING_RUNNING",
+            timeout_seconds=30,
+        )
+        store.reconcile_interrupted_provider_attempt(second["operation_id"])
+
+        state = store.load()
+        task_evidence = _controller_execution_evidence(
+            state,
+            "TASK-1",
+        )
+        holistic_evidence = _controller_execution_evidence(
+            state,
+            "EPIC-REVIEW",
+            holistic=True,
+        )
+
+        self.assertIsNotNone(task_evidence)
+        self.assertEqual(
+            [item["operation_id"] for item in task_evidence["interrupted_provider_attempts"]],
+            [first["operation_id"]],
+        )
+        self.assertIsNotNone(holistic_evidence)
+        self.assertEqual(
+            [item["operation_id"] for item in holistic_evidence["interrupted_provider_attempts"]],
+            [first["operation_id"], second["operation_id"]],
+        )
+
+    def test_started_or_uncertain_operation_is_not_projected_as_interrupted_evidence(self) -> None:
+        from project_orchestrator_cli.engine import _controller_execution_evidence
+
+        repo, base = self.make_repo()
+        store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
+        attempt = self.reserve_interrupted(
+            store,
+            role="completion-verifier",
+            resume_state="COMPLETION_VERIFYING",
+        )
+
+        evidence = _controller_execution_evidence(
+            store.load(),
+            "TASK-1",
+        )
+
+        self.assertIsNone(evidence)
+        self.assertEqual(store.load()["provider_attempts"][0]["status"], "STARTED")
+        self.assertEqual(
+            store.load()["execution_control"]["active_operation"]["operation_id"],
+            attempt["operation_id"],
+        )
 
 
 if __name__ == "__main__":

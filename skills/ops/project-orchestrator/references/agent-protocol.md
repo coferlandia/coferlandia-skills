@@ -28,6 +28,14 @@ Validate every result against the role schema before a state transition. Provide
 run/work-item/attempt identity, status, changed files, tests, blockers, deviations, findings, and
 candidate/base SHAs remain durable controller evidence.
 
+When canonical run state contains relevant durably reconciled INTERRUPTED provider attempts, worker
+instructions may include a compact `Controller execution evidence` JSON projection. It is
+controller-owned, read-only evidence: task roles receive only matching work-item facts, while
+holistic review/fix may receive relevant facts across the run. The block is omitted when there is
+no relevant interruption. Workers may use these facts when interpreting contract satisfaction but
+must not invent, rewrite, or return them as agent-owned evidence. The controller never derives this
+projection from blocker prose, model summaries, or worktree files.
+
 Coding agents and completion verifiers may emit `required_dependencies` when a mandatory
 non-specialist dependency is unavailable. Each entry contains `dependency_kind`
 (`executable`, `service`, `tool`, or `data`), canonical machine-facing `dependency_id`, and

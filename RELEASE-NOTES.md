@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## v2.32.3 (2026-12-05)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| project-orchestrator | 2.17 | 2.18 | Projects durable controller-owned interruption evidence into semantic worker prompts for same-run contract verification. |
+
+### Repository and protocol
+
+- Adds a compact versioned execution-evidence projection derived only from canonical provider-attempt state.
+- Exposes relevant durable INTERRUPTED attempts to coding, completion, task review/fix and holistic review/fix without writing evidence into product worktrees or agent-result payloads.
+- Scopes task-worker evidence to the current work item and allows holistic workers to inspect relevant interruption history across the Epic run.
+- Omits the block entirely when no interruption exists, preserving ordinary-success prompt size and behavior.
+- Keeps recovery reconciliation, cumulative budgets, exact attempt history and uncertain surviving-PID fail-closed semantics unchanged.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.32.2 to v2.32.3 for the compatible Project Orchestrator execution-evidence projection.
+
+### Migration or compatibility
+
+- Existing configuration, run-state schema version 2 and provider/result schemas remain valid.
+- No environment, deployment, Git lifecycle, Qualification, Integration or provider-budget migration is required.
+- Frozen #119 assets and the focused acceptance treatment pin remain unchanged pending final Epic #114 repin/rerun.
+
 ## v2.32.2 (2026-12-05)
 
 ### Skills

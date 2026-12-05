@@ -20,7 +20,7 @@ from .providers import ProcessRequest, extract_agent_result, extract_provider_us
 from .state import ExecutionBudgetExceeded, RunStore, TERMINAL, atomic_json
 from .work_items import direct_plan_manifest, load_manifest, next_ready_task, record_commit, requirements_for_task, task_by_id
 
-PROJECT_ORCHESTRATOR_SKILL_VERSION = "2.17"
+PROJECT_ORCHESTRATOR_SKILL_VERSION = "2.18"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "version": 2,
@@ -1311,10 +1311,63 @@ def _invoke(store: RunStore, state: dict[str, Any], config: dict[str, Any], work
         raise last_dependency_error
     raise DependencyError(f"no provider available for {role}")
 
+def _controller_execution_evidence(
+    state: dict[str, Any],
+    work_item_id: str,
+    *,
+    holistic: bool = False,
+) -> dict[str, Any] | None:
+    interrupted_attempts: list[dict[str, Any]] = []
+    for item in state.get("provider_attempts", []) or []:
+        if not isinstance(item, dict) or item.get("status") != "INTERRUPTED":
+            continue
+        item_work_item_id = str(item.get("work_item_id") or "")
+        if not holistic and item_work_item_id != work_item_id:
+            continue
+        interrupted_attempts.append(
+            {
+                "attempt": item.get("attempt"),
+                "operation_id": item.get("operation_id"),
+                "work_item_id": item.get("work_item_id"),
+                "role": item.get("role"),
+                "status": item.get("status"),
+                "classification": item.get("classification"),
+                "started_at": item.get("started_at"),
+                "finished_at": item.get("finished_at"),
+            }
+        )
+
+    if not interrupted_attempts:
+        return None
+
+    return {
+        "schema_version": 1,
+        "run_id": state.get("run_id"),
+        "current_state": state.get("state"),
+        "current_work_item_id": work_item_id,
+        "same_persisted_run": True,
+        "interrupted_provider_attempts": interrupted_attempts,
+    }
+
+
 def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str, worktree: Path, candidate: str | None = None, findings: list[Any] | None = None, *, holistic: bool = False) -> str:
     manifest = state["manifest"]
     coverage = requirements_for_task(manifest, work_item["id"], holistic=holistic)
     coverage_text = json.dumps(coverage, ensure_ascii=False, sort_keys=True)
+    execution_evidence = _controller_execution_evidence(
+        state,
+        work_item["id"],
+        holistic=holistic,
+    )
+    execution_evidence_text = (
+        "Controller execution evidence (authoritative, read-only): "
+        + json.dumps(execution_evidence, ensure_ascii=False, sort_keys=True)
+        + "\n"
+        + "Controller execution evidence handling: interpret these controller-owned facts against the contract, "
+        + "but do not invent, overwrite, or project them back as agent-owned facts.\n"
+        if execution_evidence is not None
+        else ""
+    )
     generic_dependency_guidance = (
         "For coding/completion only: when a mandatory non-specialist dependency is unavailable, report it in "
         "required_dependencies using dependency_kind (executable, service, tool, or data), a canonical machine-facing "
@@ -1335,7 +1388,8 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
         f"Candidate: {candidate or 'none'}\n"
         f"Findings: {json.dumps(findings or [])}\n"
         f"Contract coverage: {coverage_text}\n"
-        "Read the complete assigned contract and only the bounded repository/dependency context needed to execute/verify it. "
+        + execution_evidence_text
+        + "Read the complete assigned contract and only the bounded repository/dependency context needed to execute/verify it. "
         "Execution integrity: finish every authorized and feasible obligation before reporting completion. An interruption, "
         "unavailable dependency, unmet criterion, unresolved blocker, material deviation, or applicable required check not run/passed is "
         "incomplete work. Optional checks and checks the contract explicitly declares not applicable do not become blockers; report "

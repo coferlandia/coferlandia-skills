@@ -1,5 +1,17 @@
 # Changelog — project-orchestrator
 
+## 2.18 — 2026-12-05
+
+### Added
+
+- Projects compact controller-owned interruption evidence from canonical run state into semantic worker prompts when relevant to contract evaluation.
+- Task roles receive only matching work-item interruption facts; holistic review/fix may receive relevant interrupted provider attempts across the Epic run.
+
+### Changed
+
+- Keeps the execution-evidence projection read-only, versioned, and absent from ordinary-success prompts when no relevant interruption exists.
+- Preserves recovery, provider-attempt history, cumulative budgets, uncertain-PID fail-closed behavior, and agent-result ownership unchanged.
+
 ## 2.17 — 2026-12-05
 
 ### Added
