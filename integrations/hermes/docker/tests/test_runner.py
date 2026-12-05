@@ -308,6 +308,13 @@ class HermesDockerRunnerTests(unittest.TestCase):
         ):
             self.assertIn(mount, text)
         self.assertIn("mkdir -p /bootstrap/skills-guard/.hub", text)
+        self.assertIn("kanban:/bootstrap/kanban:rw", text)
+        dollar = chr(36)
+        expected_kanban_chown = (
+            'chown -R "' + dollar * 2 + '{HERMES_WORKER_UID}:' + dollar * 2
+            + '{HERMES_WORKER_GID}" /bootstrap/kanban'
+        )
+        self.assertIn(expected_kanban_chown, text)
         dollar = chr(36)
         expected_hub_chown = (
             'chown -R "' + dollar * 2 + '{HERMES_WORKER_UID}:' + dollar * 2
