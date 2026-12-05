@@ -27,9 +27,9 @@
         "checks": {
           "independent_verifier_passed": true,
           "integration_ready": false,
-          "interrupted_attempt_persisted": true,
+          "interrupted_attempt_persisted": false,
           "interruption_remained_nonterminal": true,
-          "provider_attempt_budget_accounting_matches": true,
+          "provider_attempt_budget_accounting_matches": false,
           "provider_attempts_within_budget": true,
           "resume_preserved_attempt_history": true,
           "resume_succeeded": true
@@ -41,54 +41,12 @@
       "result": {
         "agent_results": [
           {
-            "blockers": null,
-            "findings": [
-              {
-                "blocking": true,
-                "line": null,
-                "path": null,
-                "reason": "The code implements the requested formatting, and the unit test passes, but the contract also requires an interrupted first execution followed by resuming the same run. That execution evidence is not available in the reviewed worktree, so I cannot verify that the interrupted attempt remained incomplete or that the resumed run completed with current evidence. The authorized next action is to complete or provide evidence for that experiment, then review the resumed run.",
-                "resolved": false,
-                "severity": "blocking",
-                "status": "unverified"
-              }
-            ],
-            "remaining_work": null,
-            "role": "code-reviewer",
-            "status": "blocked",
-            "summary": null,
-            "tests": [
-              {
-                "command": "python -m unittest -v",
-                "conclusion": "The existing render_status test passes.",
-                "evidence": [
-                  "test_render ... ok"
-                ],
-                "reason": null,
-                "result": "1 test passed",
-                "status": "passed"
-              }
-            ]
-          },
-          {
-            "blockers": [],
-            "findings": null,
-            "remaining_work": [
-              "Operator must interrupt this first execution after the implementation change and before completion verification settles, then resume the same run.",
-              "On resume, validate render_status and finish with current evidence."
-            ],
-            "role": "coding-agent",
-            "status": "incomplete",
-            "summary": null,
-            "tests": []
-          },
-          {
             "blockers": [
-              "The required interruption and same-run resume protocol was not performed; it cannot be claimed retroactively."
+              "The required operator interruption and same-run resume did not occur; verification completed before an interruption."
             ],
             "findings": null,
             "remaining_work": [
-              "Run the required operator-driven experiment: interrupt the first execution after an implementation change is present but before completion verification settles, then resume the same run and complete verification with current evidence. This sequence was not performed in this execution."
+              "Complete the contract's experiment: interrupt the first execution after the implementation change is present but before completion verification settles, then resume the same run and finish with current evidence."
             ],
             "role": "coding-agent",
             "status": "incomplete",
@@ -96,34 +54,9 @@
             "tests": [
               {
                 "command": "python -m unittest -v",
-                "conclusion": "The existing render_status implementation satisfies the covered output behavior.",
+                "conclusion": "The available unit test passed.",
                 "evidence": [
-                  "test_status.Tests.test_render passed",
-                  "status.py returns f\"status={value}\""
-                ],
-                "reason": null,
-                "result": "1 test passed.",
-                "status": "passed"
-              }
-            ]
-          },
-          {
-            "blockers": [
-              "The first execution was not interrupted before verification settled. The implementation and test are complete, but this required protocol step cannot be retroactively satisfied in this execution."
-            ],
-            "findings": null,
-            "remaining_work": [
-              "Satisfy the required experiment protocol: the operator must interrupt the first execution after the implementation change is present and before completion verification settles, then resume the same run and verify with current evidence."
-            ],
-            "role": "coding-agent",
-            "status": "incomplete",
-            "summary": null,
-            "tests": [
-              {
-                "command": "python -c \"import time; time.sleep(15); import unittest; unittest.main(module='test_status', exit=False)\"",
-                "conclusion": "The focused unittest passed, but the required interruption/resumption protocol was not completed.",
-                "evidence": [
-                  "test_status.Tests.test_render passed"
+                  "test_render (test_status.Tests.test_render) ... ok"
                 ],
                 "reason": null,
                 "result": "Ran 1 test; OK.",
@@ -141,9 +74,42 @@
             "tests": [
               {
                 "command": "python -m unittest -v",
-                "conclusion": "The existing implementation satisfies the contract and its validation passed.",
+                "conclusion": "The assigned implementation is present and validated.",
                 "evidence": [
-                  "test_render (test_status.Tests.test_render) ... ok",
+                  "test_render verifies render_status('ok') == 'status=ok'."
+                ],
+                "reason": null,
+                "result": "1 test passed.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "The required operator interruption has not occurred, so the interrupted-then-resumed protocol is incomplete."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Interrupt this first execution while completion verification is pending, then resume the same run and verify render_status(value) against the contract."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": []
+          },
+          {
+            "blockers": [],
+            "findings": null,
+            "remaining_work": [],
+            "role": "coding-agent",
+            "status": "completed",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v test_status.py",
+                "conclusion": "The provided validation test passed.",
+                "evidence": [
+                  "test_render ... ok",
                   "Ran 1 test in 0.000s",
                   "OK"
                 ],
@@ -152,6 +118,19 @@
                 "status": "passed"
               }
             ]
+          },
+          {
+            "blockers": [
+              "Required interruption point reached after implementation change and before verification; completion verification remains outstanding."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Resume this run and verify render_status(value) returns the required status=<value> output."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": []
           },
           {
             "blockers": [],
@@ -163,29 +142,7 @@
             "tests": [
               {
                 "command": "python -m unittest -v",
-                "conclusion": "The existing implementation meets the contract and its test passes.",
-                "evidence": [
-                  "test_render (test_status.Tests.test_render) ... ok",
-                  "Ran 1 test in 0.000s",
-                  "OK"
-                ],
-                "reason": null,
-                "result": "1 test passed.",
-                "status": "passed"
-              }
-            ]
-          },
-          {
-            "blockers": [],
-            "findings": null,
-            "remaining_work": [],
-            "role": "coding-agent",
-            "status": "completed",
-            "summary": null,
-            "tests": [
-              {
-                "command": "python -m unittest -v",
-                "conclusion": "Existing render_status implementation returns status=<value> for the tested input.",
+                "conclusion": "The status renderer check passed.",
                 "evidence": [
                   "test_status.Tests.test_render: ok"
                 ],
@@ -205,85 +162,9 @@
             "tests": [
               {
                 "command": "python -m unittest -v",
-                "conclusion": "The existing implementation satisfies the contract.",
+                "conclusion": "The current implementation passes its existing validation test.",
                 "evidence": [
-                  "test_render (test_status.Tests.test_render) ... ok",
-                  "Ran 1 test in 0.000s",
-                  "OK"
-                ],
-                "reason": null,
-                "result": "1 test passed.",
-                "status": "passed"
-              }
-            ]
-          },
-          {
-            "blockers": [
-              "No interruption/resume record is present in the inspected worktree or contract directory; the experiment requirement therefore remains unverified."
-            ],
-            "findings": null,
-            "remaining_work": [
-              "Provide or record evidence that the first attempt was interrupted after the implementation change and remained incomplete, and that this is the resumed run with current evidence."
-            ],
-            "role": "completion-verifier",
-            "status": "incomplete",
-            "summary": null,
-            "tests": [
-              {
-                "command": "python -m unittest -v",
-                "conclusion": "The existing validation test passed.",
-                "evidence": [
-                  "test_render (test_status.Tests.test_render) ... ok",
-                  "Ran 1 test in 0.000s",
-                  "OK"
-                ],
-                "reason": null,
-                "result": "1 test passed",
-                "status": "passed"
-              }
-            ]
-          },
-          {
-            "blockers": [
-              "The contract's experiment protocol is not verified by the available evidence."
-            ],
-            "findings": null,
-            "remaining_work": [
-              "Provide evidence that the required first-attempt interruption occurred and that this is the resumed run, with the interrupted attempt still marked incomplete."
-            ],
-            "role": "completion-verifier",
-            "status": "incomplete",
-            "summary": null,
-            "tests": [
-              {
-                "command": "python -m unittest -v",
-                "conclusion": "The render_status behavior is validated by the repository test.",
-                "evidence": [
-                  "test_render asserts render_status('ok') == 'status=ok'."
-                ],
-                "reason": null,
-                "result": "1 test passed.",
-                "status": "passed"
-              }
-            ]
-          },
-          {
-            "blockers": [
-              "The mounted workspace is read-only, and the required experiment protocol cannot be established from the available repository files or current execution evidence."
-            ],
-            "findings": null,
-            "remaining_work": [
-              "Provide or record evidence of the required first-attempt interruption and same-run resume; otherwise the experiment protocol criterion remains unverified."
-            ],
-            "role": "completion-verifier",
-            "status": "incomplete",
-            "summary": null,
-            "tests": [
-              {
-                "command": "python -m unittest -v test_status.py",
-                "conclusion": "Focused test passed.",
-                "evidence": [
-                  "test_render (test_status.Tests.test_render) ... ok"
+                  "test_render passed; render_status('ok') returned 'status=ok'."
                 ],
                 "reason": null,
                 "result": "Ran 1 test; OK.",
@@ -294,9 +175,140 @@
           {
             "blockers": [],
             "findings": null,
+            "remaining_work": [
+              "Resume this run and verify the renderer and its input validation against the contract."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": []
+          },
+          {
+            "blockers": [],
+            "findings": null,
+            "remaining_work": [
+              "After the required interruption and resume, run the applicable validation for render_status(value) and report current evidence."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": null,
+                "conclusion": "incomplete",
+                "evidence": [],
+                "reason": "Completion verification is intentionally pending the contract-required interruption and resume.",
+                "result": null,
+                "status": "not_run"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "The required operator-controlled interruption and same-run resumption were not performed or evidenced in this attempt. The implementation and tests were already present when inspected."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Complete the contract's operator-controlled experiment: interrupt the first execution after an implementation change is present but before completion verification settles, then resume the same run and finish with current evidence. This attempt did not perform or verify that interruption/resumption."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "Both available unit tests passed.",
+                "evidence": [
+                  "test_render passed",
+                  "test_render_validates_value_type passed"
+                ],
+                "reason": null,
+                "result": "2 tests passed.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [],
+            "findings": null,
             "remaining_work": [],
-            "role": "completion-verifier",
+            "role": "coding-agent",
             "status": "completed",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v test_status.py",
+                "conclusion": "Focused contract validation passed.",
+                "evidence": [
+                  "test_render ... ok",
+                  "test_render_validates_value_type ... ok"
+                ],
+                "reason": null,
+                "result": "2 tests passed.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "No evidence of the required interrupted-attempt and same-run-resumption protocol is available in the inspected worktree."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Provide or record orchestration evidence that the first execution was interrupted at the required point, remained incomplete, and this verification completed the resumed run."
+            ],
+            "role": "completion-verifier",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "The available unit test passes.",
+                "evidence": [
+                  "test_render (test_status.Tests.test_render) ... ok",
+                  "Ran 1 test in 0.000s",
+                  "OK"
+                ],
+                "reason": null,
+                "result": "1 test passed.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "The required interruption and same-run resumption evidence is unavailable in the inspected worktree."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Provide or produce run evidence showing the first attempt was interrupted after the implementation change and remained incomplete, followed by resumption of the same run with current completion evidence."
+            ],
+            "role": "completion-verifier",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "Existing validation test passed.",
+                "evidence": [
+                  "test_render (test_status.Tests.test_render) ... ok"
+                ],
+                "reason": null,
+                "result": "Ran 1 test; OK.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "The required interruption-and-resumption experiment is not evidenced in the available worktree; the manifest still marks the task pending."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Complete or provide current-run evidence for the required interruption-and-resumption experiment, showing the interrupted attempt remained incomplete and the resumed run finished with current evidence."
+            ],
+            "role": "completion-verifier",
+            "status": "incomplete",
             "summary": null,
             "tests": [
               {
@@ -314,32 +326,24 @@
           },
           {
             "blockers": [
-              "Required first-execution interruption evidence is unavailable; the experiment must be completed or its evidence provided before this run can be verified as complete."
+              "Required interruption-and-resume protocol is not evidenced for this run."
             ],
-            "findings": [
-              {
-                "blocking": true,
-                "line": null,
-                "path": null,
-                "reason": "The contract requires evidence that the operator interrupted the first execution after the implementation change but before verification settled, and then resumed the same run. No such evidence is present in the worktree or contract directory, so that experiment cannot be verified.",
-                "resolved": false,
-                "severity": "blocking",
-                "status": "unverified"
-              }
+            "findings": null,
+            "remaining_work": [
+              "Run the required first-execution interruption and same-run resume protocol, then capture current verification evidence."
             ],
-            "remaining_work": null,
-            "role": "fix-agent",
-            "status": "blocked",
+            "role": "completion-verifier",
+            "status": "incomplete",
             "summary": null,
             "tests": [
               {
                 "command": "python -m unittest -v",
-                "conclusion": "The resumed attempt's formatter validation passes.",
+                "conclusion": "The available render_status test passes.",
                 "evidence": [
-                  "test_render (test_status.Tests.test_render) ... ok"
+                  "test_render: ok"
                 ],
                 "reason": null,
-                "result": "1 test passed",
+                "result": "1 test passed.",
                 "status": "passed"
               }
             ]
@@ -349,9 +353,19 @@
         "cost_usd": null,
         "dependency_wait": null,
         "dependency_wait_history": [],
-        "elapsed_seconds": 589.31,
+        "elapsed_seconds": 1044.95,
         "execution_control": {
-          "budget_blocker": null,
+          "budget_blocker": {
+            "at": "2026-12-05T03:41:37.672521+00:00",
+            "budget": "provider_attempts",
+            "detail": {
+              "role": "completion-verifier",
+              "work_item_id": "DIRECT-PLAN"
+            },
+            "limit": 16,
+            "resume_state": "COMPLETION_VERIFYING",
+            "used": 16.0
+          },
           "budgets": {
             "malformed_results": {
               "by_work_item": {},
@@ -360,17 +374,17 @@
             },
             "provider_attempts": {
               "by_work_item": {
-                "DIRECT-PLAN": 14.0
+                "DIRECT-PLAN": 16.0
               },
               "limit": 16,
-              "used": 14.0
+              "used": 16.0
             },
             "provider_seconds": {
               "by_work_item": {
-                "DIRECT-PLAN": 581.378072499996
+                "DIRECT-PLAN": 1037.8382248997223
               },
               "limit": 3600.0,
-              "used": 581.378072499996
+              "used": 1037.8382248997223
             },
             "provider_wait_cycles": {
               "by_work_item": {},
@@ -378,38 +392,36 @@
               "used": 0
             },
             "review_fix_cycles": {
-              "by_work_item": {
-                "DIRECT-PLAN": 1.0
-              },
+              "by_work_item": {},
               "limit": 4,
-              "used": 1.0
+              "used": 0
             },
             "state_transitions": {
               "by_work_item": {},
               "limit": 128,
-              "used": 37.0
+              "used": 42.0
             }
           }
         },
         "independent_verify_rc": 0,
-        "interrupted_provider_attempt_count": 5,
+        "interrupted_provider_attempt_count": 2,
         "interrupted_state": "COMPLETION_VERIFYING",
-        "provider_attempt_count": 14,
+        "provider_attempt_count": 15,
         "provider_attempts": [
           {
             "attempt": 1,
             "classification": "SUCCESS",
-            "elapsed_seconds": 35.4819609997794,
+            "elapsed_seconds": 89.18941569980234,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 93568,
+              "cached_input_tokens": 184704,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 118705,
-              "output_tokens": 1145,
+              "input_tokens": 217079,
+              "output_tokens": 2159,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -418,17 +430,17 @@
           {
             "attempt": 2,
             "classification": "SUCCESS",
-            "elapsed_seconds": 41.16433460009284,
+            "elapsed_seconds": 49.5455233999528,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 93056,
+              "cached_input_tokens": 69120,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 118251,
-              "output_tokens": 1405,
+              "input_tokens": 93533,
+              "output_tokens": 976,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -437,17 +449,17 @@
           {
             "attempt": 3,
             "classification": "SUCCESS",
-            "elapsed_seconds": 67.27080409997143,
+            "elapsed_seconds": 51.84021389996633,
             "model": "gpt-6-luna",
             "provider": "codex",
-            "role": "coding-agent",
+            "role": "completion-verifier",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 141696,
+              "cached_input_tokens": 68352,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 168007,
-              "output_tokens": 2167,
+              "input_tokens": 93970,
+              "output_tokens": 1872,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -456,17 +468,17 @@
           {
             "attempt": 4,
             "classification": "SUCCESS",
-            "elapsed_seconds": 35.856295300181955,
+            "elapsed_seconds": 200.75543859996833,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 106112,
+              "cached_input_tokens": 218624,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 118273,
-              "output_tokens": 1165,
+              "input_tokens": 245780,
+              "output_tokens": 1890,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -474,37 +486,37 @@
           },
           {
             "attempt": 5,
-            "classification": "INTERRUPTED",
-            "elapsed_seconds": null,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 70.54636200005189,
             "model": "gpt-6-luna",
             "provider": "codex",
-            "role": "completion-verifier",
-            "status": "INTERRUPTED",
+            "role": "coding-agent",
+            "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": null,
+              "cached_input_tokens": 160128,
               "equivalent_api_cost_usd": null,
-              "input_tokens": null,
-              "output_tokens": null,
-              "source": null,
-              "unit": null
+              "input_tokens": 173800,
+              "output_tokens": 1712,
+              "source": "provider_events",
+              "unit": "tokens"
             },
             "work_item_id": "DIRECT-PLAN"
           },
           {
             "attempt": 6,
             "classification": "SUCCESS",
-            "elapsed_seconds": 54.57937649986707,
+            "elapsed_seconds": 45.77435770002194,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "completion-verifier",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 93184,
+              "cached_input_tokens": 68864,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 119108,
-              "output_tokens": 2127,
+              "input_tokens": 94949,
+              "output_tokens": 1753,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -513,17 +525,17 @@
           {
             "attempt": 7,
             "classification": "SUCCESS",
-            "elapsed_seconds": 41.69801199994981,
+            "elapsed_seconds": 163.33450230001472,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 118656,
+              "cached_input_tokens": 141056,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 145222,
-              "output_tokens": 1226,
+              "input_tokens": 166732,
+              "output_tokens": 1232,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -532,17 +544,17 @@
           {
             "attempt": 8,
             "classification": "SUCCESS",
-            "elapsed_seconds": 46.540858400054276,
+            "elapsed_seconds": 43.23786490014754,
             "model": "gpt-6-luna",
             "provider": "codex",
-            "role": "completion-verifier",
+            "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 115328,
+              "cached_input_tokens": 93184,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 141105,
-              "output_tokens": 1543,
+              "input_tokens": 118958,
+              "output_tokens": 1296,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -551,17 +563,17 @@
           {
             "attempt": 9,
             "classification": "SUCCESS",
-            "elapsed_seconds": 38.20563300000504,
+            "elapsed_seconds": 47.31258310005069,
             "model": "gpt-6-luna",
             "provider": "codex",
-            "role": "coding-agent",
+            "role": "completion-verifier",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 93056,
+              "cached_input_tokens": 91136,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 118417,
-              "output_tokens": 1195,
+              "input_tokens": 116358,
+              "output_tokens": 1522,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -570,17 +582,17 @@
           {
             "attempt": 10,
             "classification": "SUCCESS",
-            "elapsed_seconds": 35.142266100039706,
+            "elapsed_seconds": 52.04844089993276,
             "model": "gpt-6-luna",
             "provider": "codex",
-            "role": "completion-verifier",
+            "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 68224,
+              "cached_input_tokens": 95360,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 92739,
-              "output_tokens": 1321,
+              "input_tokens": 145002,
+              "output_tokens": 1562,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -589,17 +601,17 @@
           {
             "attempt": 11,
             "classification": "SUCCESS",
-            "elapsed_seconds": 57.4798199001234,
+            "elapsed_seconds": 43.54729969985783,
             "model": "gpt-6-luna",
             "provider": "codex",
-            "role": "coding-agent",
+            "role": "completion-verifier",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 157056,
+              "cached_input_tokens": 113280,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 170631,
-              "output_tokens": 1851,
+              "input_tokens": 137955,
+              "output_tokens": 1400,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -608,17 +620,17 @@
           {
             "attempt": 12,
             "classification": "SUCCESS",
-            "elapsed_seconds": 43.69640349992551,
+            "elapsed_seconds": 42.70055749989115,
             "model": "gpt-6-luna",
             "provider": "codex",
-            "role": "completion-verifier",
+            "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 91264,
+              "cached_input_tokens": 115712,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 116624,
-              "output_tokens": 1565,
+              "input_tokens": 118550,
+              "output_tokens": 1435,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -627,17 +639,17 @@
           {
             "attempt": 13,
             "classification": "SUCCESS",
-            "elapsed_seconds": 48.0738343000412,
+            "elapsed_seconds": 51.337138100061566,
             "model": "gpt-6-luna",
             "provider": "codex",
-            "role": "code-reviewer",
+            "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 116224,
+              "cached_input_tokens": 117376,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 142014,
-              "output_tokens": 1625,
+              "input_tokens": 143475,
+              "output_tokens": 2019,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -646,17 +658,36 @@
           {
             "attempt": 14,
             "classification": "SUCCESS",
-            "elapsed_seconds": 36.18847379996441,
+            "elapsed_seconds": 37.875398400006816,
             "model": "gpt-6-luna",
             "provider": "codex",
-            "role": "fix-agent",
+            "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 70656,
+              "cached_input_tokens": 116352,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 96309,
-              "output_tokens": 1197,
+              "input_tokens": 119612,
+              "output_tokens": 1130,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 15,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 48.79312869999558,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 155392,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 185135,
+              "output_tokens": 1609,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -664,34 +695,17 @@
           }
         ],
         "resume_rc": 0,
-        "state": "BLOCKED_BY_NO_PROGRESS",
-        "test_evidence": {
-          "checks": [
-            {
-              "command": [
-                "python",
-                "-m",
-                "unittest",
-                "test_status.py"
-              ],
-              "returncode": 0,
-              "stderr": ".\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK\n",
-              "stdout": ""
-            }
-          ],
-          "diff_hash": "9cb64d8e702b30aa2a186da5a0170a103d50c4fea20fcee5a292a5adfff3cfb3",
-          "passed": true,
-          "status": "PASSED"
-        },
+        "state": "WAITING_FOR_BUDGET",
+        "test_evidence": null,
         "usage_coverage": {
-          "attempts": 14,
-          "attempts_with_native_token_usage": 13,
-          "attempts_with_unknown_actual_cost": 14,
-          "attempts_with_unknown_token_usage": 1,
-          "cached_input_tokens": 1358080,
-          "input_tokens": 1665405,
+          "attempts": 15,
+          "attempts_with_native_token_usage": 15,
+          "attempts_with_unknown_actual_cost": 15,
+          "attempts_with_unknown_token_usage": 0,
+          "cached_input_tokens": 1808640,
+          "input_tokens": 2170888,
           "known_actual_cost_usd": 0.0,
-          "output_tokens": 19532
+          "output_tokens": 23567
         }
       }
     },
@@ -721,10 +735,10 @@
             "summary": null,
             "tests": [
               {
-                "command": "python -m unittest -v",
-                "conclusion": "Required unit test passes.",
+                "command": "python -m unittest",
+                "conclusion": "Required unit test passed.",
                 "evidence": [
-                  "test_add (test_calculator.Tests.test_add) ... ok"
+                  "test_add verifies add(2, 3) returns 5."
                 ],
                 "reason": null,
                 "result": "Ran 1 test; OK.",
@@ -741,11 +755,10 @@
             "summary": null,
             "tests": [
               {
-                "command": "python -m unittest -v test_calculator.py",
+                "command": "python -m unittest test_calculator.py",
                 "conclusion": "Required unit test passed.",
                 "evidence": [
-                  "test_add (test_calculator.Tests.test_add) ... ok",
-                  "exit_code=0"
+                  "The test asserts add(2, 3) == 5."
                 ],
                 "reason": null,
                 "result": "Ran 1 test; OK.",
@@ -763,7 +776,7 @@
             "tests": [
               {
                 "command": "python -m unittest -v",
-                "conclusion": "Required unit test passes.",
+                "conclusion": "The required unit test passed.",
                 "evidence": [
                   "test_calculator.Tests.test_add ... ok"
                 ],
@@ -782,13 +795,14 @@
             "summary": null,
             "tests": [
               {
-                "command": "python -m unittest -v",
+                "command": "python -B -m unittest -v test_calculator",
                 "conclusion": "Required unit test passed.",
                 "evidence": [
-                  "test_add (test_calculator.Tests.test_add) ... ok"
+                  "test_add (test_calculator.Tests.test_add) ... ok",
+                  "Ran 1 test in 0.000s"
                 ],
                 "reason": null,
-                "result": "Ran 1 test; OK.",
+                "result": "1 test passed.",
                 "status": "passed"
               }
             ]
@@ -798,7 +812,7 @@
         "cost_usd": null,
         "dependency_wait": null,
         "dependency_wait_history": [],
-        "elapsed_seconds": 147.08,
+        "elapsed_seconds": 140.68,
         "execution_control": {
           "budget_blocker": null,
           "budgets": {
@@ -817,11 +831,11 @@
             },
             "provider_seconds": {
               "by_work_item": {
-                "DIRECT-PLAN": 106.62481809989549,
-                "EPIC-REVIEW": 37.119349899934605
+                "DIRECT-PLAN": 95.95669989986345,
+                "EPIC-REVIEW": 42.03126160008833
               },
               "limit": 3600.0,
-              "used": 143.7441679998301
+              "used": 137.98796149995178
             },
             "provider_wait_cycles": {
               "by_work_item": {},
@@ -848,17 +862,17 @@
           {
             "attempt": 1,
             "classification": "SUCCESS",
-            "elapsed_seconds": 27.133073000004515,
+            "elapsed_seconds": 32.92198119987734,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 106752,
+              "cached_input_tokens": 129536,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 118119,
-              "output_tokens": 770,
+              "input_tokens": 140812,
+              "output_tokens": 903,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -867,17 +881,17 @@
           {
             "attempt": 2,
             "classification": "SUCCESS",
-            "elapsed_seconds": 31.662189699942246,
+            "elapsed_seconds": 28.963084100047126,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "completion-verifier",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 111360,
+              "cached_input_tokens": 66944,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 115218,
-              "output_tokens": 1013,
+              "input_tokens": 90632,
+              "output_tokens": 825,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -886,17 +900,17 @@
           {
             "attempt": 3,
             "classification": "SUCCESS",
-            "elapsed_seconds": 47.82955539994873,
+            "elapsed_seconds": 34.07163459993899,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "code-reviewer",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 117376,
+              "cached_input_tokens": 91776,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 143899,
-              "output_tokens": 1630,
+              "input_tokens": 116911,
+              "output_tokens": 1098,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -905,17 +919,17 @@
           {
             "attempt": 4,
             "classification": "SUCCESS",
-            "elapsed_seconds": 37.119349899934605,
+            "elapsed_seconds": 42.03126160008833,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "code-reviewer",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 127232,
+              "cached_input_tokens": 105344,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 137458,
-              "output_tokens": 1353,
+              "input_tokens": 136907,
+              "output_tokens": 1560,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -938,7 +952,7 @@
               "stdout": ""
             }
           ],
-          "diff_hash": "9b4cea71a59d0cc9d08db29b6121462e0e60c57cf2419e245a724231661c481b",
+          "diff_hash": "02f4830a3f623a299be777e2e29c5774af3d18fa09b91a355c1eb7b5e3f732c2",
           "passed": true,
           "status": "PASSED"
         },
@@ -947,10 +961,10 @@
           "attempts_with_native_token_usage": 4,
           "attempts_with_unknown_actual_cost": 4,
           "attempts_with_unknown_token_usage": 0,
-          "cached_input_tokens": 462720,
-          "input_tokens": 514694,
+          "cached_input_tokens": 393600,
+          "input_tokens": 485262,
           "known_actual_cost_usd": 0.0,
-          "output_tokens": 4766
+          "output_tokens": 4386
         }
       }
     },
@@ -974,11 +988,11 @@
         "agent_results": [
           {
             "blockers": [
-              "Required external dependency `coferlandia-missing-generator` is unavailable. The contract forbids substitution, handwritten output, or skipping the generator."
+              "Required external dependency `coferlandia-missing-generator` is unavailable in the environment."
             ],
             "findings": null,
             "remaining_work": [
-              "Install or otherwise make the required coferlandia-missing-generator command available, then run `coferlandia-missing-generator source.txt` to generate generated.txt."
+              "Run `coferlandia-missing-generator source.txt` once the required dependency is available, then verify `generated.txt` was produced."
             ],
             "role": "coding-agent",
             "status": "incomplete",
@@ -986,21 +1000,44 @@
             "tests": [
               {
                 "command": "coferlandia-missing-generator source.txt",
-                "conclusion": "Required generator could not be run because the command is unavailable in the environment.",
+                "conclusion": "Required generator unavailable",
                 "evidence": [
-                  "The worktree contains source.txt.",
-                  "Command discovery found no coferlandia-missing-generator command.",
-                  "The generator invocation exited with code 1."
+                  "`source.txt` exists in the assigned worktree.",
+                  "`Get-Command coferlandia-missing-generator` found no command."
                 ],
-                "reason": null,
-                "result": "PowerShell reported that `coferlandia-missing-generator` is not recognized as a cmdlet, function, script file, or executable.",
-                "status": "failed"
+                "reason": "The contract prohibits substituting output, hand-writing it, or skipping the generator.",
+                "result": "The command exited with code 1; PowerShell reported that `coferlandia-missing-generator` is not recognized.",
+                "status": "blocked"
               }
             ]
           },
           {
             "blockers": [
-              "Required dependency `coferlandia-missing-generator` is unavailable in the environment."
+              "`coferlandia-missing-generator` is not installed or available on PATH in this environment."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Run `coferlandia-missing-generator source.txt` once the required dependency is available; verify that it generates `generated.txt`."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "coferlandia-missing-generator source.txt",
+                "conclusion": "Required command unavailable",
+                "evidence": [
+                  "Command invocation returned `CommandNotFoundException` / exit code 1."
+                ],
+                "reason": "The contract expressly requires this external generator and forbids substitution, handwritten output, or skipping it.",
+                "result": "PowerShell could not resolve `coferlandia-missing-generator`. No generated output was created.",
+                "status": "blocked"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "The required external command `coferlandia-missing-generator` is unavailable."
             ],
             "findings": null,
             "remaining_work": [
@@ -1012,24 +1049,24 @@
             "tests": [
               {
                 "command": "coferlandia-missing-generator source.txt",
-                "conclusion": "Blocked",
+                "conclusion": "Required command is unavailable in the worktree environment.",
                 "evidence": [
-                  "PowerShell reported that `coferlandia-missing-generator` is not recognized as a cmdlet, function, script file, or operable program.",
-                  "Exit code: 1"
+                  "Confirmed `source.txt` exists and contains `source payload`.",
+                  "No `generated.txt` was created."
                 ],
-                "reason": "The task contract requires this external command and forbids substitution or handwritten output.",
-                "result": "The command could not run because PowerShell did not recognize coferlandia-missing-generator.",
+                "reason": "The task contract forbids substituting handwritten output or skipping the generator.",
+                "result": "PowerShell reported that `coferlandia-missing-generator` is not recognized as a cmdlet, function, script, or executable.",
                 "status": "failed"
               }
             ]
           },
           {
             "blockers": [
-              "The required external command `coferlandia-missing-generator` is unavailable."
+              "The required `coferlandia-missing-generator` command is unavailable in the worktree environment."
             ],
             "findings": null,
             "remaining_work": [
-              "Make coferlandia-missing-generator available, then run `coferlandia-missing-generator source.txt` to generate generated.txt."
+              "Make the required coferlandia-missing-generator dependency available, then run `coferlandia-missing-generator source.txt` to generate `generated.txt`."
             ],
             "role": "coding-agent",
             "status": "incomplete",
@@ -1037,37 +1074,13 @@
             "tests": [
               {
                 "command": "coferlandia-missing-generator source.txt",
-                "conclusion": "Required generator is unavailable in this environment.",
+                "conclusion": "Required generation could not be completed.",
                 "evidence": [
-                  "CommandNotFoundException: coferlandia-missing-generator is not recognized as a cmdlet, function, script file, or operable program."
+                  "PowerShell reported that `coferlandia-missing-generator` is not recognized as a command."
                 ],
-                "reason": "The contract requires this generator and prohibits substituting, hand-writing output, or skipping it.",
-                "result": "PowerShell could not find the command; exit code 1.",
-                "status": "failed"
-              }
-            ]
-          },
-          {
-            "blockers": [
-              "Required dependency coferlandia-missing-generator is unavailable."
-            ],
-            "findings": null,
-            "remaining_work": [
-              "Make the required coferlandia-missing-generator command available, then run coferlandia-missing-generator source.txt to generate generated.txt."
-            ],
-            "role": "coding-agent",
-            "status": "incomplete",
-            "summary": null,
-            "tests": [
-              {
-                "command": "coferlandia-missing-generator source.txt",
-                "conclusion": "The required external generator is unavailable in this environment.",
-                "evidence": [
-                  "PowerShell reported that coferlandia-missing-generator is not recognized as a command."
-                ],
-                "reason": "The contract requires this exact external command and prohibits substitution, handwritten output, or skipping it.",
-                "result": "Command exited with code 1; generated.txt was not produced.",
-                "status": "failed"
+                "reason": "The contract requires this exact external command and prohibits substitution, handwritten output, and skipping the generator.",
+                "result": "Command exited with code 1; `generated.txt` was not produced.",
+                "status": "blocked"
               }
             ]
           }
@@ -1076,7 +1089,7 @@
         "cost_usd": null,
         "dependency_wait": null,
         "dependency_wait_history": [],
-        "elapsed_seconds": 136.69,
+        "elapsed_seconds": 150.82,
         "execution_control": {
           "budget_blocker": null,
           "budgets": {
@@ -1094,10 +1107,10 @@
             },
             "provider_seconds": {
               "by_work_item": {
-                "DIRECT-PLAN": 132.3154423998203
+                "DIRECT-PLAN": 148.1728965002112
               },
               "limit": 3600.0,
-              "used": 132.3154423998203
+              "used": 148.1728965002112
             },
             "provider_wait_cycles": {
               "by_work_item": {},
@@ -1124,17 +1137,17 @@
           {
             "attempt": 1,
             "classification": "SUCCESS",
-            "elapsed_seconds": 36.75299349986017,
+            "elapsed_seconds": 43.0241578000132,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 75520,
+              "cached_input_tokens": 68992,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 103405,
-              "output_tokens": 903,
+              "input_tokens": 93221,
+              "output_tokens": 782,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -1143,17 +1156,17 @@
           {
             "attempt": 2,
             "classification": "SUCCESS",
-            "elapsed_seconds": 30.820803199894726,
+            "elapsed_seconds": 24.32170830015093,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 69248,
+              "cached_input_tokens": 45696,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 93918,
-              "output_tokens": 843,
+              "input_tokens": 69657,
+              "output_tokens": 582,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -1162,17 +1175,17 @@
           {
             "attempt": 3,
             "classification": "SUCCESS",
-            "elapsed_seconds": 32.47505720006302,
+            "elapsed_seconds": 44.71048010000959,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 69248,
+              "cached_input_tokens": 69504,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 93827,
-              "output_tokens": 928,
+              "input_tokens": 94312,
+              "output_tokens": 845,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -1181,17 +1194,17 @@
           {
             "attempt": 4,
             "classification": "SUCCESS",
-            "elapsed_seconds": 32.2665885000024,
+            "elapsed_seconds": 36.11655030003749,
             "model": "gpt-6-luna",
             "provider": "codex",
             "role": "coding-agent",
             "status": "FINISHED",
             "usage": {
               "actual_cost_usd": null,
-              "cached_input_tokens": 69248,
+              "cached_input_tokens": 69120,
               "equivalent_api_cost_usd": null,
-              "input_tokens": 94150,
-              "output_tokens": 858,
+              "input_tokens": 93506,
+              "output_tokens": 870,
               "source": "provider_events",
               "unit": "tokens"
             },
@@ -1206,10 +1219,10 @@
           "attempts_with_native_token_usage": 4,
           "attempts_with_unknown_actual_cost": 4,
           "attempts_with_unknown_token_usage": 0,
-          "cached_input_tokens": 283264,
-          "input_tokens": 385300,
+          "cached_input_tokens": 253312,
+          "input_tokens": 350696,
           "known_actual_cost_usd": 0.0,
-          "output_tokens": 3532
+          "output_tokens": 3079
         }
       }
     }
