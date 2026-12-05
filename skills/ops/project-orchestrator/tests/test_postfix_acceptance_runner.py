@@ -376,8 +376,8 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
                 "dependency_wait": {
                     "dependencies": [
                         {
-                            "provider_id": "coferlandia",
-                            "skill_id": "coferlandia-missing-generator",
+                            "dependency_kind": "executable",
+                            "dependency_id": "coferlandia-missing-generator",
                         }
                     ],
                     "remaining_work": [],
