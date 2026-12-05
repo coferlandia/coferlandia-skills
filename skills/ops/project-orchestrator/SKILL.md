@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.16"
+  version: "2.17"
   category: ops
   status: active
-  tested: "2026-12-05 - atomic provider-attempt reservation, interrupted provider/state/Git recovery, objective coding-progress checkpoints, bounded execution, and existing orchestration regression suite covered by repository CI."
+  tested: "2026-12-05 - generic structured dependency waits, atomic provider-attempt reservation, interrupted recovery, objective progress checkpoints, bounded execution, and existing orchestration regression suite covered by repository CI."
 ---
 
 ## Context
@@ -89,13 +89,19 @@ Previously observed checkpoint identities remain no-progress even when the run o
 them; genuinely new objective state may reset the local counter while the cumulative execution
 budgets remain absolute.
 
-An incomplete coding/completion result may declare a missing mandatory external specialist only
-through the validated `external_skill_recommendations` contract with `level=required`. The
-controller then persists `WAITING_FOR_DEPENDENCY`, the exact provider/skill identities, remaining
-work, and the semantic state to re-enter. It does not infer dependency identity from blocker text,
-poll arbitrary dependencies, install providers, or manufacture completion. Resume/retry is an
-explicit request to recheck after the external condition may have changed and preserves all prior
-run budgets and evidence.
+An incomplete coding/completion result may declare a missing mandatory non-specialist dependency
+through the validated `required_dependencies` contract. Each entry uses a closed
+`dependency_kind` (`executable`, `service`, `tool`, or `data`), a canonical machine-facing
+`dependency_id`, and semantic `reason`; only kind+ID form the controller identity. Missing
+external specialists remain separate under `external_skill_recommendations` with
+`level=required` and retain their provider+skill identity.
+
+For either structured required-dependency family, the controller persists
+`WAITING_FOR_DEPENDENCY`, exact identity, remaining work, source role, work item, and semantic
+resume state. It never derives dependency identity from blocker/test prose, polls arbitrary
+dependencies, installs providers, or manufactures completion. Resume/retry is an explicit request
+to recheck after the external condition may have changed and preserves all prior run budgets and
+evidence.
 
 ### Provider result transport
 

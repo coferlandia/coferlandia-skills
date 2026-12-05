@@ -181,11 +181,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.32.1 — 2026-12-05**
+**v2.32.2 — 2026-12-05**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| project-orchestrator | 2.16 | Makes provider-attempt reservation crash-consistent and synchronizes focused interruption acceptance to a durable started provider operation. |
+| project-orchestrator | 2.17 | Adds structured generic required dependencies for recoverable waits without parsing blocker prose. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
