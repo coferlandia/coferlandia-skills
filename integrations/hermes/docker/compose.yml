@@ -50,8 +50,8 @@ services:
         mkdir -p /state/developer/profiles/developer /state/reviewer/profiles/reviewer
         mkdir -p /bootstrap/skills-guard/.hub
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /state/developer /state/reviewer
-        chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /bootstrap/skills-hub
-        chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /bootstrap/kanban
+        chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/skills-hub
+        chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/kanban
         cp /bootstrap/config.yaml /opt/data/config.yaml
         chmod 0640 /opt/data/config.yaml
     restart: "no"
