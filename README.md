@@ -183,10 +183,6 @@ AGENTS.md        Entry point for agents
 
 **v2.32.4 — 2026-12-05**
 
-| Changed surface | Version | Main change |
-|---|---:|---|
-| Execution-integrity acceptance | 2.32.4 | Repins Epic #114 focused acceptance to the final integrated corrective SHA and requires the #165 generic executable dependency identity. |
-
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
 
