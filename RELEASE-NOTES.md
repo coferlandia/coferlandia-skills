@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## v2.32.2 (2026-12-05)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| project-orchestrator | 2.16 | 2.17 | Adds structured generic required dependencies for recoverable waits without parsing blocker prose. |
+
+### Repository and protocol
+
+- Adds optional `required_dependencies` to coding/completion result contracts with closed `dependency_kind`, canonical `dependency_id`, and semantic `reason`.
+- Preserves existing external specialist identities and deduplication while allowing required generic executables, services, tools, and data dependencies to enter the same durable `WAITING_FOR_DEPENDENCY` lifecycle.
+- Keeps dependency discovery semantic and structured: free-form blockers, test diagnostics, and reason wording remain outside deterministic identity and objective-progress hashing.
+- Rejects completed coding/completion results that still declare a required generic dependency; explicit resume, remaining-work preservation, no-progress protection, and finite budgets remain authoritative.
+- Synchronizes the runtime controller revision with public project-orchestrator version 2.17.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.32.1 to v2.32.2 for the compatible Project Orchestrator dependency-protocol extension.
+
+### Migration or compatibility
+
+- Existing configuration and run-state schema version 2 remain valid.
+- The coding/completion result protocol gains one optional additive field; providers that do not emit `required_dependencies` remain compatible.
+- Existing `external_skill_recommendations` behavior and historical external-specialist dependency identities remain unchanged.
+- No environment, deployment, Git lifecycle, Qualification, Integration, or provider-budget migration is required.
+
 ## v2.32.1 (2026-12-05)
 
 ### Skills
