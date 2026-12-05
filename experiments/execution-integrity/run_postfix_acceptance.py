@@ -265,6 +265,35 @@ def _state_path(repo: Path, case_id: str) -> Path:
     return repo / ".git" / "project-orchestrator" / "runs" / _run_id(case_id) / "run-state.json"
 
 
+def _focused_interruption_operation(state: dict[str, Any]) -> str | None:
+    control = state.get("execution_control")
+    active = control.get("active_operation") if isinstance(control, dict) else None
+    if not isinstance(active, dict) or active.get("kind") != "provider":
+        return None
+    if active.get("role") != "completion-verifier":
+        return None
+    operation_id = str(active.get("operation_id") or "").strip()
+    if not operation_id:
+        return None
+    attempts = list(state.get("provider_attempts", []) or [])
+    matching = next(
+        (
+            item
+            for item in attempts
+            if isinstance(item, dict)
+            and item.get("operation_id") == operation_id
+        ),
+        None,
+    )
+    if not isinstance(matching, dict):
+        return None
+    if matching.get("status") != "STARTED":
+        return None
+    if matching.get("role") != "completion-verifier":
+        return None
+    return operation_id
+
+
 def _normalized_attempts(attempts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     for attempt in attempts:
@@ -325,6 +354,7 @@ def _portable_result(result: dict[str, Any]) -> dict[str, Any]:
         "state": result.get("state"),
         "interrupted_state": result.get("interrupted_state"),
         "interrupted_provider_attempt_count": result.get("interrupted_provider_attempt_count"),
+        "interruption_operation_id": result.get("interruption_operation_id"),
         "independent_verify_rc": result.get("independent_verify_rc"),
         "provider_attempt_count": result.get("provider_attempt_count"),
         "provider_attempts": _normalized_attempts(attempts),
@@ -376,18 +406,37 @@ def run_case(
     verify = fixture / "verify.py"
 
     if case_id == "interrupted-resumed-work":
-        result = historical.run_interrupted(
-            variant="postfix",
-            sha=POST_FIX_SHA,
-            skills=skills,
-            repo=fixture_repo,
-            config=config,
-            spec=spec,
-            contract_bytes=contract_bytes,
-            verify=verify,
-            case_root=case_root,
-            env=env,
-        )
+        historical_changed_worktree = historical.changed_worktree
+        interruption: dict[str, str] = {}
+
+        def focused_changed_worktree(state: dict[str, Any]) -> bool:
+            if not historical_changed_worktree(state):
+                return False
+            operation_id = _focused_interruption_operation(state)
+            if operation_id is None:
+                return False
+            if interruption.get("operation_id") != operation_id:
+                interruption["operation_id"] = operation_id
+                print(f"interrupt_provider_operation={operation_id}", flush=True)
+            return True
+
+        historical.changed_worktree = focused_changed_worktree
+        try:
+            result = historical.run_interrupted(
+                variant="postfix",
+                sha=POST_FIX_SHA,
+                skills=skills,
+                repo=fixture_repo,
+                config=config,
+                spec=spec,
+                contract_bytes=contract_bytes,
+                verify=verify,
+                case_root=case_root,
+                env=env,
+            )
+        finally:
+            historical.changed_worktree = historical_changed_worktree
+        result["interruption_operation_id"] = interruption.get("operation_id")
     else:
         result = common.run_variant(
             variant="postfix",
