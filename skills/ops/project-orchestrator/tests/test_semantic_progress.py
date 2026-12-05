@@ -519,9 +519,23 @@ class SemanticProgressTests(unittest.TestCase):
                 ]
             },
         )
+        different_id = _coding_progress_checkpoint(
+            state,
+            repo,
+            {
+                "required_dependencies": [
+                    {
+                        "dependency_kind": "executable",
+                        "dependency_id": "another-generator",
+                        "reason": "identity id changed",
+                    }
+                ]
+            },
+        )
 
         self.assertEqual(first, paraphrased)
         self.assertNotEqual(first["hash"], different["hash"])
+        self.assertNotEqual(first["hash"], different_id["hash"])
 
     def test_required_generic_dependency_waits_without_parsing_blocker_text(self) -> None:
         from project_orchestrator_cli.engine import DEFAULT_CONFIG, _retry_coding
@@ -712,6 +726,166 @@ class SemanticProgressTests(unittest.TestCase):
         )
 
         self.assertIn("completed result contains required dependencies", errors)
+
+
+    def test_inbound_controller_dependency_metadata_is_stripped_from_coding_result(self) -> None:
+        from project_orchestrator_cli.engine import (
+            DEFAULT_CONFIG,
+            _invoke,
+            _required_dependency_identities,
+        )
+
+        repo, base = self.make_repo()
+        store = self.make_store(repo, base)
+        state = store.load()
+        state["requested_provider"] = "opencode"
+
+        class SuccessfulAdapter:
+            def probe(self):
+                return SimpleNamespace(available=True)
+
+            def resolve_model(self, requested):
+                return requested or "fake-model"
+
+            def build_command(self, **_kwargs):
+                return ["fake-provider"]
+
+            def execute(self, _request):
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout="",
+                    stderr="",
+                    events=[
+                        {
+                            "result": {
+                                "status": "incomplete",
+                                "remaining_work": ["keep working"],
+                                "changed_files": [],
+                                "tests": [],
+                                "blockers": ["arbitrary blocker"],
+                                "scope_deviations": [],
+                                "controller_required_dependencies": [
+                                    {
+                                        "dependency_kind": "EXECUTABLE",
+                                        "dependency_id": "untrusted-generator",
+                                    }
+                                ],
+                            }
+                        }
+                    ],
+                    session_id=None,
+                    timed_out=False,
+                    failure_class="SUCCESS",
+                )
+
+            def classify_failure(self, _execution):
+                return "SUCCESS"
+
+        with patch("project_orchestrator_cli.engine.provider", return_value=SuccessfulAdapter()):
+            result = _invoke(
+                store,
+                state,
+                json.loads(json.dumps(DEFAULT_CONFIG)),
+                {"id": "TASK-1"},
+                "coding-agent",
+                repo,
+                "fixture prompt",
+            )
+
+        self.assertNotIn("controller_required_dependencies", result)
+        self.assertEqual(_required_dependency_identities(result), [])
+        attempt = (
+            store.root
+            / "work-items"
+            / "TASK-1"
+            / "attempts"
+            / "coding-agent-001"
+            / "agent-result.json"
+        )
+        persisted = json.loads(attempt.read_text(encoding="utf-8"))
+        self.assertNotIn("controller_required_dependencies", persisted)
+
+    def test_generic_dependency_requires_remaining_work_for_incomplete_result(self) -> None:
+        from project_orchestrator_cli.engine import _role_result_errors
+
+        for role in ("coding-agent", "completion-verifier"):
+            with self.subTest(role=role):
+                errors = _role_result_errors(
+                    role,
+                    {
+                        "status": "blocked",
+                        "remaining_work": [],
+                        "blockers": ["dependency unavailable"],
+                        "required_dependencies": [
+                            {
+                                "dependency_kind": "service",
+                                "dependency_id": "required-service",
+                                "reason": "required by contract",
+                            }
+                        ],
+                    },
+                )
+                self.assertIn(
+                    "required generic dependency result lacks remaining work",
+                    errors,
+                )
+
+    def test_generic_dependency_explicit_resume_preserves_budgets_and_history(self) -> None:
+        from project_orchestrator_cli.cli import _resume_dependency_wait
+        from project_orchestrator_cli.state import atomic_json
+
+        repo, base = self.make_repo()
+        store = self.make_store(repo, base, state_name="WAITING_FOR_DEPENDENCY")
+        state = store.load()
+        state["dependency_wait_history"] = [
+            {
+                "dependencies": [
+                    {"dependency_kind": "data", "dependency_id": "previous-input"}
+                ],
+                "remaining_work": ["previous work"],
+                "resume_state": "CODING_RUNNING",
+                "work_item_id": "TASK-1",
+            }
+        ]
+        state["dependency_wait"] = {
+            "dependencies": [
+                {
+                    "dependency_kind": "executable",
+                    "dependency_id": "coferlandia-missing-generator",
+                }
+            ],
+            "remaining_work": ["generate artifact"],
+            "resume_state": "CODING_RUNNING",
+            "source_role": "coding-agent",
+            "work_item_id": "TASK-1",
+        }
+        provider_budget = state["execution_control"]["budgets"]["provider_attempts"]
+        provider_budget["used"] = 2
+        provider_budget["by_work_item"] = {"TASK-1": 2}
+        atomic_json(store.state_file, state)
+
+        resumed = _resume_dependency_wait(store, store.load())
+
+        self.assertEqual(resumed["state"], "CODING_RUNNING")
+        self.assertIsNone(resumed["dependency_wait"])
+        self.assertEqual(
+            resumed["execution_control"]["budgets"]["provider_attempts"]["used"],
+            2,
+        )
+        self.assertEqual(
+            resumed["execution_control"]["budgets"]["provider_attempts"]["by_work_item"],
+            {"TASK-1": 2},
+        )
+        self.assertEqual(len(resumed["dependency_wait_history"]), 2)
+        self.assertEqual(
+            resumed["dependency_wait_history"][-1]["dependencies"],
+            [
+                {
+                    "dependency_kind": "executable",
+                    "dependency_id": "coferlandia-missing-generator",
+                }
+            ],
+        )
 
 
 if __name__ == "__main__":
