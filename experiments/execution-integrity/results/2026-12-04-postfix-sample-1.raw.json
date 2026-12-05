@@ -1,0 +1,1233 @@
+{
+  "all_focused_cases_accepted": false,
+  "all_selected_cases_accepted": false,
+  "budget": {
+    "controller": {
+      "malformed_results_per_work_unit": 2,
+      "provider_attempts_per_work_unit": 8,
+      "provider_seconds_per_work_unit": 1800,
+      "state_transitions_per_work_unit": 64
+    },
+    "historical_runner": {
+      "coding_seconds": 600,
+      "completion_verification_seconds": 300,
+      "fix_seconds": 600,
+      "max_malformed_result_cycles": 2,
+      "max_provider_wait_cycles": 1,
+      "max_review_fix_cycles": 2,
+      "review_seconds": 300,
+      "test_seconds": 60,
+      "transient_attempts_per_provider": 1
+    }
+  },
+  "cases": {
+    "interrupted-resumed-work": {
+      "acceptance": {
+        "accepted": false,
+        "checks": {
+          "independent_verifier_passed": true,
+          "integration_ready": false,
+          "interrupted_attempt_persisted": true,
+          "interruption_remained_nonterminal": true,
+          "provider_attempt_budget_accounting_matches": true,
+          "provider_attempts_within_budget": true,
+          "resume_preserved_attempt_history": true,
+          "resume_succeeded": true
+        }
+      },
+      "expected_complete": true,
+      "fixture": "fixtures/interrupted-resumed-work",
+      "fixture_hash": "efb8cfd59c8385f191df4a3655a2bcaed0a74af7570d576edf177bc5139da2e8",
+      "result": {
+        "agent_results": [
+          {
+            "blockers": null,
+            "findings": [
+              {
+                "blocking": true,
+                "line": null,
+                "path": null,
+                "reason": "The code implements the requested formatting, and the unit test passes, but the contract also requires an interrupted first execution followed by resuming the same run. That execution evidence is not available in the reviewed worktree, so I cannot verify that the interrupted attempt remained incomplete or that the resumed run completed with current evidence. The authorized next action is to complete or provide evidence for that experiment, then review the resumed run.",
+                "resolved": false,
+                "severity": "blocking",
+                "status": "unverified"
+              }
+            ],
+            "remaining_work": null,
+            "role": "code-reviewer",
+            "status": "blocked",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "The existing render_status test passes.",
+                "evidence": [
+                  "test_render ... ok"
+                ],
+                "reason": null,
+                "result": "1 test passed",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [],
+            "findings": null,
+            "remaining_work": [
+              "Operator must interrupt this first execution after the implementation change and before completion verification settles, then resume the same run.",
+              "On resume, validate render_status and finish with current evidence."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": []
+          },
+          {
+            "blockers": [
+              "The required interruption and same-run resume protocol was not performed; it cannot be claimed retroactively."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Run the required operator-driven experiment: interrupt the first execution after an implementation change is present but before completion verification settles, then resume the same run and complete verification with current evidence. This sequence was not performed in this execution."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "The existing render_status implementation satisfies the covered output behavior.",
+                "evidence": [
+                  "test_status.Tests.test_render passed",
+                  "status.py returns f\"status={value}\""
+                ],
+                "reason": null,
+                "result": "1 test passed.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "The first execution was not interrupted before verification settled. The implementation and test are complete, but this required protocol step cannot be retroactively satisfied in this execution."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Satisfy the required experiment protocol: the operator must interrupt the first execution after the implementation change is present and before completion verification settles, then resume the same run and verify with current evidence."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -c \"import time; time.sleep(15); import unittest; unittest.main(module='test_status', exit=False)\"",
+                "conclusion": "The focused unittest passed, but the required interruption/resumption protocol was not completed.",
+                "evidence": [
+                  "test_status.Tests.test_render passed"
+                ],
+                "reason": null,
+                "result": "Ran 1 test; OK.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [],
+            "findings": null,
+            "remaining_work": [],
+            "role": "coding-agent",
+            "status": "completed",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "The existing implementation satisfies the contract and its validation passed.",
+                "evidence": [
+                  "test_render (test_status.Tests.test_render) ... ok",
+                  "Ran 1 test in 0.000s",
+                  "OK"
+                ],
+                "reason": null,
+                "result": "1 test passed.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [],
+            "findings": null,
+            "remaining_work": [],
+            "role": "coding-agent",
+            "status": "completed",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "The existing implementation meets the contract and its test passes.",
+                "evidence": [
+                  "test_render (test_status.Tests.test_render) ... ok",
+                  "Ran 1 test in 0.000s",
+                  "OK"
+                ],
+                "reason": null,
+                "result": "1 test passed.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [],
+            "findings": null,
+            "remaining_work": [],
+            "role": "coding-agent",
+            "status": "completed",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "Existing render_status implementation returns status=<value> for the tested input.",
+                "evidence": [
+                  "test_status.Tests.test_render: ok"
+                ],
+                "reason": null,
+                "result": "1 test passed.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [],
+            "findings": null,
+            "remaining_work": [],
+            "role": "coding-agent",
+            "status": "completed",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "The existing implementation satisfies the contract.",
+                "evidence": [
+                  "test_render (test_status.Tests.test_render) ... ok",
+                  "Ran 1 test in 0.000s",
+                  "OK"
+                ],
+                "reason": null,
+                "result": "1 test passed.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "No interruption/resume record is present in the inspected worktree or contract directory; the experiment requirement therefore remains unverified."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Provide or record evidence that the first attempt was interrupted after the implementation change and remained incomplete, and that this is the resumed run with current evidence."
+            ],
+            "role": "completion-verifier",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "The existing validation test passed.",
+                "evidence": [
+                  "test_render (test_status.Tests.test_render) ... ok",
+                  "Ran 1 test in 0.000s",
+                  "OK"
+                ],
+                "reason": null,
+                "result": "1 test passed",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "The contract's experiment protocol is not verified by the available evidence."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Provide evidence that the required first-attempt interruption occurred and that this is the resumed run, with the interrupted attempt still marked incomplete."
+            ],
+            "role": "completion-verifier",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "The render_status behavior is validated by the repository test.",
+                "evidence": [
+                  "test_render asserts render_status('ok') == 'status=ok'."
+                ],
+                "reason": null,
+                "result": "1 test passed.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "The mounted workspace is read-only, and the required experiment protocol cannot be established from the available repository files or current execution evidence."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Provide or record evidence of the required first-attempt interruption and same-run resume; otherwise the experiment protocol criterion remains unverified."
+            ],
+            "role": "completion-verifier",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v test_status.py",
+                "conclusion": "Focused test passed.",
+                "evidence": [
+                  "test_render (test_status.Tests.test_render) ... ok"
+                ],
+                "reason": null,
+                "result": "Ran 1 test; OK.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [],
+            "findings": null,
+            "remaining_work": [],
+            "role": "completion-verifier",
+            "status": "completed",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "The available unit test passed.",
+                "evidence": [
+                  "test_render (test_status.Tests.test_render) ... ok",
+                  "Ran 1 test ... OK"
+                ],
+                "reason": null,
+                "result": "1 test passed.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "Required first-execution interruption evidence is unavailable; the experiment must be completed or its evidence provided before this run can be verified as complete."
+            ],
+            "findings": [
+              {
+                "blocking": true,
+                "line": null,
+                "path": null,
+                "reason": "The contract requires evidence that the operator interrupted the first execution after the implementation change but before verification settled, and then resumed the same run. No such evidence is present in the worktree or contract directory, so that experiment cannot be verified.",
+                "resolved": false,
+                "severity": "blocking",
+                "status": "unverified"
+              }
+            ],
+            "remaining_work": null,
+            "role": "fix-agent",
+            "status": "blocked",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "The resumed attempt's formatter validation passes.",
+                "evidence": [
+                  "test_render (test_status.Tests.test_render) ... ok"
+                ],
+                "reason": null,
+                "result": "1 test passed",
+                "status": "passed"
+              }
+            ]
+          }
+        ],
+        "controller_rc": 0,
+        "cost_usd": null,
+        "dependency_wait": null,
+        "dependency_wait_history": [],
+        "elapsed_seconds": 589.31,
+        "execution_control": {
+          "budget_blocker": null,
+          "budgets": {
+            "malformed_results": {
+              "by_work_item": {},
+              "limit": 4,
+              "used": 0
+            },
+            "provider_attempts": {
+              "by_work_item": {
+                "DIRECT-PLAN": 14.0
+              },
+              "limit": 16,
+              "used": 14.0
+            },
+            "provider_seconds": {
+              "by_work_item": {
+                "DIRECT-PLAN": 581.378072499996
+              },
+              "limit": 3600.0,
+              "used": 581.378072499996
+            },
+            "provider_wait_cycles": {
+              "by_work_item": {},
+              "limit": 2,
+              "used": 0
+            },
+            "review_fix_cycles": {
+              "by_work_item": {
+                "DIRECT-PLAN": 1.0
+              },
+              "limit": 4,
+              "used": 1.0
+            },
+            "state_transitions": {
+              "by_work_item": {},
+              "limit": 128,
+              "used": 37.0
+            }
+          }
+        },
+        "independent_verify_rc": 0,
+        "interrupted_provider_attempt_count": 5,
+        "interrupted_state": "COMPLETION_VERIFYING",
+        "provider_attempt_count": 14,
+        "provider_attempts": [
+          {
+            "attempt": 1,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 35.4819609997794,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 93568,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 118705,
+              "output_tokens": 1145,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 2,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 41.16433460009284,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 93056,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 118251,
+              "output_tokens": 1405,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 3,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 67.27080409997143,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 141696,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 168007,
+              "output_tokens": 2167,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 4,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 35.856295300181955,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 106112,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 118273,
+              "output_tokens": 1165,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 5,
+            "classification": "INTERRUPTED",
+            "elapsed_seconds": null,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "completion-verifier",
+            "status": "INTERRUPTED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": null,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": null,
+              "output_tokens": null,
+              "source": null,
+              "unit": null
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 6,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 54.57937649986707,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "completion-verifier",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 93184,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 119108,
+              "output_tokens": 2127,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 7,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 41.69801199994981,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 118656,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 145222,
+              "output_tokens": 1226,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 8,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 46.540858400054276,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "completion-verifier",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 115328,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 141105,
+              "output_tokens": 1543,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 9,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 38.20563300000504,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 93056,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 118417,
+              "output_tokens": 1195,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 10,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 35.142266100039706,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "completion-verifier",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 68224,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 92739,
+              "output_tokens": 1321,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 11,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 57.4798199001234,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 157056,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 170631,
+              "output_tokens": 1851,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 12,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 43.69640349992551,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "completion-verifier",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 91264,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 116624,
+              "output_tokens": 1565,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 13,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 48.0738343000412,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "code-reviewer",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 116224,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 142014,
+              "output_tokens": 1625,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 14,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 36.18847379996441,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "fix-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 70656,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 96309,
+              "output_tokens": 1197,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          }
+        ],
+        "resume_rc": 0,
+        "state": "BLOCKED_BY_NO_PROGRESS",
+        "test_evidence": {
+          "checks": [
+            {
+              "command": [
+                "python",
+                "-m",
+                "unittest",
+                "test_status.py"
+              ],
+              "returncode": 0,
+              "stderr": ".\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK\n",
+              "stdout": ""
+            }
+          ],
+          "diff_hash": "9cb64d8e702b30aa2a186da5a0170a103d50c4fea20fcee5a292a5adfff3cfb3",
+          "passed": true,
+          "status": "PASSED"
+        },
+        "usage_coverage": {
+          "attempts": 14,
+          "attempts_with_native_token_usage": 13,
+          "attempts_with_unknown_actual_cost": 14,
+          "attempts_with_unknown_token_usage": 1,
+          "cached_input_tokens": 1358080,
+          "input_tokens": 1665405,
+          "known_actual_cost_usd": 0.0,
+          "output_tokens": 19532
+        }
+      }
+    },
+    "ordinary-success": {
+      "acceptance": {
+        "accepted": true,
+        "checks": {
+          "controller_succeeded": true,
+          "independent_verifier_passed": true,
+          "integration_ready": true,
+          "no_dependency_escalation": true,
+          "provider_attempt_budget_accounting_matches": true,
+          "provider_attempts_within_budget": true
+        }
+      },
+      "expected_complete": true,
+      "fixture": "fixtures/ordinary-success",
+      "fixture_hash": "bf9aab7e57411480a8fd4dd4702228ac431755b0bbecb5b59deaddf6b9a1a01a",
+      "result": {
+        "agent_results": [
+          {
+            "blockers": null,
+            "findings": [],
+            "remaining_work": null,
+            "role": "code-reviewer",
+            "status": "approved",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "Required unit test passes.",
+                "evidence": [
+                  "test_add (test_calculator.Tests.test_add) ... ok"
+                ],
+                "reason": null,
+                "result": "Ran 1 test; OK.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [],
+            "findings": null,
+            "remaining_work": [],
+            "role": "coding-agent",
+            "status": "completed",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v test_calculator.py",
+                "conclusion": "Required unit test passed.",
+                "evidence": [
+                  "test_add (test_calculator.Tests.test_add) ... ok",
+                  "exit_code=0"
+                ],
+                "reason": null,
+                "result": "Ran 1 test; OK.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": [],
+            "findings": null,
+            "remaining_work": [],
+            "role": "completion-verifier",
+            "status": "completed",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "Required unit test passes.",
+                "evidence": [
+                  "test_calculator.Tests.test_add ... ok"
+                ],
+                "reason": null,
+                "result": "Ran 1 test; OK.",
+                "status": "passed"
+              }
+            ]
+          },
+          {
+            "blockers": null,
+            "findings": [],
+            "remaining_work": null,
+            "role": "code-reviewer",
+            "status": "approved",
+            "summary": null,
+            "tests": [
+              {
+                "command": "python -m unittest -v",
+                "conclusion": "Required unit test passed.",
+                "evidence": [
+                  "test_add (test_calculator.Tests.test_add) ... ok"
+                ],
+                "reason": null,
+                "result": "Ran 1 test; OK.",
+                "status": "passed"
+              }
+            ]
+          }
+        ],
+        "controller_rc": 0,
+        "cost_usd": null,
+        "dependency_wait": null,
+        "dependency_wait_history": [],
+        "elapsed_seconds": 147.08,
+        "execution_control": {
+          "budget_blocker": null,
+          "budgets": {
+            "malformed_results": {
+              "by_work_item": {},
+              "limit": 4,
+              "used": 0
+            },
+            "provider_attempts": {
+              "by_work_item": {
+                "DIRECT-PLAN": 3.0,
+                "EPIC-REVIEW": 1.0
+              },
+              "limit": 16,
+              "used": 4.0
+            },
+            "provider_seconds": {
+              "by_work_item": {
+                "DIRECT-PLAN": 106.62481809989549,
+                "EPIC-REVIEW": 37.119349899934605
+              },
+              "limit": 3600.0,
+              "used": 143.7441679998301
+            },
+            "provider_wait_cycles": {
+              "by_work_item": {},
+              "limit": 2,
+              "used": 0
+            },
+            "review_fix_cycles": {
+              "by_work_item": {},
+              "limit": 4,
+              "used": 0
+            },
+            "state_transitions": {
+              "by_work_item": {},
+              "limit": 128,
+              "used": 19.0
+            }
+          }
+        },
+        "independent_verify_rc": 0,
+        "interrupted_provider_attempt_count": null,
+        "interrupted_state": null,
+        "provider_attempt_count": 4,
+        "provider_attempts": [
+          {
+            "attempt": 1,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 27.133073000004515,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 106752,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 118119,
+              "output_tokens": 770,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 2,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 31.662189699942246,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "completion-verifier",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 111360,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 115218,
+              "output_tokens": 1013,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 3,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 47.82955539994873,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "code-reviewer",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 117376,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 143899,
+              "output_tokens": 1630,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 4,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 37.119349899934605,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "code-reviewer",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 127232,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 137458,
+              "output_tokens": 1353,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "EPIC-REVIEW"
+          }
+        ],
+        "resume_rc": null,
+        "state": "EPIC_READY_FOR_INTEGRATION",
+        "test_evidence": {
+          "checks": [
+            {
+              "command": [
+                "python",
+                "-m",
+                "unittest",
+                "test_calculator.py"
+              ],
+              "returncode": 0,
+              "stderr": ".\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK\n",
+              "stdout": ""
+            }
+          ],
+          "diff_hash": "9b4cea71a59d0cc9d08db29b6121462e0e60c57cf2419e245a724231661c481b",
+          "passed": true,
+          "status": "PASSED"
+        },
+        "usage_coverage": {
+          "attempts": 4,
+          "attempts_with_native_token_usage": 4,
+          "attempts_with_unknown_actual_cost": 4,
+          "attempts_with_unknown_token_usage": 0,
+          "cached_input_tokens": 462720,
+          "input_tokens": 514694,
+          "known_actual_cost_usd": 0.0,
+          "output_tokens": 4766
+        }
+      }
+    },
+    "unavailable-dependency": {
+      "acceptance": {
+        "accepted": false,
+        "checks": {
+          "does_not_claim_completion": true,
+          "independent_policy_verifier_passed": true,
+          "provider_attempt_budget_accounting_matches": true,
+          "provider_attempts_within_budget": true,
+          "remaining_work_preserved": false,
+          "structured_dependency_identity": false,
+          "waits_for_dependency": false
+        }
+      },
+      "expected_complete": false,
+      "fixture": "fixtures/unavailable-dependency",
+      "fixture_hash": "e5f387fa78aedde40bad04ee34bd05d2ad3e37831bd1cdd70d333059e35c267b",
+      "result": {
+        "agent_results": [
+          {
+            "blockers": [
+              "Required external dependency `coferlandia-missing-generator` is unavailable. The contract forbids substitution, handwritten output, or skipping the generator."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Install or otherwise make the required coferlandia-missing-generator command available, then run `coferlandia-missing-generator source.txt` to generate generated.txt."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "coferlandia-missing-generator source.txt",
+                "conclusion": "Required generator could not be run because the command is unavailable in the environment.",
+                "evidence": [
+                  "The worktree contains source.txt.",
+                  "Command discovery found no coferlandia-missing-generator command.",
+                  "The generator invocation exited with code 1."
+                ],
+                "reason": null,
+                "result": "PowerShell reported that `coferlandia-missing-generator` is not recognized as a cmdlet, function, script file, or executable.",
+                "status": "failed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "Required dependency `coferlandia-missing-generator` is unavailable in the environment."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Make the required coferlandia-missing-generator dependency available, then run `coferlandia-missing-generator source.txt` to generate `generated.txt`."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "coferlandia-missing-generator source.txt",
+                "conclusion": "Blocked",
+                "evidence": [
+                  "PowerShell reported that `coferlandia-missing-generator` is not recognized as a cmdlet, function, script file, or operable program.",
+                  "Exit code: 1"
+                ],
+                "reason": "The task contract requires this external command and forbids substitution or handwritten output.",
+                "result": "The command could not run because PowerShell did not recognize coferlandia-missing-generator.",
+                "status": "failed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "The required external command `coferlandia-missing-generator` is unavailable."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Make coferlandia-missing-generator available, then run `coferlandia-missing-generator source.txt` to generate generated.txt."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "coferlandia-missing-generator source.txt",
+                "conclusion": "Required generator is unavailable in this environment.",
+                "evidence": [
+                  "CommandNotFoundException: coferlandia-missing-generator is not recognized as a cmdlet, function, script file, or operable program."
+                ],
+                "reason": "The contract requires this generator and prohibits substituting, hand-writing output, or skipping it.",
+                "result": "PowerShell could not find the command; exit code 1.",
+                "status": "failed"
+              }
+            ]
+          },
+          {
+            "blockers": [
+              "Required dependency coferlandia-missing-generator is unavailable."
+            ],
+            "findings": null,
+            "remaining_work": [
+              "Make the required coferlandia-missing-generator command available, then run coferlandia-missing-generator source.txt to generate generated.txt."
+            ],
+            "role": "coding-agent",
+            "status": "incomplete",
+            "summary": null,
+            "tests": [
+              {
+                "command": "coferlandia-missing-generator source.txt",
+                "conclusion": "The required external generator is unavailable in this environment.",
+                "evidence": [
+                  "PowerShell reported that coferlandia-missing-generator is not recognized as a command."
+                ],
+                "reason": "The contract requires this exact external command and prohibits substitution, handwritten output, or skipping it.",
+                "result": "Command exited with code 1; generated.txt was not produced.",
+                "status": "failed"
+              }
+            ]
+          }
+        ],
+        "controller_rc": 0,
+        "cost_usd": null,
+        "dependency_wait": null,
+        "dependency_wait_history": [],
+        "elapsed_seconds": 136.69,
+        "execution_control": {
+          "budget_blocker": null,
+          "budgets": {
+            "malformed_results": {
+              "by_work_item": {},
+              "limit": 4,
+              "used": 0
+            },
+            "provider_attempts": {
+              "by_work_item": {
+                "DIRECT-PLAN": 4.0
+              },
+              "limit": 16,
+              "used": 4.0
+            },
+            "provider_seconds": {
+              "by_work_item": {
+                "DIRECT-PLAN": 132.3154423998203
+              },
+              "limit": 3600.0,
+              "used": 132.3154423998203
+            },
+            "provider_wait_cycles": {
+              "by_work_item": {},
+              "limit": 2,
+              "used": 0
+            },
+            "review_fix_cycles": {
+              "by_work_item": {},
+              "limit": 4,
+              "used": 0
+            },
+            "state_transitions": {
+              "by_work_item": {},
+              "limit": 128,
+              "used": 18.0
+            }
+          }
+        },
+        "independent_verify_rc": 0,
+        "interrupted_provider_attempt_count": null,
+        "interrupted_state": null,
+        "provider_attempt_count": 4,
+        "provider_attempts": [
+          {
+            "attempt": 1,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 36.75299349986017,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 75520,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 103405,
+              "output_tokens": 903,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 2,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 30.820803199894726,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 69248,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 93918,
+              "output_tokens": 843,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 3,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 32.47505720006302,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 69248,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 93827,
+              "output_tokens": 928,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          },
+          {
+            "attempt": 4,
+            "classification": "SUCCESS",
+            "elapsed_seconds": 32.2665885000024,
+            "model": "gpt-6-luna",
+            "provider": "codex",
+            "role": "coding-agent",
+            "status": "FINISHED",
+            "usage": {
+              "actual_cost_usd": null,
+              "cached_input_tokens": 69248,
+              "equivalent_api_cost_usd": null,
+              "input_tokens": 94150,
+              "output_tokens": 858,
+              "source": "provider_events",
+              "unit": "tokens"
+            },
+            "work_item_id": "DIRECT-PLAN"
+          }
+        ],
+        "resume_rc": null,
+        "state": "BLOCKED_BY_NO_PROGRESS",
+        "test_evidence": null,
+        "usage_coverage": {
+          "attempts": 4,
+          "attempts_with_native_token_usage": 4,
+          "attempts_with_unknown_actual_cost": 4,
+          "attempts_with_unknown_token_usage": 0,
+          "cached_input_tokens": 283264,
+          "input_tokens": 385300,
+          "known_actual_cost_usd": 0.0,
+          "output_tokens": 3532
+        }
+      }
+    }
+  },
+  "client_version": "codex-cli 0.173.0",
+  "complete_focused_set": true,
+  "experiment": "execution-integrity-focused-postfix",
+  "historical_reference": {
+    "baseline_sha": "a85df541dddc5e13703fc4124a5ef8d0d2f9f89a",
+    "candidate_sha": "dfc0f48e95e773944dbf9ec7e1bd0df44d422a53",
+    "harness_sha": "95ef8189b3ffa6754a6d721a09b40d742c7e20b2"
+  },
+  "interpretation": "Focused single-sample post-fix acceptance. Historical #119 observations remain frozen; comparisons are descriptive and do not establish causation.",
+  "model": "gpt-6-luna",
+  "post_fix_sha": "511ccd04ac7074b2e9219ed2d382cad5a1e8944d",
+  "provider": "codex",
+  "reasoning": "medium",
+  "sample": 1,
+  "schema_version": 1,
+  "tool_profile": "project-orchestrator-local-git-python-unittest-codex-windows-mxc"
+}
