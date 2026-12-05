@@ -50,7 +50,8 @@ services:
         mkdir -p /state/developer/profiles/developer /state/reviewer/profiles/reviewer
         mkdir -p /bootstrap/skills-guard/.hub
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /state/developer /state/reviewer
-        chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/skills-hub
+        chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /bootstrap/skills-hub
+        chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /bootstrap/kanban
         cp /bootstrap/config.yaml /opt/data/config.yaml
         chmod 0640 /opt/data/config.yaml
     restart: "no"
@@ -64,6 +65,7 @@ services:
       - developer-profile-skills-hub:/bootstrap/skills-hub/developer-profile:rw
       - reviewer-root-skills-hub:/bootstrap/skills-hub/reviewer-root:rw
       - reviewer-profile-skills-hub:/bootstrap/skills-hub/reviewer-profile:rw
+      - kanban:/bootstrap/kanban:rw
       - type: bind
         source: ${HERMES_SUPERVISOR_CONFIG:?HERMES_SUPERVISOR_CONFIG is required}
         target: /bootstrap/config.yaml
