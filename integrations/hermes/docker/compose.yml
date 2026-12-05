@@ -54,7 +54,8 @@ services:
         cp /bootstrap/peer-source/reviewer-run-elsewhere.json /bootstrap/peer/profiles_run_elsewhere/reviewer.json
         chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /state/developer /state/reviewer
         chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /bootstrap/skills-hub
-        chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /bootstrap/kanban /bootstrap/peer
+        chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /bootstrap/kanban
+        chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /bootstrap/peer
         chmod 0444 /bootstrap/peer/reviewer/SOUL.md /bootstrap/peer/profiles_run_elsewhere/reviewer.json
         cp /bootstrap/config.yaml /opt/data/config.yaml
         chmod 0640 /opt/data/config.yaml
