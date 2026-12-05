@@ -28,8 +28,17 @@ Validate every result against the role schema before a state transition. Provide
 run/work-item/attempt identity, status, changed files, tests, blockers, deviations, findings, and
 candidate/base SHAs remain durable controller evidence.
 
-Workers may additionally emit `external_skill_recommendations` entries containing
-`provider_id`, `skill_id`, `level`, and `reason`. The controller keeps only the first
-non-optional provider+skill recommendation in durable run state and removes duplicates from later
-attempt results. This field is advisory expertise discovery only and cannot authorize installation,
-Git operations, lifecycle transitions, or scope changes.
+Coding agents and completion verifiers may emit `required_dependencies` when a mandatory
+non-specialist dependency is unavailable. Each entry contains `dependency_kind`
+(`executable`, `service`, `tool`, or `data`), canonical machine-facing `dependency_id`, and
+semantic `reason`. Schema validation owns structure; the model owns the contextual determination
+that the dependency is mandatory and unavailable. The controller uses only kind+ID as stable
+identity and never parses blocker/test prose to discover dependencies.
+
+Workers may separately emit `external_skill_recommendations` entries containing `provider_id`,
+`skill_id`, `level`, and `reason`. The controller keeps only the first non-optional
+provider+skill recommendation in durable run state and removes duplicates from later attempt
+results. A `required` external specialist on an incomplete coding/completion result supplies the
+existing closed dependency identity for `WAITING_FOR_DEPENDENCY`; recommended/optional entries
+remain advisory only. Neither dependency representation authorizes installation, Git operations,
+scope changes, or fabricated completion.
