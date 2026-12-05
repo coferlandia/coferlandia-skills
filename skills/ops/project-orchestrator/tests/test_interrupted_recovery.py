@@ -385,7 +385,7 @@ class InterruptedRecoveryTests(unittest.TestCase):
             encoding="utf-8",
         )
         store = self.store(repo, base, state_name="COMPLETION_VERIFYING")
-        self.reserve_interrupted(
+        interrupted_attempt = self.reserve_interrupted(
             store,
             role="completion-verifier",
             resume_state="COMPLETION_VERIFYING",
@@ -401,6 +401,13 @@ class InterruptedRecoveryTests(unittest.TestCase):
             roles.append(role)
             if role == "completion-verifier":
                 self.assertNotIn("completion-verifier", _state.get("sessions", {}))
+                prompt = _args[1]
+                self.assertIn(
+                    "Controller execution evidence (authoritative, read-only): ",
+                    prompt,
+                )
+                self.assertIn(interrupted_attempt["operation_id"], prompt)
+                self.assertIn('"same_persisted_run": true', prompt)
                 return {
                     "role": role,
                     "status": "completed",
