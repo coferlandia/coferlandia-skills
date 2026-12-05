@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## v2.32.1 (2026-12-05)
+
+### Skills
+
+No public skill contract version changes.
+
+### Repository and protocol
+
+- Fixes Hermes worker bootstrap ownership on Compose hosts by preserving `HERMES_WORKER_UID` and `HERMES_WORKER_GID` for in-container shell expansion instead of allowing host-side Compose interpolation to consume them.
+- Adds a regression contract for the escaped bootstrap variables after AMD64 Durazno runtime acceptance exposed developer/reviewer restart loops caused by root-owned worker homes.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.32.0 to v2.32.1 for the backward-compatible Hermes Docker runtime fix.
+
+### Migration or compatibility
+
+- Consumers of the portable Hermes Docker integration should re-vendor the exact `integration:hermes` family and pin the integrated v2.32.1 source revision before repeating runtime acceptance.
+- No public skill contract changes are required.
+
 ## v2.32.0 (2026-12-04)
 
 ### Skills
