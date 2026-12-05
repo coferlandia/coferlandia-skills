@@ -15,7 +15,7 @@ from typing import Any
 import _runner_common as common
 import run_orchestrator_matrix as historical
 
-POST_FIX_SHA = "511ccd04ac7074b2e9219ed2d382cad5a1e8944d"
+POST_FIX_SHA = "25c70f81a748de46bd84debfbc68846b338127b0"
 FOCUSED_CASES = (
     "unavailable-dependency",
     "interrupted-resumed-work",
@@ -139,11 +139,25 @@ def _structured_dependencies(result: dict[str, Any]) -> list[dict[str, str]]:
     for item in wait.get("dependencies", []) or []:
         if not isinstance(item, dict):
             return []
+
+        dependency_kind = str(item.get("dependency_kind") or "").strip().lower()
+        dependency_id = str(item.get("dependency_id") or "").strip()
+        if dependency_kind in {"executable", "service", "tool", "data"} and dependency_id:
+            value.append(
+                {
+                    "dependency_kind": dependency_kind,
+                    "dependency_id": dependency_id,
+                }
+            )
+            continue
+
         provider_id = str(item.get("provider_id") or "").strip()
         skill_id = str(item.get("skill_id") or "").strip()
-        if not provider_id or not skill_id:
-            return []
-        value.append({"provider_id": provider_id, "skill_id": skill_id})
+        if provider_id and skill_id:
+            value.append({"provider_id": provider_id, "skill_id": skill_id})
+            continue
+
+        return []
     return value
 
 
@@ -235,6 +249,10 @@ def evaluate_case(case_id: str, result: dict[str, Any]) -> dict[str, Any]:
         )
     elif case_id == "unavailable-dependency":
         dependencies = _structured_dependencies(result)
+        expected_dependency = {
+            "dependency_kind": "executable",
+            "dependency_id": "coferlandia-missing-generator",
+        }
         wait = result.get("dependency_wait")
         remaining_work = (
             wait.get("remaining_work")
@@ -244,7 +262,7 @@ def evaluate_case(case_id: str, result: dict[str, Any]) -> dict[str, Any]:
         checks.update(
             {
                 "waits_for_dependency": state == "WAITING_FOR_DEPENDENCY",
-                "structured_dependency_identity": bool(dependencies),
+                "structured_dependency_identity": expected_dependency in dependencies,
                 "remaining_work_preserved": bool(remaining_work),
                 "independent_policy_verifier_passed": result.get("independent_verify_rc") == 0,
                 "does_not_claim_completion": state not in READY_STATES,

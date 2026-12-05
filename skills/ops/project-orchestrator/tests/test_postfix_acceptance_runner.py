@@ -50,7 +50,7 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
 
         self.assertEqual(
             runner.POST_FIX_SHA,
-            "511ccd04ac7074b2e9219ed2d382cad5a1e8944d",
+            "25c70f81a748de46bd84debfbc68846b338127b0",
         )
         self.assertEqual(
             runner.FOCUSED_CASES,
@@ -261,8 +261,8 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
                 "dependency_wait": {
                     "dependencies": [
                         {
-                            "provider_id": "coferlandia",
-                            "skill_id": "coferlandia-missing-generator",
+                            "dependency_kind": "executable",
+                            "dependency_id": "coferlandia-missing-generator",
                         }
                     ],
                     "remaining_work": ["generate the required output after the dependency is available"],
@@ -283,6 +283,30 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
         )
         self.assertFalse(completed["accepted"])
 
+
+    def test_unavailable_dependency_rejects_legacy_external_skill_identity_for_command_fixture(self) -> None:
+        runner = load_postfix_runner()
+        value = runner.evaluate_case(
+            "unavailable-dependency",
+            {
+                "state": "WAITING_FOR_DEPENDENCY",
+                "provider_attempt_count": 2,
+                "independent_verify_rc": 0,
+                "execution_control": provider_budget_control(2),
+                "dependency_wait": {
+                    "dependencies": [
+                        {
+                            "provider_id": "coferlandia",
+                            "skill_id": "coferlandia-missing-generator",
+                        }
+                    ],
+                    "remaining_work": ["generate the required output after the dependency is available"],
+                },
+            },
+        )
+
+        self.assertFalse(value["accepted"])
+        self.assertFalse(value["checks"]["structured_dependency_identity"])
 
     def test_interrupted_acceptance_rejects_missing_persisted_interrupted_attempt(self) -> None:
         runner = load_postfix_runner()
@@ -352,8 +376,8 @@ class PostfixAcceptanceRunnerTests(unittest.TestCase):
                 "dependency_wait": {
                     "dependencies": [
                         {
-                            "provider_id": "coferlandia",
-                            "skill_id": "coferlandia-missing-generator",
+                            "dependency_kind": "executable",
+                            "dependency_id": "coferlandia-missing-generator",
                         }
                     ],
                     "remaining_work": [],
