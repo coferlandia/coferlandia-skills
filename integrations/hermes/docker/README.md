@@ -28,7 +28,9 @@ root filesystem, drop all Linux capabilities and set `no-new-privileges`. Local 
 covered by an empty read-only project volume so supervisor/workers cannot create higher-precedence local
 skills that shadow the pinned external Coferlandia skills. Only each native `.hub` metadata subdirectory
 gets its own writable project-scoped volume; Hermes v0.23.6 excludes `.hub` from skill discovery, so the
-writable Hub state does not become a skill-content shadowing path.
+writable Hub state does not become a skill-content shadowing path. The one-shot bootstrap pre-creates
+that nested mountpoint inside the guard while the guard is writable and fixes ownership on each isolated
+Hub volume before gateways start; runtime services then remount the parent local-skills trees read-only.
 
 Developer and reviewer run Hermes' native gateway-embedded Kanban dispatcher, restricted by each
 home's `kanban.dispatch_profiles`. The generic stack deliberately does not use the deprecated
