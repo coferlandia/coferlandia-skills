@@ -175,8 +175,14 @@ class VendorManifestTests(unittest.TestCase):
             root = Path(tmp) / "source"
             docker = root / "integrations" / "hermes" / "docker"
             (docker / "tests").mkdir(parents=True)
+            (docker / "peer" / "reviewer").mkdir(parents=True)
+            (docker / "peer" / "profiles_run_elsewhere").mkdir(parents=True)
             (docker / "compose.yml").write_text("services: {}\n", encoding="utf-8")
             (docker / "runner.py").write_text("print('ok')\n", encoding="utf-8")
+            (docker / "peer" / "reviewer" / "SOUL.md").write_text("remote reviewer\n", encoding="utf-8")
+            (docker / "peer" / "profiles_run_elsewhere" / "reviewer.json").write_text(
+                '{"plugin":"coferlandia-docker-peer"}\n', encoding="utf-8"
+            )
             (docker / ".env.local").write_text("SECRET=x\n", encoding="utf-8")
             (docker / "tests" / "test_runner.py").write_text("tests only\n", encoding="utf-8")
             manifest = module.build_manifest(root, release_version="3.1.0", source_revision="a" * 40)
@@ -185,6 +191,8 @@ class VendorManifestTests(unittest.TestCase):
                 [entry["consumer_path"] for entry in hermes],
                 [
                     ".agents/integrations/hermes/docker/compose.yml",
+                    ".agents/integrations/hermes/docker/peer/profiles_run_elsewhere/reviewer.json",
+                    ".agents/integrations/hermes/docker/peer/reviewer/SOUL.md",
                     ".agents/integrations/hermes/docker/runner.py",
                 ],
             )

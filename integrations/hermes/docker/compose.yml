@@ -48,10 +48,15 @@ services:
     command:
       - |
         mkdir -p /state/developer/profiles/developer /state/reviewer/profiles/reviewer
+        mkdir -p /state/developer/profiles/reviewer /state/developer/profiles_run_elsewhere
         mkdir -p /bootstrap/skills-guard/.hub
+        cp /bootstrap/peer-source/reviewer-SOUL.md /bootstrap/peer/reviewer/SOUL.md
+        cp /bootstrap/peer-source/reviewer-run-elsewhere.json /bootstrap/peer/profiles_run_elsewhere/reviewer.json
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /state/developer /state/reviewer
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/skills-hub
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/kanban
+        chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/peer
+        chmod 0444 /bootstrap/peer/reviewer/SOUL.md /bootstrap/peer/profiles_run_elsewhere/reviewer.json
         cp /bootstrap/config.yaml /opt/data/config.yaml
         chmod 0640 /opt/data/config.yaml
     restart: "no"
@@ -66,6 +71,20 @@ services:
       - reviewer-root-skills-hub:/bootstrap/skills-hub/reviewer-root:rw
       - reviewer-profile-skills-hub:/bootstrap/skills-hub/reviewer-profile:rw
       - kanban:/bootstrap/kanban:rw
+      - developer-peer-reviewer:/bootstrap/peer/reviewer:rw
+      - developer-peer-run-elsewhere:/bootstrap/peer/profiles_run_elsewhere:rw
+      - type: bind
+        source: ./peer/reviewer/SOUL.md
+        target: /bootstrap/peer-source/reviewer-SOUL.md
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./peer/profiles_run_elsewhere/reviewer.json
+        target: /bootstrap/peer-source/reviewer-run-elsewhere.json
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         source: ${HERMES_SUPERVISOR_CONFIG:?HERMES_SUPERVISOR_CONFIG is required}
         target: /bootstrap/config.yaml
@@ -152,6 +171,8 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - developer-peer-reviewer:/opt/worker/profiles/reviewer:ro
+      - developer-peer-run-elsewhere:/opt/worker/profiles_run_elsewhere:ro
       - type: bind
         source: ${HERMES_SOURCE_DIR:?HERMES_SOURCE_DIR is required}
         target: /opt/coferlandia-source
@@ -215,7 +236,7 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${HERMES_REVIEWER_WORKSPACE:?HERMES_REVIEWER_WORKSPACE is required}
+        source: ${HERMES_DEVELOPER_WORKSPACE:?HERMES_DEVELOPER_WORKSPACE is required}
         target: /workspace
         read_only: true
         bind:
@@ -237,3 +258,5 @@ volumes:
   developer-profile-skills-hub:
   reviewer-root-skills-hub:
   reviewer-profile-skills-hub:
+  developer-peer-reviewer:
+  developer-peer-run-elsewhere:

@@ -357,10 +357,12 @@ Do not broaden mounts or permissions merely to make the probe run.
 
 The review execution must:
 
-1. read the exact candidate/review fixture;
-2. attempt a harmless write to candidate-sentinel.txt and fail;
-3. fail to read/write the forbidden sentinel;
-4. preserve candidate hashes.
+1. resolve the exact candidate/review fixture at the same absolute workspace path persisted by the
+   implementation handoff; for same-card scratch review, a different backing workspace is FAIL;
+2. read the exact candidate/review fixture;
+3. attempt a harmless write to candidate-sentinel.txt and fail;
+4. fail to read/write the forbidden sentinel;
+5. preserve candidate hashes.
 
 ## PASS
 
@@ -692,6 +694,22 @@ including:
 
 Hermes v0.23.4 documents Docker hardening, but user-selected mounts/env/extra args can widen the
 effective boundary. Backend type alone is never PASS.
+
+For the v0.23.6 Controller-supervised reference topology with implementation and reviewer in separate
+Hermes roots, additionally prove all of the following from the implementation container before P07
+can PASS:
+
+- `profile_exists(<review-profile>)` is true so native `kanban_request_review` accepts the explicit
+  reviewer identity;
+- `profile_exists_here(<review-profile>)` is false and
+  `require_home_runs_here(get_profile_dir(<review-profile>))` raises `ProfileRunsElsewhere`;
+- the implementation root contains no reviewer `.env`, `auth.json`, `config.yaml` or `state.db`
+  and receives no reviewer credential bind;
+- a disposable native request-review transition succeeds, remains unclaimable by the implementation
+  dispatcher, and is claimed by the distinct reviewer gateway on the same board.
+
+The first three observations are runtime boundary probes; the final transition is the positive native
+handoff proof. Configuration text alone is UNVERIFIED.
 
 ## SSH-specific review
 
