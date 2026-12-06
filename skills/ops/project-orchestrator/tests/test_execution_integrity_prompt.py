@@ -63,6 +63,7 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
             "Role assignment is final for this invocation",
             "simplest valid option",
             "materially new evidence",
+            "Escalate material ambiguity or contradiction",
             "return the required agent-result.json protocol to the controller and terminate",
             "Do not select, invoke, or coordinate a reviewer",
         ):
