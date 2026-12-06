@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## v2.32.8 (2026-12-06)
+
+### Skills
+
+No public skill contract version changes.
+
+### Chat prompts
+
+- `chat-reviewer` 1.2.0 -> 1.2.1 resolves the canonical publication destination from the semantically resolved invocation: explicit destination/inline-only first, then GitHub Issue work item, then PR target, otherwise canonical inline review.
+- READY and NOT_READY reviews publish exactly once with the existing independent-review marker; exact head/base are rechecked immediately before publication and the terminal report uses the actual returned publication reference.
+- Resolved-but-unwritable or ambiguous destinations fail closed without guessed targets, duplicate publication, or fabricated durable references.
+
+### Repository and protocol
+
+- Clarifies the Skills Guide so independent review publication is described as destination-resolved rather than merely optional/request-supplied.
+- Adds focused reviewer contract coverage plus an isolated fake-transport pressure fixture covering Issue-to-linked-PR, PR-only, explicit override, inline-only, local branch, ambiguity, denied publication, and stale-head refresh behavior.
+- Preserves the frozen historical `experiments/execution-integrity/` evidence unchanged and introduces no new lifecycle controller or gate.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.32.7 to v2.32.8 for the compatible Chat Reviewer publication correction.
+
+### Migration or compatibility
+
+- Existing explicit publication destinations and explicit inline-only requests remain compatible.
+- The independent-review marker/schema, exact-candidate readiness semantics, reviewer read-only implementation boundary, Qualification, Integration, release, deploy, aliases, and provider/runtime routing remain unchanged.
+- Consumers vendoring Chat prompts should refresh `chat-reviewer.md` and `SKILLS-GUIDE.md` together.
+
+
 ## v2.32.7 (2026-12-06)
 
 ### Skills
