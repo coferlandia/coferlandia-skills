@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.18"
+  version: "2.19"
   category: ops
   status: active
-  tested: "2026-12-05 - controller execution-evidence projection, generic structured dependency waits, atomic provider-attempt reservation, interrupted recovery, objective progress checkpoints, bounded execution, and existing orchestration regression suite covered by repository CI."
+  tested: "2026-12-05 - role-scoped worker prompts, coding/fix convergence and termination, execution-evidence projection, dependency waits, recovery, bounded execution, and existing orchestration regression suite covered by repository CI."
 ---
 
 ## Context

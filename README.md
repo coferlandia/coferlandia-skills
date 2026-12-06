@@ -181,7 +181,12 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.32.5 — 2026-12-05**
+**v2.32.6 — 2026-12-05**
+
+| Changed skill | Version | Main change |
+|---|---:|---|
+| software-development | 4.15 | Makes explicit worker assignment, low-impact decision convergence, and Controller-supervised result termination unambiguous while preserving Human-supervised and preassigned native handoff transport. |
+| project-orchestrator | 2.19 | Projects only role-relevant worker context and removes reviewer-only audit/coordination guidance from coding/fix execution prompts while preserving shared evidence and controller authority. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

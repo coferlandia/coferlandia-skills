@@ -1,5 +1,13 @@
 # Changelog — software-development
 
+## 4.15 — 2026-12-05
+
+### Changed
+
+- Treats an explicit development-role assignment as final for the invocation unless repository reality materially contradicts the work contract, avoiding redundant role selection by bounded workers.
+- Makes reversible low-impact decisions converge on the simplest valid contract-consistent option and reopens them only for materially new evidence.
+- Makes Controller-supervised coding/fix agents return validated results to the controller and terminate without choosing or coordinating review, while preserving explicitly preassigned native runtime handoff transport and Human-supervised reviewer handoff.
+
 ## 4.14 — 2026-12-02
 
 ### Changed

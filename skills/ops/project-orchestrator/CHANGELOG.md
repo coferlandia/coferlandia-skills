@@ -1,5 +1,13 @@
 # Changelog — project-orchestrator
 
+## 2.19 — 2026-12-05
+
+### Changed
+
+- Projects reviewer-only candidate/audit context only to `code-reviewer` and supplied findings only to `fix-agent`, keeping coding workers on their bounded execution responsibility.
+- Gives coding/fix workers an explicit convergence and terminal-return contract: choose simple reversible contract-consistent decisions, reconsider only on materially new evidence, return the existing result protocol, and terminate without coordinating review.
+- Preserves shared execution integrity, contract coverage, responsibility-placement guidance, dependency reporting, exact reviewer identity binding, deterministic budgets, and existing lifecycle authority.
+
 ## 2.18 — 2026-12-05
 
 ### Added

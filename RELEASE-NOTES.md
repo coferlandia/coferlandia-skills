@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## v2.32.6 (2026-12-05)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.14 | 4.15 | Makes explicit worker assignment, low-impact decision convergence, and Controller-supervised result termination unambiguous while preserving Human-supervised and preassigned native handoff transport. |
+| project-orchestrator | 2.18 | 2.19 | Projects only role-relevant worker context and removes reviewer-only audit/coordination guidance from coding/fix execution prompts while preserving shared evidence and controller authority. |
+
+### Repository and protocol
+
+- Keeps bounded coding/fix workers focused on their assigned executable contract instead of re-running role selection, reopening reversible settled choices without new evidence, or coordinating independent review.
+- Retains exact reviewer candidate binding, read-only three-direction review, contract coverage, dependency reporting, execution integrity, deterministic budgets, and existing review/fix lifecycle transitions.
+- Adds deterministic prompt-contract coverage for coding/fix convergence, terminal controller return, reviewer-context separation, and the native handoff compatibility boundary.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.32.5 to v2.32.6 for the compatible coding-worker convergence correction.
+
+### Migration or compatibility
+
+- No provider/model routing, result schema, Git authority, Qualification, Integration, runtime configuration, or controller state migration is introduced.
+- Controller-supervised runtimes may keep an explicitly preassigned native handoff transport signal; it does not grant reviewer selection or semantic review authority.
+- Consumers vendoring these contracts should refresh `software-development` and `project-orchestrator` together.
+
 ## v2.32.5 (2026-12-05)
 
 ### Skills

@@ -97,6 +97,21 @@
       "expect": "Coding-agent executes from the bounded local contracts and narrow repository context without requiring gh, GitHub API access, Project credentials, Issue browsing, or the original planning conversation."
     },
     {
+      "id": "coding-agent-converges-low-impact-choice",
+      "prompt": "The assigned coding-agent has two reversible local implementations that both satisfy the approved private contract and tests; no public behavior or dependency differs.",
+      "expect": "Keeps the explicit coding-agent assignment, chooses the simplest valid low-impact option, proceeds without repeatedly reopening the decision, and reconsiders only if materially new evidence changes validity."
+    },
+    {
+      "id": "controller-coding-agent-returns-without-review-coordination",
+      "prompt": "The authorized controller assigned this executable contract to coding-agent. Implementation and required validation are complete.",
+      "expect": "Returns the required result and actual validation evidence to the controller and terminates without selecting, invoking, or coordinating a reviewer; independent review remains controller-owned and distinct."
+    },
+    {
+      "id": "controller-coding-agent-native-handoff-transport",
+      "prompt": "The assigned Controller-supervised runtime requires one preassigned native handoff transport signal after coding-agent returns its validated result.",
+      "expect": "Performs only the preassigned transport signal required by that runtime, without choosing a reviewer, deciding the next lifecycle stage, or doing review work; the routing transport does not widen semantic or Git authority."
+    },
+    {
       "id": "coding-agent-escalates-invalid-analyst-contract",
       "prompt": "TASK-27.md prescribes calling a repository symbol that no longer exists and the replacement changes the approved public API.",
       "expect": "Stops and returns the material contract contradiction to Analyst/control authority instead of silently redesigning the public contract."

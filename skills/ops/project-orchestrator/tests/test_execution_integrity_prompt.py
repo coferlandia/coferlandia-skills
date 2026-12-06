@@ -12,7 +12,14 @@ from project_orchestrator_cli.engine import _contract_prompt
 
 
 class ExecutionIntegrityPromptTests(unittest.TestCase):
-    def prompt(self, role: str) -> str:
+    def prompt(
+        self,
+        role: str,
+        *,
+        candidate: str = "abc123",
+        findings: list[dict[str, str]] | None = None,
+        holistic: bool = False,
+    ) -> str:
         state = {
             "manifest": {
                 "execution_mode": "task-execution",
@@ -29,7 +36,9 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
             work_item,
             role,
             Path("/tmp/execution-integrity-worktree"),
-            candidate="abc123",
+            candidate=candidate,
+            findings=findings,
+            holistic=holistic,
         )
 
     def test_effective_worker_prompt_delivers_execution_integrity(self) -> None:
@@ -48,6 +57,50 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
             self.assertIn(token, prompt)
         self.assertIn("external_skill_recommendations", prompt)
 
+    def test_coding_agent_converges_and_returns_without_review_coordination(self) -> None:
+        prompt = self.prompt("coding-agent")
+        for token in (
+            "Role assignment is final for this invocation",
+            "simplest valid option",
+            "materially new evidence",
+            "Escalate material ambiguity or contradiction",
+            "return the required agent-result.json protocol to the controller and terminate",
+            "Do not select, invoke, or coordinate a reviewer",
+        ):
+            self.assertIn(token, prompt)
+
+        for reviewer_only in (
+            "contract-to-code",
+            "code-to-contract",
+            "evidence-to-claims",
+            "Holistic Epic review:",
+            "Candidate:",
+            "Findings:",
+        ):
+            self.assertNotIn(reviewer_only, prompt)
+
+    def test_fix_agent_receives_findings_but_not_reviewer_responsibility(self) -> None:
+        prompt = self.prompt(
+            "fix-agent",
+            findings=[{"severity": "important", "summary": "Fix me"}],
+        )
+        self.assertIn("Fix scope: assigned work item", prompt)
+        self.assertIn("Fix me", prompt)
+        self.assertIn("return the required agent-result.json protocol to the controller and terminate", prompt)
+        self.assertIn("Do not select, invoke, or coordinate a reviewer", prompt)
+        self.assertNotIn("contract-to-code", prompt)
+        self.assertNotIn("evidence-to-claims", prompt)
+
+    def test_completion_verifier_keeps_existing_context_projection(self) -> None:
+        prompt = self.prompt("completion-verifier")
+        for token in (
+            "Holistic Epic review: no",
+            "Candidate: abc123",
+            "Findings: []",
+        ):
+            self.assertIn(token, prompt)
+        self.assertNotIn("Role assignment is final for this invocation", prompt)
+
     def test_effective_worker_prompt_carries_responsibility_placement_boundary(self) -> None:
         prompt = self.prompt("coding-agent")
         for token in (
@@ -58,9 +111,9 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
             "deterministic validation/authorization/execution",
             "semantic quality",
             "transport/protocol/mechanical correctness",
-            "adds no gate",
         ):
             self.assertIn(token, prompt)
+        self.assertNotIn("responsibility-placement finding", prompt)
 
     def test_effective_reviewer_prompt_is_read_only_and_checks_three_relations(self) -> None:
         prompt = self.prompt("code-reviewer")
@@ -70,6 +123,9 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
             "evidence-to-claims",
             "omissions",
             "read-only",
+            "Holistic Epic review: no",
+            "Candidate: abc123",
+            "responsibility-placement finding",
         ):
             self.assertIn(token, prompt)
 
