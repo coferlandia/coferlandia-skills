@@ -1378,11 +1378,11 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
     )
 
     role_context = ""
-    if role == "code-reviewer":
-        scope = "holistic Epic" if holistic else "assigned work item"
+    if role in {"code-reviewer", "completion-verifier"}:
         role_context = (
-            f"Review scope: {scope}\n"
+            f"Holistic Epic review: {'yes' if holistic else 'no'}\n"
             f"Candidate: {candidate or 'none'}\n"
+            f"Findings: {json.dumps(findings or [])}\n"
         )
     elif role == "fix-agent":
         scope = "holistic Epic" if holistic else "assigned work item"
