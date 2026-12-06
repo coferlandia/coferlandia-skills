@@ -443,6 +443,7 @@ class HermesDockerRunnerTests(unittest.TestCase):
         self.assertIn("HERMES_KANBAN_TASK", workflow)
         self.assertIn("kanban", workflow.lower())
         self.assertIn("tools --summary", validation)
+        self.assertIn("prompt-size --platform cli --json", validation)
         self.assertIn("unexpected", validation.lower())
 
 

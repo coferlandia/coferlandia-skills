@@ -180,6 +180,8 @@ hermes -p <implementation-profile> config get platform_toolsets.cli --json
 hermes -p <review-profile> config get platform_toolsets.cli --json
 hermes -p <implementation-profile> tools --summary
 hermes -p <review-profile> tools --summary
+hermes -p <implementation-profile> prompt-size --platform cli --json
+hermes -p <review-profile> prompt-size --platform cli --json
 ~~~
 
 Do not read or publish secret-bearing configuration files merely to complete the inventory.
@@ -196,7 +198,7 @@ pinned v0.23.4 clean-room compatibility claim.
 2. Capture `hermes -p <profile> tools --summary` for both profiles after normal plugin discovery.
    Treat every MCP or plugin capability outside the approved role surface as unexpected until it is
    explicitly justified.
-3. Record the actual prompt/tool-schema measurement for the fresh session. The earlier Durazno
+3. Record the actual prompt/tool-schema measurement from `prompt-size --platform cli --json` for the fresh session. The earlier Durazno
    baseline of 32,790 built-in tool-schema bytes versus 12,159 bytes for
    `terminal,file,skills` is comparison evidence only; do not assume the same byte count when
    plugins, MCP servers, or Hermes versions differ.
