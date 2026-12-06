@@ -46,7 +46,7 @@ result = {'protocol_version':'1.0','role':role,'status':'approved' if role == 'c
 readme = pathlib.Path('README.md')
 if role == 'coding-agent':
     readme.write_text(readme.read_text() + 'coding:' + re.search(r'Assigned work item: ([^ ]+)', prompt).group(1) + '\\n')
-if role == 'code-reviewer' and 'Holistic Epic review: no' in prompt and pathlib.Path('.request-one-fix').exists() and not pathlib.Path('.fix-applied').exists():
+if role == 'code-reviewer' and 'Review scope: assigned work item' in prompt and pathlib.Path('.request-one-fix').exists() and not pathlib.Path('.fix-applied').exists():
     result['status'] = 'changes-required'; result['findings'] = [{'severity':'medium','reason':'fixture requests one additive fix'}]
 if role == 'fix-agent':
     readme.write_text(readme.read_text() + 'review-fix\\n'); pathlib.Path('.fix-applied').write_text('yes')
