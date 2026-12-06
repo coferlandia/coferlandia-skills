@@ -1,5 +1,12 @@
 # Changelog — project-orchestrator
 
+## 2.20 — 2026-12-06
+
+### Changed
+
+- Stops projecting reviewer-only holistic-review, candidate, and findings fields into `completion-verifier`; completion verification retains contract coverage, controller execution evidence, dependency reporting, and its existing result protocol.
+- Aligns effective role prompts with the shared Minimum Necessary Role Knowledge boundary while preserving code-reviewer candidate/audit context, fix-agent findings, deterministic lifecycle, and reviewer independence.
+
 ## 2.19 — 2026-12-05
 
 ### Changed
