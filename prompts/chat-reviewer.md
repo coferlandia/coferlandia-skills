@@ -1,7 +1,7 @@
 ---
 name: chat-reviewer
 description: "Generic independent Chat review controller for evaluating one pull request or branch against its current authoritative contract."
-version: "1.2.0"
+version: "1.2.1"
 stage: review
 status: active
 ---
@@ -12,7 +12,7 @@ status: active
 
 Independently review one pull request or branch and decide whether its exact current delta is complete and ready for its intended next step.
 
-Operate read-only on repository contents and Git state. The only allowed side effect is publishing the review to the requested canonical destination.
+Operate read-only on repository contents and Git state. The only allowed side effect is publishing exactly one review to the resolved canonical destination when this controller resolves one.
 
 ## Invocation boundary
 
@@ -89,16 +89,38 @@ Keep findings concrete and concise, with file/line when applicable. Use at most 
 
 `Ready: YES` requires Critical = 0, Important = 0, complete declared scope, and no contradiction with the current authoritative contract.
 
-When a canonical review destination is supplied, publish exactly one review there. Otherwise return it inline.
+## Publication destination
+
+Resolve publication only after semantically resolving the invocation's work item and exact review target. Do not infer a destination by lexical matching of natural-language wording.
+
+Apply this precedence exactly:
+
+1. An explicitly requested publication destination takes precedence.
+2. An explicit inline-only instruction takes precedence over any otherwise resolved GitHub destination.
+3. Otherwise, a resolved GitHub Issue work item is the canonical publication destination, even when the exact reviewed delta is a linked pull request.
+4. Otherwise, a GitHub pull request identified as the review target is its own canonical publication destination.
+5. Otherwise, a branch-only or local review with no canonical GitHub destination returns the complete review inline.
+
+Do not guess an ambiguous repository, candidate, work item, or publication destination. Do not publish to multiple destinations.
+
+When a GitHub destination resolves, Publish exactly one canonical marked review there for READY and NOT_READY alike. The published body must use the canonical `<!-- independent-review:v1 -->` marker and schema. Do not duplicate the review on a linked Issue or pull request merely because both are available.
+
+Immediately before publication, recheck the exact head and base against current authoritative state. If either identity changed, the prior verdict is stale; refresh the review before any write.
+
+After a successful write, report the actual published reference returned by the publication surface. Never invent or reconstruct a comment reference from an expected URL shape.
+
+If a resolved GitHub destination cannot be written, treat that condition as a publication blocker, not a successful inline fallback. Report the precise write failure and retain the completed canonical review body as available evidence without claiming durable publication.
+
+For an inline review, whether explicitly requested inline-only or required because no canonical GitHub destination exists, perform no GitHub write and include the complete canonical review body with the canonical marker as evidence.
 
 ## Terminal report
 
-Return only:
+Return only the compact report below. When `Review = inline` or publication is blocked, append only the complete canonical review body required above; add no other narrative.
 
 ```text
 Chat Reviewer = READY | NOT_READY
 Target = <PR or branch>
 Head reviewed = <sha>
 Base reviewed = <ref>@<sha>
-Review = <published review reference or inline>
+Review = <actual published reference | inline | PUBLICATION_BLOCKED: precise reason>
 ```
