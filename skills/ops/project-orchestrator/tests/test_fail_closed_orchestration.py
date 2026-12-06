@@ -465,7 +465,7 @@ readme = pathlib.Path('README.md')
 if role == 'coding-agent':
     readme.write_text(readme.read_text() + 'coding:DIRECT-PLAN\\n')
     result['changed_files'] = ['README.md']
-if role == 'code-reviewer' and 'Review scope: assigned work item' in prompt and not pathlib.Path('.fix-applied').exists():
+if role == 'code-reviewer' and 'Holistic Epic review: no' in prompt and not pathlib.Path('.fix-applied').exists():
     result['status'] = 'changes-required'
     result['findings'] = [{'severity': 'important', 'reason': 'fixture requests one fix'}]
 if role == 'fix-agent':
