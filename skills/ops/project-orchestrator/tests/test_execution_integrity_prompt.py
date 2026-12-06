@@ -72,7 +72,7 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
             "contract-to-code",
             "code-to-contract",
             "evidence-to-claims",
-            "Review scope:",
+            "Holistic Epic review:",
             "Candidate:",
             "Findings:",
         ):
@@ -89,6 +89,16 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
         self.assertIn("Do not select, invoke, or coordinate a reviewer", prompt)
         self.assertNotIn("contract-to-code", prompt)
         self.assertNotIn("evidence-to-claims", prompt)
+
+    def test_completion_verifier_keeps_existing_context_projection(self) -> None:
+        prompt = self.prompt("completion-verifier")
+        for token in (
+            "Holistic Epic review: no",
+            "Candidate: abc123",
+            "Findings: []",
+        ):
+            self.assertIn(token, prompt)
+        self.assertNotIn("Role assignment is final for this invocation", prompt)
 
     def test_effective_worker_prompt_carries_responsibility_placement_boundary(self) -> None:
         prompt = self.prompt("coding-agent")
@@ -112,7 +122,7 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
             "evidence-to-claims",
             "omissions",
             "read-only",
-            "Review scope: assigned work item",
+            "Holistic Epic review: no",
             "Candidate: abc123",
             "responsibility-placement finding",
         ):
