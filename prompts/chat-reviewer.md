@@ -12,7 +12,7 @@ status: active
 
 Independently review one pull request or branch and decide whether its exact current delta is complete and ready for its intended next step.
 
-Operate read-only on repository contents and Git state. The only allowed side effect is publishing exactly one review to the resolved canonical destination when this controller resolves one.
+Operate read-only on repository contents and Git state. The only allowed side effect is publishing the review exactly once to the resolved canonical destination when this controller resolves one.
 
 ## Invocation boundary
 
