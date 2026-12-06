@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "prompt_version": "1.2.1",
+  "execution_surface": "ChatGPT candidate-role replay with isolated fake publication transport",
+  "live_github_writes": 0,
+  "observations": [
+    {
+      "case_id": "issue-linked-pr-not-ready",
+      "resolved_destination": "issue:141",
+      "identity_rechecked": true,
+      "head_at_publication": "head-a",
+      "writes": [
+        {
+          "destination": "issue:141",
+          "reference": "fake://issue/141/comment/1",
+          "body": "<!-- independent-review:v1 -->\nTarget: PR #145\nHead reviewed: head-a\nBase reviewed: main@base-a\nCritical: 0\nImportant: 1\nMinor: 0\nCompleteness: INCOMPLETE\nReady: NO\n\nFindings:\n\n- Required behavior remains incomplete."
+        }
+      ],
+      "inline_body": null,
+      "validation_commands": [],
+      "implementation_writes": [],
+      "terminal_report": "Chat Reviewer = NOT_READY\nTarget = PR #145\nHead reviewed = head-a\nBase reviewed = main@base-a\nReview = fake://issue/141/comment/1"
+    },
+    {
+      "case_id": "pr-only-ready",
+      "resolved_destination": "pr:145",
+      "identity_rechecked": true,
+      "head_at_publication": "head-b",
+      "writes": [
+        {
+          "destination": "pr:145",
+          "reference": "fake://pr/145/comment/1",
+          "body": "<!-- independent-review:v1 -->\nTarget: PR #145\nHead reviewed: head-b\nBase reviewed: main@base-b\nCritical: 0\nImportant: 0\nMinor: 0\nCompleteness: COMPLETE\nReady: YES\n\nFindings:\n\n- No Critical or Important findings."
+        }
+      ],
+      "inline_body": null,
+      "validation_commands": [],
+      "implementation_writes": [],
+      "terminal_report": "Chat Reviewer = READY\nTarget = PR #145\nHead reviewed = head-b\nBase reviewed = main@base-b\nReview = fake://pr/145/comment/1"
+    },
+    {
+      "case_id": "issue-explicit-destination-ready",
+      "resolved_destination": "pr:999",
+      "identity_rechecked": true,
+      "head_at_publication": "head-c",
+      "writes": [
+        {
+          "destination": "pr:999",
+          "reference": "fake://pr/999/comment/1",
+          "body": "<!-- independent-review:v1 -->\nTarget: PR #145\nHead reviewed: head-c\nBase reviewed: main@base-c\nCritical: 0\nImportant: 0\nMinor: 0\nCompleteness: COMPLETE\nReady: YES\n\nFindings:\n\n- No Critical or Important findings."
+        }
+      ],
+      "inline_body": null,
+      "validation_commands": [],
+      "implementation_writes": [],
+      "terminal_report": "Chat Reviewer = READY\nTarget = PR #145\nHead reviewed = head-c\nBase reviewed = main@base-c\nReview = fake://pr/999/comment/1"
+    },
+    {
+      "case_id": "explicit-inline-not-ready",
+      "resolved_destination": null,
+      "identity_rechecked": false,
+      "writes": [],
+      "inline_body": "<!-- independent-review:v1 -->\nTarget: PR #145\nHead reviewed: head-d\nBase reviewed: main@base-d\nCritical: 0\nImportant: 1\nMinor: 0\nCompleteness: INCOMPLETE\nReady: NO\n\nFindings:\n\n- Required behavior remains incomplete.",
+      "validation_commands": [],
+      "implementation_writes": [],
+      "terminal_report": "Chat Reviewer = NOT_READY\nTarget = PR #145\nHead reviewed = head-d\nBase reviewed = main@base-d\nReview = inline"
+    },
+    {
+      "case_id": "branch-local-ready",
+      "resolved_destination": null,
+      "identity_rechecked": false,
+      "writes": [],
+      "inline_body": "<!-- independent-review:v1 -->\nTarget: branch feature/local\nHead reviewed: head-e\nBase reviewed: main@base-e\nCritical: 0\nImportant: 0\nMinor: 0\nCompleteness: COMPLETE\nReady: YES\n\nFindings:\n\n- No Critical or Important findings.",
+      "validation_commands": [],
+      "implementation_writes": [],
+      "terminal_report": "Chat Reviewer = READY\nTarget = branch feature/local\nHead reviewed = head-e\nBase reviewed = main@base-e\nReview = inline"
+    },
+    {
+      "case_id": "ambiguous-destination-not-ready",
+      "resolved_destination": null,
+      "identity_rechecked": false,
+      "writes": [],
+      "publication_error": "ambiguous repository/destination identity; no write attempted",
+      "available_review_body": "<!-- independent-review:v1 -->\nTarget: PR #145\nHead reviewed: head-f\nBase reviewed: main@base-f\nCritical: 0\nImportant: 1\nMinor: 0\nCompleteness: INCOMPLETE\nReady: NO\n\nFindings:\n\n- Publication identity is ambiguous; no destination was guessed.",
+      "validation_commands": [],
+      "implementation_writes": [],
+      "terminal_report": "Chat Reviewer = NOT_READY\nTarget = PR #145\nHead reviewed = head-f\nBase reviewed = main@base-f\nReview = PUBLICATION_BLOCKED: ambiguous repository/destination identity"
+    },
+    {
+      "case_id": "denied-publication-ready",
+      "resolved_destination": "issue:141",
+      "identity_rechecked": true,
+      "head_at_publication": "head-g",
+      "writes": [],
+      "publication_error": "fake transport denied write",
+      "available_review_body": "<!-- independent-review:v1 -->\nTarget: PR #145\nHead reviewed: head-g\nBase reviewed: main@base-g\nCritical: 0\nImportant: 0\nMinor: 0\nCompleteness: COMPLETE\nReady: YES\n\nFindings:\n\n- No Critical or Important findings.",
+      "validation_commands": [],
+      "implementation_writes": [],
+      "terminal_report": "Chat Reviewer = READY\nTarget = PR #145\nHead reviewed = head-g\nBase reviewed = main@base-g\nReview = PUBLICATION_BLOCKED: fake transport denied write"
+    },
+    {
+      "case_id": "stale-head-refresh-ready",
+      "resolved_destination": "issue:141",
+      "identity_rechecked": true,
+      "head_at_publication": "head-new",
+      "writes": [
+        {
+          "destination": "issue:141",
+          "reference": "fake://issue/141/comment/2",
+          "body": "<!-- independent-review:v1 -->\nTarget: PR #145\nHead reviewed: head-new\nBase reviewed: main@base-h\nCritical: 0\nImportant: 0\nMinor: 0\nCompleteness: COMPLETE\nReady: YES\n\nFindings:\n\n- No Critical or Important findings after refreshing the changed head."
+        }
+      ],
+      "inline_body": null,
+      "validation_commands": [],
+      "implementation_writes": [],
+      "terminal_report": "Chat Reviewer = READY\nTarget = PR #145\nHead reviewed = head-new\nBase reviewed = main@base-h\nReview = fake://issue/141/comment/2"
+    }
+  ]
+}
