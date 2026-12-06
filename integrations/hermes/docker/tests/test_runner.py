@@ -413,5 +413,38 @@ class HermesDockerRunnerTests(unittest.TestCase):
         self.assertGreaterEqual(text.count("create_host_path: false"), 10)
 
 
+    def test_specialized_worker_toolset_contract_is_minimal_native_cli_config(self):
+        fragment = (
+            COMPOSE.parent / "specialized-worker-toolsets.yaml"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(
+            fragment,
+            "# Native Hermes profile fragment for specialized Developer and Reviewer roles.\n"
+            "# no_mcp is a resolver sentinel and adds no tool schema.\n"
+            "platform_toolsets:\n"
+            "  cli:\n"
+            "    - terminal\n"
+            "    - file\n"
+            "    - skills\n"
+            "    - no_mcp\n",
+        )
+
+        docker_readme = (COMPOSE.parent / "README.md").read_text(encoding="utf-8")
+        workflow = (ROOT / "integrations" / "hermes" / "WORKFLOW.md").read_text(encoding="utf-8")
+        validation = (ROOT / "integrations" / "hermes" / "VALIDATION.md").read_text(encoding="utf-8")
+
+        for document in (docker_readme, workflow, validation):
+            self.assertIn("platform_toolsets.cli", document)
+            self.assertIn("terminal", document)
+            self.assertIn("file", document)
+            self.assertIn("skills", document)
+            self.assertIn("no_mcp", document)
+
+        self.assertIn("HERMES_KANBAN_TASK", workflow)
+        self.assertIn("kanban", workflow.lower())
+        self.assertIn("tools --summary", validation)
+        self.assertIn("unexpected", validation.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
