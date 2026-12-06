@@ -91,14 +91,23 @@ class ExecutionIntegrityPromptTests(unittest.TestCase):
         self.assertNotIn("contract-to-code", prompt)
         self.assertNotIn("evidence-to-claims", prompt)
 
-    def test_completion_verifier_keeps_existing_context_projection(self) -> None:
+    def test_completion_verifier_omits_review_only_context(self) -> None:
         prompt = self.prompt("completion-verifier")
-        for token in (
-            "Holistic Epic review: no",
-            "Candidate: abc123",
-            "Findings: []",
+        for reviewer_only in (
+            "Holistic Epic review:",
+            "Candidate:",
+            "Findings:",
+            "contract-to-code",
+            "code-to-contract",
+            "evidence-to-claims",
         ):
-            self.assertIn(token, prompt)
+            self.assertNotIn(reviewer_only, prompt)
+        for required in (
+            "Contract coverage:",
+            "For coding/completion only:",
+            "Return the required agent-result.json protocol as the final JSON object.",
+        ):
+            self.assertIn(required, prompt)
         self.assertNotIn("Role assignment is final for this invocation", prompt)
 
     def test_effective_worker_prompt_carries_responsibility_placement_boundary(self) -> None:

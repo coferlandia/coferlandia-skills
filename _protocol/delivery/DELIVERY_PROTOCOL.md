@@ -74,6 +74,20 @@ Development uses one explicit execution mode:
   controller does not need to reproduce Project Orchestrator state, worktree, provider, materialization,
   or recovery internals.
 
+### Minimum Necessary Role Knowledge
+
+An explicitly assigned SDLC role receives the minimum **sufficient** contract, context, capabilities,
+and evidence needed to fulfill its own responsibility. Shared safety, scope, evidence, and repository
+constraints remain available wherever they are necessary; minimization never means hiding information
+that can materially affect correctness.
+
+An operational worker returns its own complete, incomplete, blocked, or interrupted result and does
+not select or coordinate unrelated lifecycle stages. The caller or authorized controller owns lifecycle
+sequencing and next-stage routing, except where a Human-supervised role contract or an explicitly
+preassigned native transport requires a specific handoff transport; that transport does not transfer
+lifecycle authority. Prompt minimization is not a security boundary: tools, credentials, workspaces,
+and Git authority remain constrained deterministically by the active runtime and repository policy.
+
 The shared SDLC contract separates these capability boundaries:
 
 - **plan or scope approval** — authorizes only the bounded implementation decision;

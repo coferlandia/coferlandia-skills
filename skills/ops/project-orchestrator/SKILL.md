@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.19"
+  version: "2.20"
   category: ops
   status: active
-  tested: "2026-12-05 - role-scoped worker prompts, coding/fix convergence and termination, execution-evidence projection, dependency waits, recovery, bounded execution, and existing orchestration regression suite covered by repository CI."
+  tested: "2026-12-06 - minimum-necessary role projection, coding/fix convergence, completion-verifier separation, execution-evidence projection, dependency waits, recovery, bounded execution, and existing orchestration regression suite covered by repository CI."
 ---
 
 ## Context
@@ -36,6 +36,11 @@ execution context; workers retain contextual interpretation and judgment. Closed
 remain deterministic, while unrestricted semantics must not be approximated by accumulating
 lexical heuristics. This guidance changes no controller identity, retry, result-schema, Git, or
 lifecycle authority.
+
+Role-specific prompt projection follows the shared Minimum Necessary Role Knowledge boundary:
+completion verification receives its authoritative requirement/execution context, code review receives
+the exact candidate and review context, and fix execution receives the supplied findings needed for the
+authorized correction. Unrelated lifecycle/reviewer context is not projected into another semantic role.
 
 ### Bounded execution and operational state
 

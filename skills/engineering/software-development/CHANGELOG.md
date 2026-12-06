@@ -1,5 +1,12 @@
 # Changelog — software-development
 
+## 4.16 — 2026-12-06
+
+### Changed
+
+- Makes Developer and Debugger termination execution-mode-aware: Human-supervised work keeps the independent-review handoff, while Controller-supervised work returns validated result/evidence to the authorized controller and terminates without coordinating later lifecycle stages.
+- Aligns general implementation roles with the shared Minimum Necessary Role Knowledge boundary without changing TDD, scope approval, review independence, Git authority, or material-escalation rules.
+
 ## 4.15 — 2026-12-05
 
 ### Changed

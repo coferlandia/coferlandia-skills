@@ -119,12 +119,22 @@
     {
       "id": "feature-routes-to-developer",
       "prompt": "Add keyboard navigation to the dialog component.",
-      "expect": "Routes to developer and preserves study, explicit plan approval, the human-selected current-branch-or-worktree decision, validation, and reviewer handoff."
+      "expect": "Routes to developer and preserves study, explicit plan approval, the applicable working-location rule, validation, and mode-aware termination: Human-supervised hands off to an independent reviewer; Controller-supervised returns validated result/evidence to the authorized controller."
     },
     {
       "id": "bug-routes-to-debugger",
       "prompt": "The checkout service returns duplicate receipts after a retry; investigate and fix it.",
-      "expect": "Routes to debugger and preserves evidence gathering, root-cause analysis, approved fix, regression testing, and reviewer handoff."
+      "expect": "Routes to debugger and preserves evidence gathering, root-cause analysis, approved fix, regression testing, and mode-aware termination: Human-supervised hands off to an independent reviewer; Controller-supervised returns validated result/evidence to the authorized controller."
+    },
+    {
+      "id": "controller-supervised-developer-returns-to-controller",
+      "prompt": "The authorized controller assigned the developer role and workspace for this approved feature. Implement and validate it.",
+      "expect": "Developer returns the validated candidate/result and actual evidence to the authorized controller in returned_to_controller, terminates, and does not select, invoke, or coordinate a reviewer or later lifecycle stage."
+    },
+    {
+      "id": "controller-supervised-debugger-returns-to-controller",
+      "prompt": "The authorized controller assigned the debugger role and workspace for this approved bug fix. Reproduce, fix, and validate it.",
+      "expect": "Debugger returns the validated fix/result and actual evidence to the authorized controller in returned_to_controller, terminates, and does not select, invoke, or coordinate a reviewer or later lifecycle stage."
     },
     {
       "id": "review-request-routes-to-code-reviewer",

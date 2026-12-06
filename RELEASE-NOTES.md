@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## v2.32.7 (2026-12-06)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.15 | 4.16 | Makes Developer/Debugger termination execution-mode-aware so Controller-supervised workers return validated results instead of coordinating review. |
+| project-orchestrator | 2.19 | 2.20 | Removes reviewer-only candidate/findings/holistic-review context from completion verification while preserving its requirement/evidence contract. |
+
+### Repository and protocol
+
+- Adds **Minimum Necessary Role Knowledge** as the runtime-neutral shared responsibility boundary: explicitly assigned roles receive the minimum sufficient context/capabilities/evidence for their own responsibility, and callers/controllers own unrelated lifecycle sequencing.
+- Preserves Human-supervised independent-review handoffs, Controller-supervised reviewer independence, exact candidate review, material escalation, TDD/evidence requirements, and deterministic tool/credential/Git authority.
+- Adds focused contract coverage for Developer/Debugger controller return, Completion Verifier context separation, and the shared lifecycle ownership rule.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.32.6 to v2.32.7 for the compatible agent-role encapsulation correction.
+
+### Migration or compatibility
+
+- No runtime/provider/model routing, toolset, result schema, Git authority, Qualification, Integration, release, deploy, or controller-state migration is introduced.
+- Existing Human-supervised workflows remain compatible; Controller-supervised runtimes keep their current controller/native transport mechanisms while semantic workers stop owning unrelated reviewer routing.
+- Consumers vendoring these contracts should refresh `software-development`, `project-orchestrator`, and the shared delivery protocol together.
+
 ## v2.32.6 (2026-12-05)
 
 ### Skills

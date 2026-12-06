@@ -11,10 +11,10 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.15"
+  version: "4.16"
   category: engineering
   status: active
-  tested: "2026-12-05 - explicit worker-role convergence, controller-return termination, execution integrity, and reviewer separation covered by repository contract tests."
+  tested: "2026-12-06 - mode-aware Developer/Debugger termination, worker-role convergence, execution integrity, and reviewer separation covered by repository contract tests."
 ---
 
 ## Context
@@ -341,7 +341,7 @@ Use `developer` for a feature, functional improvement, new implementation, or ap
 1. Study the issue, architecture, code, tests, conventions, and documentation without modifying files.
 2. Prepare one concise plan covering scope, Test Impact/validation, risks, documentation, and the required human-supervised working-location choice; obtain control-authority approval.
 3. Execute one implementation loop. Use `superpowers:test-driven-development` when available; otherwise follow RED-GREEN-REFACTOR and disclose the fallback. Batch related corrections.
-4. Freeze the completed candidate/diff, run required validation, update in-scope traceability, and hand off once to a distinct reviewer in `awaiting_review`.
+4. Freeze the completed candidate/diff, run required validation, and update in-scope traceability. In Human-supervised mode, hand off once to a distinct reviewer in `awaiting_review`. In Controller-supervised mode, return the validated candidate/result and actual evidence to the authorized controller in `returned_to_controller`, then terminate without selecting, invoking, or coordinating a reviewer or later lifecycle stage.
 5. Re-plan/re-approve only for a material deviation from the approved contract.
 
 ## Role: debugger
@@ -352,7 +352,7 @@ Use `debugger` for bugs, regressions, failing tests, exceptions, data inconsiste
 2. Use `superpowers:systematic-debugging` when available; otherwise reproduce/pinpoint root cause before proposing a fix.
 3. Obtain approval for the smallest root-cause correction, regression coverage, Test Impact, and working location.
 4. Execute one loop: RED/reproduction -> minimal fix -> focused validation -> inspect evidence -> batch in-scope corrections.
-5. Freeze the satisfied bug candidate, run required validation, update traceability, and hand off once to a distinct reviewer. Escalate only material contract changes.
+5. Freeze the satisfied bug candidate, run required validation, and update traceability. In Human-supervised mode, hand off once to a distinct reviewer in `awaiting_review`. In Controller-supervised mode, return the validated fix/result and actual evidence to the authorized controller in `returned_to_controller`, then terminate without selecting, invoking, or coordinating a reviewer or later lifecycle stage. Escalate only material contract changes.
 
 ## Role: coding-agent
 

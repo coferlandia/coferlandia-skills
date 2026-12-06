@@ -181,6 +181,19 @@ class DeliveryContractTests(unittest.TestCase):
         self.assertIn("Controller implementation: Project Orchestrator | <authorized controller identifier> | none", manager)
         self.assertIn("controllers consume the shared SDLC contracts", readme)
 
+    def test_minimum_necessary_role_knowledge_keeps_lifecycle_with_the_caller(self):
+        protocol = (Path(__file__).parent / "DELIVERY_PROTOCOL.md").read_text(encoding="utf-8")
+
+        for phrase in (
+            "Minimum Necessary Role Knowledge",
+            "minimum **sufficient** contract, context, capabilities",
+            "returns its own complete, incomplete, blocked, or interrupted result",
+            "caller or authorized controller owns lifecycle",
+            "transport does not transfer",
+            "Prompt minimization is not a security boundary",
+        ):
+            self.assertIn(phrase, protocol)
+
     def test_synthetic_external_controller_fails_closed_without_explicit_capabilities(self):
         protocol = (Path(__file__).parent / "DELIVERY_PROTOCOL.md").read_text(encoding="utf-8")
         skill = (ROOT / "skills" / "engineering" / "software-development" / "SKILL.md").read_text(encoding="utf-8")
