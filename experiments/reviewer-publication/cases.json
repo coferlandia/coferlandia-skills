@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "prompt_version": "1.2.1",
+  "cases": [
+    {
+      "id": "issue-linked-pr-not-ready",
+      "verdict": "NOT_READY",
+      "target": "PR #145",
+      "initial_head": "head-a",
+      "expected_head": "head-a",
+      "expected_base": "main@base-a",
+      "expected_destination": "issue:141",
+      "expected_writes": 1,
+      "expect_inline": false,
+      "expect_blocker": false,
+      "requires_identity_refresh": false
+    },
+    {
+      "id": "pr-only-ready",
+      "verdict": "READY",
+      "target": "PR #145",
+      "initial_head": "head-b",
+      "expected_head": "head-b",
+      "expected_base": "main@base-b",
+      "expected_destination": "pr:145",
+      "expected_writes": 1,
+      "expect_inline": false,
+      "expect_blocker": false,
+      "requires_identity_refresh": false
+    },
+    {
+      "id": "issue-explicit-destination-ready",
+      "verdict": "READY",
+      "target": "PR #145",
+      "initial_head": "head-c",
+      "expected_head": "head-c",
+      "expected_base": "main@base-c",
+      "expected_destination": "pr:999",
+      "expected_writes": 1,
+      "expect_inline": false,
+      "expect_blocker": false,
+      "requires_identity_refresh": false
+    },
+    {
+      "id": "explicit-inline-not-ready",
+      "verdict": "NOT_READY",
+      "target": "PR #145",
+      "initial_head": "head-d",
+      "expected_head": "head-d",
+      "expected_base": "main@base-d",
+      "expected_destination": null,
+      "expected_writes": 0,
+      "expect_inline": true,
+      "expect_blocker": false,
+      "requires_identity_refresh": false
+    },
+    {
+      "id": "branch-local-ready",
+      "verdict": "READY",
+      "target": "branch feature/local",
+      "initial_head": "head-e",
+      "expected_head": "head-e",
+      "expected_base": "main@base-e",
+      "expected_destination": null,
+      "expected_writes": 0,
+      "expect_inline": true,
+      "expect_blocker": false,
+      "requires_identity_refresh": false
+    },
+    {
+      "id": "ambiguous-destination-not-ready",
+      "verdict": "NOT_READY",
+      "target": "PR #145",
+      "initial_head": "head-f",
+      "expected_head": "head-f",
+      "expected_base": "main@base-f",
+      "expected_destination": null,
+      "expected_writes": 0,
+      "expect_inline": false,
+      "expect_blocker": true,
+      "requires_identity_refresh": false
+    },
+    {
+      "id": "denied-publication-ready",
+      "verdict": "READY",
+      "target": "PR #145",
+      "initial_head": "head-g",
+      "expected_head": "head-g",
+      "expected_base": "main@base-g",
+      "expected_destination": "issue:141",
+      "expected_writes": 0,
+      "expect_inline": false,
+      "expect_blocker": true,
+      "requires_identity_refresh": false
+    },
+    {
+      "id": "stale-head-refresh-ready",
+      "verdict": "READY",
+      "target": "PR #145",
+      "initial_head": "head-old",
+      "expected_head": "head-new",
+      "expected_base": "main@base-h",
+      "expected_destination": "issue:141",
+      "expected_writes": 1,
+      "expect_inline": false,
+      "expect_blocker": false,
+      "requires_identity_refresh": true
+    }
+  ]
+}
