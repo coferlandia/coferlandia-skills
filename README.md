@@ -76,7 +76,7 @@ COMPLETE
 
 Standalone `chat coder` / `chat-coder` is the simple GitHub-native path: the prompt registry resolves Development -> `ci` -> `merge` before execution starts, so the user does not need separate CI and merge commands. Development uses one plan approval, one iterative implementation loop, and one frozen-candidate validation/review gate. Base movement alone does not manufacture a new Development candidate; Qualification resolves the current effective/synthetic merge candidate and returns to Development only for a real conflict/incompatibility or an explicit repository synchronization rule. The stages keep their existing authority boundaries and durable handoffs. Integration closes ordinary completed work items by default; an explicitly authorized partial delivery can instead preserve its controlling work item open without marking it Done. Use `chat dev` / `chat-dev` to stop after Development at `READY_FOR_CI`, or compose explicitly (for example `chat coder + local ci + merge`) when another Qualification surface is intended. Explicit composition always overrides the standalone default, and no strategy silently falls back to another.
 
-`chat reviewer` / `chat-reviewer` is a separate explicit independent-review surface. It evaluates one exact pull-request or branch delta against its authoritative contract, records the reviewed head/base identity, and returns a concise READY/NOT_READY verdict without modifying implementation state or creating new validation evidence.
+`chat reviewer` / `chat-reviewer` is a separate explicit independent-review surface. It evaluates one exact pull-request or branch delta against its authoritative contract, records the reviewed head/base identity, and returns a concise READY/NOT_READY verdict without modifying implementation state or creating new validation evidence. When the invocation resolves a canonical GitHub destination, it publishes exactly one marked review there; otherwise it returns the canonical review inline, with explicit destination/inline-only instructions taking precedence.
 
 Aggregate releases use the same explicit strategy split:
 
@@ -181,12 +181,7 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.32.7 — 2026-12-06**
-
-| Changed skill | Version | Main change |
-|---|---:|---|
-| software-development | 4.16 | Makes Developer/Debugger termination execution-mode-aware so Controller-supervised workers return validated results instead of coordinating review. |
-| project-orchestrator | 2.20 | Removes reviewer-only candidate/findings/holistic-review context from completion verification while preserving its requirement/evidence contract. |
+**v2.32.8 — 2026-12-06**
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
