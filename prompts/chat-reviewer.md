@@ -101,7 +101,7 @@ Apply this precedence exactly:
 4. Otherwise, a GitHub pull request identified as the review target is its own canonical publication destination.
 5. Otherwise, a branch-only or local review with no canonical GitHub destination returns the complete review inline.
 
-Do not guess an ambiguous repository, candidate, work item, or publication destination. Do not publish to multiple destinations.
+Do not guess an ambiguous repository, candidate, work item, or publication destination. Do not publish to multiple destinations. An ambiguous GitHub repository, work item, candidate, or publication destination is a publication blocker: do not fall through to another GitHub target or to the branch/local inline case. Preserve the completed canonical review body as available evidence and report the precise ambiguity with `Review = PUBLICATION_BLOCKED: <precise reason>`.
 
 When a GitHub destination resolves, Publish exactly one canonical marked review there for READY and NOT_READY alike. The published body must use the canonical `<!-- independent-review:v1 -->` marker and schema. Do not duplicate the review on a linked Issue or pull request merely because both are available.
 

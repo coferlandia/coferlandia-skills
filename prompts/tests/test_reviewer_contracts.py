@@ -84,6 +84,9 @@ class ChatReviewerContractTests(unittest.TestCase):
         self.assertIn("even when the exact reviewed delta is a linked pull request", self.text)
         self.assertIn("Do not guess", self.text)
         self.assertIn("Do not publish to multiple destinations", self.text)
+        self.assertIn("ambiguous GitHub repository, work item, candidate, or publication destination is a publication blocker", self.text)
+        self.assertIn("do not fall through to another GitHub target or to the branch/local inline case", self.text)
+        self.assertIn("Review = PUBLICATION_BLOCKED: <precise reason>", self.text)
 
     def test_reviewer_publishes_exactly_one_marked_verdict_when_destination_resolves(self):
         self.assertIn("Publish exactly one", self.text)
