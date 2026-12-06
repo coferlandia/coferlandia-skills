@@ -364,17 +364,18 @@ Activate `coding-agent` for a sufficiently detailed **Executable Work Contract**
 4. Escalate only when the contract materially contradicts repository reality, omits a required implementation decision, or is unsafe/impossible; never silently redesign scope.
 5. Use `superpowers:test-driven-development` when available; otherwise follow RED-GREEN-REFACTOR and disclose the fallback.
 6. Execute one bounded implementation loop, keeping acceptance criteria as evidence rather than phases; batch related corrections.
-7. Freeze the completed candidate/diff, run required terminal validation, and update only in-scope traceability. In Human-supervised mode, hand off once to a distinct reviewer under the active workflow. In Controller-supervised mode, return the required result and actual validation evidence to the authorized controller and terminate; the controller owns reviewer selection/dispatch and later lifecycle coordination. The reviewer remains distinct from the implementation agent.
+7. Freeze the completed candidate/diff, run required terminal validation, and update only in-scope traceability. In Human-supervised mode, hand off once to a distinct reviewer under the active workflow. In Controller-supervised mode, return the required result and actual validation evidence to the authorized controller and terminate; the controller owns reviewer selection/dispatch and later lifecycle coordination. When an assigned native runtime explicitly requires a preassigned handoff transport signal, perform only that transport action as part of returning the result; it does not authorize reviewer selection, lifecycle decisions, or review work. The reviewer remains distinct from the implementation agent.
 
-The coding agent must not create a replacement plan, duplicate planning/approval, review its own implementation, select/invoke/coordinate a reviewer in Controller-supervised mode, commit, push, merge, alter unrelated code, or claim final delivery while review/integration is pending. A Controller-supervised coding agent needs no `gh`, GitHub credentials, Project access, Issue browsing, reviewer identity, later-stage lifecycle context, or original planning conversation beyond its assigned execution context and contract.
+The coding agent must not create a replacement plan, duplicate planning/approval, review its own implementation, choose a reviewer or decide later lifecycle stages in Controller-supervised mode, commit, push, merge, alter unrelated code, or claim final delivery while review/integration is pending. A Controller-supervised coding agent needs no `gh`, GitHub credentials, Project access, Issue browsing, reviewer-selection context, later-stage lifecycle context, or original planning conversation beyond its assigned execution context and contract; a preassigned native handoff transport may carry only the routing identity required by that runtime.
 
 ## Role: fix-agent
 
 Use `fix-agent` for in-scope corrections from independent review. It follows the coding-agent
 execution restrictions, uses exactly the assigned implementation worktree/branch, tests its fixes,
 and returns evidence. In Controller-supervised mode it returns the corrected result to the authorized
-controller and terminates; it does not coordinate another review cycle. It never commits/amends/pushes/
-merges/rebases or changes worktree. Escalate scope-changing findings.
+controller and terminates; it does not choose or coordinate another review cycle, except for any
+explicitly preassigned native handoff transport signal allowed by the coding-agent rule. It never
+commits, amends, pushes, merges, rebases, or changes worktree. Escalate scope-changing findings.
 
 ## Role: code-reviewer
 
