@@ -172,7 +172,49 @@ hermes -p <dispatcher-profile> config get kanban.max_in_progress --json
 hermes -p <dispatcher-profile> config get kanban.max_in_progress_per_profile --json
 ~~~
 
+For Hermes v0.23.6 specialized Developer/Reviewer profiles, also record the declarative and effective
+tool surface:
+
+~~~bash
+hermes -p <implementation-profile> config get platform_toolsets.cli --json
+hermes -p <review-profile> config get platform_toolsets.cli --json
+hermes -p <implementation-profile> tools --summary
+hermes -p <review-profile> tools --summary
+~~~
+
 Do not read or publish secret-bearing configuration files merely to complete the inventory.
+
+## Specialized worker tool-surface gate — Hermes v0.23.6
+
+This gate applies when the v0.23.6 Docker candidate or another v0.23.6 consumer adopts the minimal
+specialized-worker contract. It is additional runtime evidence and does not rewrite the separately
+pinned v0.23.4 clean-room compatibility claim.
+
+1. Start from fresh Developer and Reviewer sessions whose profile configuration resolves
+   `platform_toolsets.cli` to `terminal`, `file`, `skills`, and the zero-schema `no_mcp`
+   sentinel.
+2. Capture `hermes -p <profile> tools --summary` for both profiles after normal plugin discovery.
+   Treat every MCP or plugin capability outside the approved role surface as unexpected until it is
+   explicitly justified.
+3. Record the actual prompt/tool-schema measurement for the fresh session. The earlier Durazno
+   baseline of 32,790 built-in tool-schema bytes versus 12,159 bytes for
+   `terminal,file,skills` is comparison evidence only; do not assume the same byte count when
+   plugins, MCP servers, or Hermes versions differ.
+4. Dispatch one bounded disposable Development card without manually enabling `kanban` in the
+   Developer profile. Require the worker to use a native lifecycle operation and then
+   `kanban_request_review(..., reviewer=<review-profile>)`.
+5. Require the distinct Reviewer gateway/profile to claim that same card and complete its native
+   review lifecycle while preserving the exact-candidate read-only boundary.
+6. Re-check the Supervisor/Orchestrator effective tool surface and prove this change did not narrow
+   or widen it.
+
+PASS requires the specialized profiles to expose only the approved role capabilities plus the
+dispatcher-owned native Kanban lifecycle, no unexpected MCP/plugin capability, a successful
+Developer-to-Reviewer handoff, and unchanged workspace/credential/approval boundaries. A runtime
+timeout or an uninspected dynamic addition is UNVERIFIED, not PASS.
+
+Record latency before/after as observation only. There is no latency threshold and no speedup claim
+in this contract.
 
 # P01 — Pinned provenance and effective discovery
 

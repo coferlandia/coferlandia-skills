@@ -161,6 +161,38 @@ plan. Do not infer isolation from profile creation.
 
 Do not copy Coferlandia controller text into profile descriptions or `SOUL.md`.
 
+### Specialized worker tool surface (Hermes v0.23.6)
+
+Developer and Reviewer profiles use the same conservative native capability baseline. Merge
+[`docker/specialized-worker-toolsets.yaml`](./docker/specialized-worker-toolsets.yaml) into each
+specialized profile's `config.yaml`, or set the equivalent value through Hermes:
+
+```bash
+hermes -p <implementation-profile> config set platform_toolsets.cli '["terminal","file","skills","no_mcp"]'
+hermes -p <review-profile> config set platform_toolsets.cli '["terminal","file","skills","no_mcp"]'
+```
+
+The capability toolsets are exactly `terminal`, `file`, and `skills`. `no_mcp` is Hermes'
+native resolver sentinel; it contributes no tool schema and prevents a non-empty platform selection
+from automatically inheriting every enabled MCP server. Do not apply this restriction to the
+Supervisor/Orchestrator profile.
+
+Hermes v0.23.6 uses the `cli` platform key for both ordinary CLI sessions and dispatcher-owned
+Kanban workers. Its dispatcher resolves the assigned profile through
+`_get_platform_tools(config, "cli")` and pins that selection into the worker; Gateway Kanban
+admission likewise binds the worker policy to `platform="cli"`. A second `gateway` toolset row is
+therefore neither required nor desired.
+
+Dispatcher-owned workers identified by `HERMES_KANBAN_TASK` receive the native `kanban` lifecycle
+toolset additively even when `platform_toolsets.cli` is explicit. Do not persist `kanban` in the
+specialized profile baseline merely to make Development-to-Review handoff work.
+
+Plugin-provided toolsets can still change the effective surface independently of the built-in list.
+Before acceptance, inspect a fresh profile's effective toolsets and fail closed on any unexpected
+MCP/plugin capability. If a real role operation proves that another native toolset is required, add
+only that specific toolset and record the evidence; do not revert to `all`, `*`, or a broad
+platform composite.
+
 Dispatcher-spawned task workers receive the task-scoped Kanban lifecycle tools automatically. An
 interactive supervisor/orchestrator profile that needs board-routing tools may explicitly enable the
 Kanban toolset for its execution platform:

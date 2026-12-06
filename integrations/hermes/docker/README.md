@@ -73,6 +73,19 @@ should keep `skills.project_discovery: false` and `skills.write_approval: true`;
 skills guard is the filesystem boundary, while those settings prevent additional dynamic discovery
 and make Hermes-managed skill writes fail closed pending approval.
 
+For Hermes v0.23.6 Controller-supervised consumers, both
+`HERMES_DEVELOPER_PROFILE_CONFIG` and `HERMES_REVIEWER_PROFILE_CONFIG` must merge the native
+[`specialized-worker-toolsets.yaml`](./specialized-worker-toolsets.yaml) fragment. Its
+`platform_toolsets.cli` value enables only `terminal`, `file`, and `skills`; `no_mcp` adds
+no schema and suppresses implicit MCP-server inheritance. The Supervisor config is intentionally
+unchanged. Do not add `kanban` to the persisted specialized list: dispatcher-owned workers marked
+with `HERMES_KANBAN_TASK` receive Hermes' native lifecycle toolset automatically.
+
+Because plugin-provided toolsets may still alter the effective surface, declarative equality is not
+runtime acceptance. Inspect `hermes -p <profile> tools --summary` on fresh Developer/Reviewer
+profiles and follow the tool-surface gate in `../VALIDATION.md`; any unexpected dynamic capability
+blocks acceptance until explicitly justified or removed.
+
 The generic layer does not select a model. A consumer config may point Hermes at any compatible
 provider. For a model server running natively on Docker Desktop, Hermes v0.23.6 documents
 `http://host.docker.internal:<port>/v1`; Ollama normally uses port `11434`. Linux hosts must make the
