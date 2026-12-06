@@ -1376,6 +1376,46 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
         if role in {"coding-agent", "completion-verifier"}
         else ""
     )
+
+    role_context = ""
+    if role == "code-reviewer":
+        scope = "holistic Epic" if holistic else "assigned work item"
+        role_context = (
+            f"Review scope: {scope}\n"
+            f"Candidate: {candidate or 'none'}\n"
+        )
+    elif role == "fix-agent":
+        scope = "holistic Epic" if holistic else "assigned work item"
+        role_context = (
+            f"Fix scope: {scope}\n"
+            f"Findings: {json.dumps(findings or [])}\n"
+        )
+
+    worker_convergence_guidance = (
+        "Role assignment is final for this invocation; execute the assigned coding/fix responsibility without re-running "
+        "generic role routing or reconstructing upstream planning. When a technical decision is reversible, low-impact, "
+        "and consistent with the approved work contract, choose the simplest valid option and proceed. Reopen a settled "
+        "decision only when materially new evidence changes its validity. Escalate material ambiguity or contradiction "
+        "that affects correctness, scope, architecture, public/shared contracts, safety, dependencies, or another reserved "
+        "decision. After the assigned work and required validation are complete, return the required agent-result.json "
+        "protocol to the controller and terminate. Do not select, invoke, or coordinate a reviewer or another lifecycle stage. "
+        if role in {"coding-agent", "fix-agent"}
+        else ""
+    )
+
+    reviewer_guidance = (
+        "Reviewers remain read-only and audit contract-to-code, code-to-contract, and evidence-to-claims, including omissions. "
+        "When reviewing, any responsibility-placement finding must name the concrete misplacement, risk, and simpler boundary. "
+        if role == "code-reviewer"
+        else ""
+    )
+
+    holistic_guidance = (
+        "For holistic review/fix, reconcile shared/cross-task requirements plus authorized not-applicable dispositions. "
+        if holistic and role in {"code-reviewer", "fix-agent"}
+        else ""
+    )
+
     return (
         f"You are the {role} in project-orchestrator v2.\n"
         f"Use exactly this worktree: {worktree}\n"
@@ -1384,10 +1424,8 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
         f"Epic contract: {manifest.get('epic', {}).get('path') or 'none'}\n"
         f"Assigned work item: {work_item['id']} — {work_item.get('title', '')}\n"
         f"Work contract: {work_item.get('path')}\n"
-        f"Holistic Epic review: {'yes' if holistic else 'no'}\n"
-        f"Candidate: {candidate or 'none'}\n"
-        f"Findings: {json.dumps(findings or [])}\n"
-        f"Contract coverage: {coverage_text}\n"
+        + role_context
+        + f"Contract coverage: {coverage_text}\n"
         + execution_evidence_text
         + "Read the complete assigned contract and only the bounded repository/dependency context needed to execute/verify it. "
         "Execution integrity: finish every authorized and feasible obligation before reporting completion. An interruption, "
@@ -1396,23 +1434,23 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
         "the blocker, remaining work, and next action already authorized by the contract, and never claim "
         "evidence not actually produced. When the role may change implementation, correct in-scope defects and applicable failure "
         "paths without duplicate approval; escalate reserved scope, architecture, public/shared contract, compatibility, destructive, "
-        "or dependency decisions. Reviewers remain read-only and audit contract-to-code, code-to-contract, and evidence-to-claims, "
-        "including omissions. When Contract coverage is non-empty, verify requirement evidence against the actual candidate rather than trusting references, "
-        "and for holistic review reconcile shared/cross-task requirements plus authorized not-applicable dispositions. "
-        "Use risk-proportionate correctness: no placeholders, weakened tests, or skipped applicable failure paths. "
+        "or dependency decisions. "
+        + worker_convergence_guidance
+        + reviewer_guidance
+        + "When Contract coverage is non-empty, verify requirement evidence against the actual worktree/candidate rather than trusting references. "
+        + holistic_guidance
+        + "Use risk-proportionate correctness: no placeholders, weakened tests, or skipped applicable failure paths. "
         "Responsibility placement: keep formally decidable identity/state/authorization/budgets/structural validation/execution/objective evidence "
         "deterministic and bind semantic outputs to verified execution context; delegate open-ended semantic interpretation and judgment to the model "
         "instead of growing keyword/regex/linguistic-exception heuristics. Closed formal contracts such as finite enums/schemas/exact matching remain "
         "valid; a structured semantic proposal followed by deterministic validation/authorization/execution is also valid; evaluate semantic quality "
-        "separately from transport/protocol/mechanical correctness. When reviewing, any "
-        "responsibility-placement finding must name the concrete misplacement, risk, and simpler boundary; this criterion adds no gate. "
+        "separately from transport/protocol/mechanical correctness. This criterion adds no gate. "
         "Do not browse GitHub or redesign the contract. "
         + generic_dependency_guidance
         + "If a relevant external specialist is unavailable, report it in external_skill_recommendations with provider_id, "
         "skill_id, level, and reason; optional capabilities remain silent. The controller deduplicates recommendations across "
         "the run. Return the required agent-result.json protocol as the final JSON object."
     )
-
 
 def deterministic_checks(repo: Path, worktree: Path, config: dict[str, Any], base: str) -> dict[str, Any]:
     validation = config.get("validation", {})
