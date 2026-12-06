@@ -11,10 +11,10 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.14"
+  version: "4.15"
   category: engineering
   status: active
-  tested: "2026-12-02 - Runtime-neutral control-authority modes, fail-closed external-controller boundaries, execution integrity, and reviewer invariants covered by repository contract tests."
+  tested: "2026-12-05 - explicit worker-role convergence, controller-return termination, execution integrity, and reviewer separation covered by repository contract tests."
 ---
 
 ## Context
@@ -31,7 +31,9 @@ Follow the canonical `_protocol/delivery/DELIVERY_PROTOCOL.md#immutable-developm
 ## Role Routing
 
 Select exactly one role before changing production files. Retouch Mode is checked first.
-Otherwise, a request can name a role; if it does not, apply this order:
+An explicit role assignment is final for that invocation unless it materially contradicts the work
+contract or repository reality; do not re-run generic role selection merely because another role
+exists later in the lifecycle. Otherwise, if the request does not name a role, apply this order:
 
 | Request signal | Role |
 |---|---|
@@ -329,7 +331,7 @@ The assigned work contract is the source of authorized scope. Read it completely
 
 An interruption, unavailable dependency, unmet acceptance criterion, unresolved blocker, material deviation, or applicable required check that was not run or did not pass is incomplete work, not completion evidence. Optional checks and checks the contract explicitly declares not applicable do not become blockers. Never report a check, fix, or behavior as verified unless the evidence was actually produced; when work cannot continue, report the concrete blocker, remaining work, and next action already authorized by the contract.
 
-Correct in-scope defects and applicable failure paths inside the current implementation loop without another approval. Escalate only reserved decisions that materially change scope, architecture, public/shared contracts, compatibility, destructive behavior, dependencies, or another control-authority decision. Match effort to risk, use the simplest sufficient correctness evidence, and never substitute placeholders, weaken tests, or skip applicable failure paths to manufacture readiness.
+Correct in-scope defects and applicable failure paths inside the current implementation loop without another approval. Escalate only reserved decisions that materially change scope, architecture, public/shared contracts, compatibility, destructive behavior, dependencies, or another control-authority decision. For reversible, low-impact technical decisions that remain consistent with the approved work contract, choose the simplest valid option and proceed; reopen a settled decision only when materially new evidence changes its validity. Match effort to risk, use the simplest sufficient correctness evidence, and never substitute placeholders, weaken tests, or skip applicable failure paths to manufacture readiness.
 
 For agentic responsibility placement, apply **Deterministic Control & Semantic Delegation** (canonical owner: `the-architect`): keep formally decidable identity/state/authorization/budgets/structural validation/execution/objective evidence deterministic and bind semantic outputs to verified execution context; delegate open-ended intent/meaning/ambiguity/omissions/relevance/domain judgment to models instead of keyword/regex/linguistic-exception emulation; keep closed enums/schemas/exact matching/regexes valid for genuinely closed formal contracts; allow semantic proposal + deterministic validation/authorization/execution hybrids; evaluate semantic quality separately from transport/mechanical correctness; apply only when relevant, add no gate or speculative rewrite, and require findings to name the concrete misplacement, risk, and simpler boundary.
 ## Role: developer
@@ -362,16 +364,17 @@ Activate `coding-agent` for a sufficiently detailed **Executable Work Contract**
 4. Escalate only when the contract materially contradicts repository reality, omits a required implementation decision, or is unsafe/impossible; never silently redesign scope.
 5. Use `superpowers:test-driven-development` when available; otherwise follow RED-GREEN-REFACTOR and disclose the fallback.
 6. Execute one bounded implementation loop, keeping acceptance criteria as evidence rather than phases; batch related corrections.
-7. Freeze the completed candidate/diff, run required terminal validation, update only in-scope traceability, and hand off once to a distinct reviewer. In Controller-supervised mode, emit protocol output and leave Git/review coordination only to explicitly authorized controller capabilities; the reviewer remains distinct from the implementation agent.
+7. Freeze the completed candidate/diff, run required terminal validation, and update only in-scope traceability. In Human-supervised mode, hand off once to a distinct reviewer under the active workflow. In Controller-supervised mode, return the required result and actual validation evidence to the authorized controller and terminate; the controller owns reviewer selection/dispatch and later lifecycle coordination. The reviewer remains distinct from the implementation agent.
 
-The coding agent must not create a replacement plan, duplicate planning/approval, review its own implementation, commit, push, merge, alter unrelated code, or claim final delivery while review/integration is pending. A Controller-supervised coding agent needs no `gh`, GitHub credentials, Project access, Issue browsing, or original planning conversation beyond its assigned execution context and contract.
+The coding agent must not create a replacement plan, duplicate planning/approval, review its own implementation, select/invoke/coordinate a reviewer in Controller-supervised mode, commit, push, merge, alter unrelated code, or claim final delivery while review/integration is pending. A Controller-supervised coding agent needs no `gh`, GitHub credentials, Project access, Issue browsing, reviewer identity, later-stage lifecycle context, or original planning conversation beyond its assigned execution context and contract.
 
 ## Role: fix-agent
 
 Use `fix-agent` for in-scope corrections from independent review. It follows the coding-agent
 execution restrictions, uses exactly the assigned implementation worktree/branch, tests its fixes,
-and returns evidence. It never commits/amends/pushes/merges/rebases or changes worktree. Escalate
-scope-changing findings.
+and returns evidence. In Controller-supervised mode it returns the corrected result to the authorized
+controller and terminates; it does not coordinate another review cycle. It never commits/amends/pushes/
+merges/rebases or changes worktree. Escalate scope-changing findings.
 
 ## Role: code-reviewer
 
@@ -403,7 +406,7 @@ A Controller-supervised reviewer never mutates the implementation workspace whil
 Work contract executed: {plan/task/reference}
 Repository: {absolute repository path}
 Implementation agent: {identifier}
-Review agent: {identifier | unassigned}
+Review coordination: {human-supervised reviewer identifier/unassigned | controller-owned}
 Control authority: {direct human supervisor | authorized controller identifier}
 Base commit: {SHA}
 Worktree path: {absolute path | not a Git repository}
@@ -418,7 +421,7 @@ Deviations from contract: {none | list}
 Remaining issues: {none | list}
 Working-tree status: {status}
 Implementation completion time: {ISO 8601 timestamp}
-Process state: awaiting_review
+Process state: {awaiting_review | returned_to_controller}
 Git authorization: none
 Suggested commit message: `{repository-conformant message | not applicable}`
 ```
