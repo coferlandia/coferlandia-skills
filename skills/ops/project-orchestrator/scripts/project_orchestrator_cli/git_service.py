@@ -112,6 +112,12 @@ class GitService:
         untracked = self.run("ls-files", "--others", "--exclude-standard", cwd=cwd).splitlines()
         return sorted({path for path in [*tracked, *untracked] if path})
 
+    def changed_paths_from(self, base: str, cwd: Path) -> list[str]:
+        """Return tracked and untracked paths changed from an exact baseline commit."""
+        tracked = self.run("diff", "--name-only", "--no-renames", base, cwd=cwd).splitlines()
+        untracked = self.run("ls-files", "--others", "--exclude-standard", cwd=cwd).splitlines()
+        return sorted({path for path in [*tracked, *untracked] if path})
+
     @staticmethod
     def _operational_projection(path: str) -> bool:
         normalized = path.replace("\\", "/")
@@ -121,6 +127,16 @@ class GitService:
 
     def product_change_paths(self, cwd: Path, *, include_work_items: bool = False) -> list[str]:
         paths = self.changed_paths(cwd)
+        return [path for path in paths if include_work_items or not self._operational_projection(path)]
+
+    def product_change_paths_from(
+        self,
+        base: str,
+        cwd: Path,
+        *,
+        include_work_items: bool = False,
+    ) -> list[str]:
+        paths = self.changed_paths_from(base, cwd)
         return [path for path in paths if include_work_items or not self._operational_projection(path)]
 
     def stage_paths(self, cwd: Path, paths: list[str]) -> None:
