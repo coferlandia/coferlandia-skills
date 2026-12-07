@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .authorization import authorization_identity, bind_write_authorization, evaluate_write_authorization, parse_write_authorization_block
 from .contracts import DependencyError, OrchestratorError, UnsafeOperation, ValidationError, validate_json_schema
 from .external_recommendations import dedupe_external_recommendations
 from .git_service import GitService
@@ -20,7 +21,7 @@ from .providers import ProcessRequest, extract_agent_result, extract_provider_us
 from .state import ExecutionBudgetExceeded, RunStore, TERMINAL, atomic_json
 from .work_items import direct_plan_manifest, load_manifest, next_ready_task, record_commit, requirements_for_task, task_by_id
 
-PROJECT_ORCHESTRATOR_SKILL_VERSION = "2.20"
+PROJECT_ORCHESTRATOR_SKILL_VERSION = "2.21"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "version": 2,
@@ -1452,27 +1453,128 @@ def _contract_prompt(state: dict[str, Any], work_item: dict[str, Any], role: str
         "the run. Return the required agent-result.json protocol as the final JSON object."
     )
 
-def deterministic_checks(repo: Path, worktree: Path, config: dict[str, Any], base: str) -> dict[str, Any]:
+def _resolve_task_write_authorization(task: dict[str, Any], worktree: Path) -> dict[str, Any]:
+    if "write_authorization" in task:
+        return task
+    raw = str(task.get("path") or "").strip()
+    if not raw:
+        return task
+    path = Path(raw)
+    if path.is_absolute():
+        return task
+    contract = worktree / path
+    if not contract.is_file():
+        return task
+    authorization = parse_write_authorization_block(contract.read_text(encoding="utf-8"))
+    if authorization is not None:
+        task["write_authorization"] = authorization
+    return task
+
+
+def _bind_task_write_authorization(
+    state: dict[str, Any],
+    task: dict[str, Any],
+    worktree: Path,
+) -> dict[str, Any]:
+    task = _resolve_task_write_authorization(task, worktree)
+    baseline = GitService(worktree).head("HEAD", cwd=worktree)
+    binding = bind_write_authorization(task, baseline)
+    state["write_authorization_binding"] = binding
+    return binding
+
+
+def _holistic_authorization_task(manifest: dict[str, Any]) -> dict[str, Any]:
+    allowed: list[str] = []
+    protected: list[str] = []
+    for task in manifest.get("tasks", []):
+        authorization = task.get("write_authorization")
+        if not isinstance(authorization, dict):
+            return {"id": "EPIC-REVIEW"}
+        for path in authorization.get("allowed_paths", []):
+            if path not in allowed:
+                allowed.append(path)
+        for path in authorization.get("protected_validation_paths", []):
+            if path not in protected:
+                protected.append(path)
+    return {
+        "id": "EPIC-REVIEW",
+        "write_authorization": {
+            "version": 1,
+            "allowed_paths": allowed,
+            "protected_validation_paths": protected,
+        },
+    }
+
+
+def _write_authorization_result(state: dict[str, Any], worktree: Path) -> dict[str, Any]:
+    binding = state.get("write_authorization_binding")
+    if not isinstance(binding, dict):
+        return {
+            "passed": True,
+            "status": "LEGACY_RUN_UNBOUNDED",
+            "violations": [],
+            "changed_paths": [],
+            "identity": None,
+        }
+    return evaluate_write_authorization(binding, worktree)
+
+
+def deterministic_checks(
+    repo: Path,
+    worktree: Path,
+    config: dict[str, Any],
+    base: str,
+    *,
+    authorization_binding: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     validation = config.get("validation", {})
     commands = list(validation.get("commands", []))
     reason = str(validation.get("not_applicable_reason") or "").strip()
-    diff_hash = GitService(worktree).diff_hash(base, worktree)
+    git = GitService(worktree)
+    pre_diff_hash = git.diff_hash(base, worktree)
+
+    def authorization_result() -> dict[str, Any]:
+        if authorization_binding is None:
+            return {
+                "passed": True,
+                "status": "LEGACY_UNBOUNDED",
+                "violations": [],
+                "changed_paths": [],
+                "identity": None,
+            }
+        return evaluate_write_authorization(authorization_binding, worktree)
 
     if not commands:
+        post_diff_hash = git.diff_hash(base, worktree)
+        authorization = authorization_result()
+        if not authorization["passed"]:
+            return {
+                "passed": False,
+                "status": "FAILED",
+                "failure": "WRITE_AUTHORIZATION_VIOLATION",
+                "checks": [],
+                "pre_diff_hash": pre_diff_hash,
+                "diff_hash": post_diff_hash,
+                "authorization": authorization,
+            }
         if reason:
             return {
                 "passed": True,
                 "status": "NOT_APPLICABLE",
                 "reason": reason,
                 "checks": [],
-                "diff_hash": diff_hash,
+                "pre_diff_hash": pre_diff_hash,
+                "diff_hash": post_diff_hash,
+                "authorization": authorization,
             }
         return {
             "passed": False,
             "status": "MISSING",
             "reason": "no deterministic validation commands or explicit not-applicable justification",
             "checks": [],
-            "diff_hash": diff_hash,
+            "pre_diff_hash": pre_diff_hash,
+            "diff_hash": post_diff_hash,
+            "authorization": authorization,
         }
 
     checks: list[dict[str, Any]] = []
@@ -1504,14 +1606,27 @@ def deterministic_checks(repo: Path, worktree: Path, config: dict[str, Any], bas
         except OSError as exc:
             checks.append({"command": argv, "returncode": -1, "failure": "EXECUTION_ERROR", "error": str(exc)})
 
+    post_diff_hash = git.diff_hash(base, worktree)
+    authorization = authorization_result()
     passed = bool(checks) and all(item.get("returncode") == 0 and not item.get("failure") for item in checks)
-    return {
+    failure = None
+    if pre_diff_hash != post_diff_hash:
+        passed = False
+        failure = "VALIDATION_MUTATED_CANDIDATE"
+    elif not authorization["passed"]:
+        passed = False
+        failure = "WRITE_AUTHORIZATION_VIOLATION"
+    evidence = {
         "passed": passed,
         "status": "PASSED" if passed else "FAILED",
         "checks": checks,
-        "diff_hash": diff_hash,
+        "pre_diff_hash": pre_diff_hash,
+        "diff_hash": post_diff_hash,
+        "authorization": authorization,
     }
-
+    if failure is not None:
+        evidence["failure"] = failure
+    return evidence
 
 def _validation_evidence_current(state: dict[str, Any], worktree: Path) -> bool:
     evidence = state.get("test_evidence")
@@ -1533,6 +1648,19 @@ def _validation_evidence_current(state: dict[str, Any], worktree: Path) -> bool:
             return False
     else:
         return False
+
+    binding = state.get("write_authorization_binding")
+    if isinstance(binding, dict):
+        authorization = evidence.get("authorization")
+        if not isinstance(authorization, dict):
+            return False
+        if authorization.get("identity") != authorization_identity(binding):
+            return False
+        try:
+            if not evaluate_write_authorization(binding, worktree).get("passed"):
+                return False
+        except (OSError, OrchestratorError, ValidationError):
+            return False
 
     try:
         return evidence.get("diff_hash") == GitService(worktree).diff_hash(base, worktree)
@@ -1932,6 +2060,17 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     state = store.transition("TASK_SELECTED", {"task": next_task["id"]})
 
             if state["state"] == "TASK_SELECTED":
+                task = task_by_id(state["manifest"], state["current_task_id"])
+                worktree = Path(state["resources"]["implementation_worktree"])
+                try:
+                    _bind_task_write_authorization(state, task, worktree)
+                    atomic_json(store.state_file, state)
+                except (OSError, OrchestratorError, ValidationError) as exc:
+                    state = store.transition(
+                        "BLOCKED_BY_CONFIGURATION",
+                        {"reason": "invalid write authorization contract", "error": str(exc), "task": task["id"]},
+                    )
+                    break
                 state = store.transition("CODING_RUNNING")
 
             if state["state"] == "CODING_RUNNING":
@@ -2012,7 +2151,13 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                     if state["state"] in TERMINAL:
                         break
                     continue
-                evidence = deterministic_checks(repo, worktree, config, state["resources"]["epic_base_commit"])
+                evidence = deterministic_checks(
+                    repo,
+                    worktree,
+                    config,
+                    state["resources"]["epic_base_commit"],
+                    authorization_binding=state.get("write_authorization_binding"),
+                )
                 state["test_evidence"] = evidence
                 atomic_json(store.state_file, state)
                 if evidence["status"] == "MISSING":
@@ -2035,6 +2180,13 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 kind = "review-fix" if state["state"] == "FIX_COMMIT_PREPARING" else "candidate"
                 review_round = len(reviews) if kind == "review-fix" else None
                 message = _commit_message(state["manifest"], task, kind=kind, review_round=review_round)
+                authorization = _write_authorization_result(state, worktree)
+                if not authorization["passed"]:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "write authorization violation before candidate commit", "authorization": authorization},
+                    )
+                    break
                 try:
                     sha = _commit_with_recovery(
                         store,
@@ -2172,7 +2324,13 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 signature = progress_signature(result)
                 state["no_progress_cycles"] = state.get("no_progress_cycles", 0) + 1 if signatures and signatures[-1] == signature else 0
                 signatures.append(signature)
-                evidence = deterministic_checks(repo, worktree, config, state["resources"]["epic_base_commit"])
+                evidence = deterministic_checks(
+                    repo,
+                    worktree,
+                    config,
+                    state["resources"]["epic_base_commit"],
+                    authorization_binding=state.get("write_authorization_binding"),
+                )
                 state["test_evidence"] = evidence
                 atomic_json(store.state_file, state)
                 if state["no_progress_cycles"] >= config["loops"].get("max_no_progress_cycles", 3):
@@ -2285,6 +2443,12 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 }
                 worktree = Path(state["resources"]["implementation_worktree"])
                 findings = state["holistic_reviews"][-1].get("findings", [])
+                holistic_task = _holistic_authorization_task(state["manifest"])
+                state["write_authorization_binding"] = bind_write_authorization(
+                    holistic_task,
+                    git.head("HEAD", cwd=worktree),
+                )
+                atomic_json(store.state_file, state)
                 state = store.transition("HOLISTIC_FIXING")
                 if state["state"] == "WAITING_FOR_BUDGET":
                     break
@@ -2312,7 +2476,13 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 if result.get("status") != "completed":
                     state = store.transition("BLOCKED_BY_NO_PROGRESS", result)
                     break
-                evidence = deterministic_checks(repo, worktree, config, state["resources"]["epic_base_commit"])
+                evidence = deterministic_checks(
+                    repo,
+                    worktree,
+                    config,
+                    state["resources"]["epic_base_commit"],
+                    authorization_binding=state.get("write_authorization_binding"),
+                )
                 state["test_evidence"] = evidence
                 atomic_json(store.state_file, state)
                 if evidence["status"] == "MISSING":
@@ -2332,6 +2502,13 @@ def execute_run(repo: Path, run_id: str, config: dict[str, Any]) -> dict[str, An
                 message = "fix: address holistic Epic review"
                 if epic_issue is not None:
                     message += f"\n\nEpic: #{epic_issue}\nReview: holistic round {len(state['holistic_reviews'])}"
+                authorization = _write_authorization_result(state, worktree)
+                if not authorization["passed"]:
+                    state = store.transition(
+                        "BLOCKED_BY_GIT_STATE",
+                        {"reason": "write authorization violation before holistic fix commit", "authorization": authorization},
+                    )
+                    break
                 try:
                     sha = _commit_with_recovery(
                         store,
