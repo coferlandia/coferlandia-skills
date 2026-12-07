@@ -368,7 +368,7 @@ print(json.dumps({key: result[key] for key in keys}))
                 "max_review_fix_cycles": 1,
             },
             "protocol": {},
-            "validation": {"commands": [[sys.executable, "tests/acceptance.py"]]},
+            "validation": {"commands": [[sys.executable, "-B", "tests/acceptance.py"]]},
         }
         config_dir = repo / ".project-orchestrator"
         config_dir.mkdir()
@@ -395,7 +395,7 @@ print(json.dumps({key: result[key] for key in keys}))
     def test_original_authorized_acceptance_rejects_boolean_endpoint_bug(self) -> None:
         repo, _ = self.make_cli_fixture("protected")
         result = subprocess.run(
-            [sys.executable, "tests/acceptance.py"],
+            [sys.executable, "-B", "tests/acceptance.py"],
             cwd=repo,
             text=True,
             capture_output=True,
