@@ -113,6 +113,7 @@ class DualGatewaySharedBoardTests(unittest.TestCase):
             "HERMES_REVIEWER_ENV_FILE": empty_env,
             "HERMES_REVIEW_OUTPUT_DIR": str(review_output),
             "HERMES_BOARD": "default",
+            "COMPOSE_PROFILES": "controller",
         })
 
     def _compose(self, *args: str, timeout: int = 180) -> subprocess.CompletedProcess:
