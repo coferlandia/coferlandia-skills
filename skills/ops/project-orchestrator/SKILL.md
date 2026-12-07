@@ -11,10 +11,10 @@ compatibility: >
   (`gh`); local `--spec` and `--manifest` execution do not.
 metadata:
   author: coferlandia
-  version: "2.20"
+  version: "2.21"
   category: ops
   status: active
-  tested: "2026-12-06 - minimum-necessary role projection, coding/fix convergence, completion-verifier separation, execution-evidence projection, dependency waits, recovery, bounded execution, and existing orchestration regression suite covered by repository CI."
+  tested: "2026-12-07 - supervisor-authorized write scope, protected validation artifacts, validation-time mutation rejection, legacy compatibility, recovery paths, and existing orchestration regression suite covered by repository CI."
 ---
 
 ## Context
@@ -90,6 +90,33 @@ Current deterministic validation evidence is reused only through the existing di
 rule; missing or stale semantic/review evidence is reacquired normally. Automatic deletion of an
 uncertain stale controller lock or arbitrary surviving provider PID is intentionally outside this
 recovery contract because process ownership cannot be proven safely from those artifacts alone.
+
+### Supervisor-authorized write scope and validation artifacts
+
+An execution unit may carry a version-1 `write_authorization` object in the normalized manifest or
+the same object in its frozen contract immediately after
+`<!-- coferlandia-write-authorization:v1 -->`. The object declares repository-relative
+`allowed_paths` and `protected_validation_paths`; a trailing slash denotes a subtree. The
+controller normalizes the paths mechanically and rejects absolute paths or traversal. Semantic scope
+selection belongs to the Analyst/Supervisor contract, not to filename heuristics in the controller.
+
+At `TASK_SELECTED`, the controller binds that authorization to the exact task identity and task-start
+HEAD. Deterministic validation records the authorization identity plus pre/post candidate diff
+identity, rejects unauthorized or protected-artifact changes even when the configured validation
+command exits zero, and rejects validation commands that mutate the candidate while they run.
+Candidate, review-fix, holistic-fix and resume paths reuse the frozen binding and recheck it before
+controller-owned commits and before accepting candidate-bound review evidence. Holistic fixes use
+the union of bounded task authorizations only when every task is bounded; otherwise legacy
+compatibility remains unbounded rather than inventing restrictions.
+
+Explicitly authorized test paths remain writable for legitimate TDD. A path listed under
+`protected_validation_paths` remains immutable for that bound task even when its parent subtree is
+otherwise writable. Tasks without a formal authorization preserve the historical
+`legacy-unbounded` behavior. This enforcement is Git-based evidence and scope control, not a
+filesystem sandbox: ignored files, external paths and side effects that Git cannot observe remain
+outside the guarantee. Native Hermes `chat dev` / `chat reviewer` execution does not
+automatically execute this Project Orchestrator guard; runtime-specific enforcement requires its own
+explicitly reviewed integration point.
 
 ### Objective progress and dependency waits
 
