@@ -56,20 +56,20 @@ services:
         mkdir -p /bootstrap/kanban/kanban/boards
         mkdir -p /bootstrap/kanban/kanban/workspaces
         for role in developer reviewer; do
-          mkdir -p /bootstrap/dispatcher-control/${role}
-          ln -sfn /kanban-shared/kanban/attachments /bootstrap/dispatcher-control/${role}/attachments
-          ln -sfn /kanban-shared/kanban/logs /bootstrap/dispatcher-control/${role}/logs
-          ln -sfn /kanban-shared/kanban/boards /bootstrap/dispatcher-control/${role}/boards
-          ln -sfn /kanban-shared/kanban/workspaces /bootstrap/dispatcher-control/${role}/workspaces
-          ln -sfn /kanban-shared/kanban/current /bootstrap/dispatcher-control/${role}/current
+          mkdir -p /bootstrap/dispatcher-control/$${role}
+          ln -sfn /kanban-shared/kanban/attachments /bootstrap/dispatcher-control/$${role}/attachments
+          ln -sfn /kanban-shared/kanban/logs /bootstrap/dispatcher-control/$${role}/logs
+          ln -sfn /kanban-shared/kanban/boards /bootstrap/dispatcher-control/$${role}/boards
+          ln -sfn /kanban-shared/kanban/workspaces /bootstrap/dispatcher-control/$${role}/workspaces
+          ln -sfn /kanban-shared/kanban/current /bootstrap/dispatcher-control/$${role}/current
         done
         cp /bootstrap/peer-source/reviewer-SOUL.md /bootstrap/peer/reviewer/SOUL.md
         cp /bootstrap/peer-source/reviewer-run-elsewhere.json /bootstrap/peer/profiles_run_elsewhere/reviewer.json
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /state/developer /state/reviewer
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/skills-hub
-        chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /bootstrap/kanban
-        chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /bootstrap/dispatcher-control
-        chown -R "${HERMES_WORKER_UID}:${HERMES_WORKER_GID}" /bootstrap/peer
+        chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/kanban
+        chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/dispatcher-control
+        chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/peer
         chmod 0444 /bootstrap/peer/reviewer/SOUL.md /bootstrap/peer/profiles_run_elsewhere/reviewer.json
         cp /bootstrap/config.yaml /opt/data/config.yaml
         chmod 0640 /opt/data/config.yaml
