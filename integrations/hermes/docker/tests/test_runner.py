@@ -470,7 +470,8 @@ class HermesDockerRunnerTests(unittest.TestCase):
         self.assertIn("mkdir -p /bootstrap/kanban/kanban/attachments", bootstrap)
         self.assertIn("mkdir -p /bootstrap/kanban/kanban/logs", bootstrap)
         self.assertIn("mkdir -p /bootstrap/kanban/kanban/boards", bootstrap)
-        self.assertIn("mkdir -p /bootstrap/kanban/kanban/workspaces", bootstrap)\n        self.assertIn("mkdir -p /bootstrap/dispatcher-control/$${role}", bootstrap)
+        self.assertIn("mkdir -p /bootstrap/kanban/kanban/workspaces", bootstrap)
+        self.assertIn("mkdir -p /bootstrap/dispatcher-control/$${role}", bootstrap)
         self.assertIn(
             "ln -sfn /kanban-shared/kanban/attachments "
             "/bootstrap/dispatcher-control/$${role}/attachments",
