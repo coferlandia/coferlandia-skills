@@ -470,30 +470,30 @@ class HermesDockerRunnerTests(unittest.TestCase):
         self.assertIn("mkdir -p /bootstrap/kanban/kanban/attachments", bootstrap)
         self.assertIn("mkdir -p /bootstrap/kanban/kanban/logs", bootstrap)
         self.assertIn("mkdir -p /bootstrap/kanban/kanban/boards", bootstrap)
-        self.assertIn("mkdir -p /bootstrap/kanban/kanban/workspaces", bootstrap)
+        self.assertIn("mkdir -p /bootstrap/kanban/kanban/workspaces", bootstrap)\n        self.assertIn("mkdir -p /bootstrap/dispatcher-control/$${role}", bootstrap)
         self.assertIn(
             "ln -sfn /kanban-shared/kanban/attachments "
-            "/bootstrap/dispatcher-control/${role}/attachments",
+            "/bootstrap/dispatcher-control/$${role}/attachments",
             bootstrap,
         )
         self.assertIn(
             "ln -sfn /kanban-shared/kanban/logs "
-            "/bootstrap/dispatcher-control/${role}/logs",
+            "/bootstrap/dispatcher-control/$${role}/logs",
             bootstrap,
         )
         self.assertIn(
             "ln -sfn /kanban-shared/kanban/boards "
-            "/bootstrap/dispatcher-control/${role}/boards",
+            "/bootstrap/dispatcher-control/$${role}/boards",
             bootstrap,
         )
         self.assertIn(
             "ln -sfn /kanban-shared/kanban/workspaces "
-            "/bootstrap/dispatcher-control/${role}/workspaces",
+            "/bootstrap/dispatcher-control/$${role}/workspaces",
             bootstrap,
         )
         self.assertIn(
             "ln -sfn /kanban-shared/kanban/current "
-            "/bootstrap/dispatcher-control/${role}/current",
+            "/bootstrap/dispatcher-control/$${role}/current",
             bootstrap,
         )
         self.assertIn("  developer-dispatcher-control:\n", text)
