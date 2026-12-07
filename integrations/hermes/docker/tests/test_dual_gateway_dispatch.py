@@ -358,8 +358,10 @@ class DualGatewaySharedBoardTests(unittest.TestCase):
         # No operator dispatch command is used anywhere in this test. The only
         # task mutations after creation are performed by the stub worker after
         # native Hermes dispatch claims the corresponding run.
+        # Lock ownership is proven above by a second real acquisition returning
+        # contended in each scope. The conflict path itself is WARNING-level and
+        # must never appear in either recreated gateway.
         logs = self._compose("logs", "--no-color", "developer", "reviewer").stdout
-        self.assertIn("holding singleton dispatcher lock", logs)
         self.assertNotIn("another gateway already holds the dispatcher lock", logs)
 
 
