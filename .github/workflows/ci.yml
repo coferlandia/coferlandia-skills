@@ -81,6 +81,10 @@ jobs:
       - name: Hermes Docker provisioning tests
         run: python -m unittest integrations.hermes.docker.tests.test_runner
 
+      - name: Hermes dual-gateway shared-board regression
+        if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        run: python -m unittest integrations.hermes.docker.tests.test_dual_gateway_dispatch
+
       - name: Hermes clean-room harness tests
         run: python integrations/hermes/cleanroom/test_harness.py
 
