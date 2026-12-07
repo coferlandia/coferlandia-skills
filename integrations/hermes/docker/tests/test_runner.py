@@ -447,6 +447,58 @@ class HermesDockerRunnerTests(unittest.TestCase):
         self.assertGreaterEqual(text.count("create_host_path: false"), 10)
 
 
+    def test_worker_dispatcher_lock_namespace_is_private_but_native_board_paths_stay_shared(self):
+        text = COMPOSE.read_text(encoding="utf-8")
+        bootstrap = text.split("\n  bootstrap:", 1)[1].split("\n  supervisor:", 1)[0]
+        developer = text.split("\n  developer:", 1)[1].split("\n  reviewer:", 1)[0]
+        reviewer = text.split("\n  reviewer:", 1)[1].split("\nvolumes:", 1)[0]
+
+        for role, section in (("developer", developer), ("reviewer", reviewer)):
+            self.assertIn("kanban:/kanban:rw", section)
+            self.assertIn("kanban:/kanban-shared:rw", section)
+            self.assertIn("{}-dispatcher-control:/kanban/kanban:rw".format(role), section)
+
+        self.assertIn("kanban:/bootstrap/kanban:rw", bootstrap)
+        self.assertIn(
+            "developer-dispatcher-control:/bootstrap/dispatcher-control/developer:rw",
+            bootstrap,
+        )
+        self.assertIn(
+            "reviewer-dispatcher-control:/bootstrap/dispatcher-control/reviewer:rw",
+            bootstrap,
+        )
+        self.assertIn("mkdir -p /bootstrap/kanban/kanban/attachments", bootstrap)
+        self.assertIn("mkdir -p /bootstrap/kanban/kanban/logs", bootstrap)
+        self.assertIn("mkdir -p /bootstrap/kanban/kanban/boards", bootstrap)
+        self.assertIn("mkdir -p /bootstrap/kanban/kanban/workspaces", bootstrap)
+        self.assertIn(
+            "ln -sfn /kanban-shared/kanban/attachments "
+            "/bootstrap/dispatcher-control/${role}/attachments",
+            bootstrap,
+        )
+        self.assertIn(
+            "ln -sfn /kanban-shared/kanban/logs "
+            "/bootstrap/dispatcher-control/${role}/logs",
+            bootstrap,
+        )
+        self.assertIn(
+            "ln -sfn /kanban-shared/kanban/boards "
+            "/bootstrap/dispatcher-control/${role}/boards",
+            bootstrap,
+        )
+        self.assertIn(
+            "ln -sfn /kanban-shared/kanban/workspaces "
+            "/bootstrap/dispatcher-control/${role}/workspaces",
+            bootstrap,
+        )
+        self.assertIn(
+            "ln -sfn /kanban-shared/kanban/current "
+            "/bootstrap/dispatcher-control/${role}/current",
+            bootstrap,
+        )
+        self.assertIn("  developer-dispatcher-control:\n", text)
+        self.assertIn("  reviewer-dispatcher-control:\n", text)
+
     def test_specialized_worker_toolset_contract_is_minimal_native_cli_config(self):
         fragment = (
             COMPOSE.parent / "specialized-worker-toolsets.yaml"
