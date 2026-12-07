@@ -2,6 +2,12 @@
   "schema_version": 1,
   "prompts": [
     {
+      "id": "chat-planner",
+      "path": "prompts/chat-planner.md",
+      "stage": "planning",
+      "aliases": ["chat planner", "chat-planner"]
+    },
+    {
       "id": "chat-coder",
       "path": "prompts/chat-coder.md",
       "stage": "development",

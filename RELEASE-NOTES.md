@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v2.33.0 (2026-12-07)
+
+### Repository and protocol
+
+- Adds Chat Planner 1.0.0 for collaborative intake, evidence-based design and approved canonical work-item planning; registers both explicit aliases without automatic execution.
+- Reuses Epic Planner, Analyst and architecture/knowledge contracts; keeps publication and execution authority separate and supports capability-aware portable handoff.
+
+### Plugin and packaging
+
+- Ships the new planning prompt through the existing public prompt catalog; extends alias, composition, authority and packaging regression coverage.
+
+### Migration or compatibility
+
+- Existing aliases, standalone Chat Coder delivery and local/GitHub-native strategies remain compatible. Consumers can refresh the prompt catalog through their existing distribution mechanism.
+
 ## v2.32.10 (2026-12-07)
 
 ### Skills

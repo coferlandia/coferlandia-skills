@@ -1,5 +1,7 @@
 {
   "positive": [
+    "chat planner: explore a customer spreadsheet",
+    "chat-planner: refine an existing issue",
     "aplica chat coder a #123",
     "aplica gh ci a #123",
     "aplica merge a #123",
