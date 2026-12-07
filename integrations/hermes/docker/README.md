@@ -43,6 +43,16 @@ falling back to a role-local Hermes home. The runner rejects a non-default `HERM
 bootstrap/service lifecycle. Separate installations remain isolated by their Compose project and
 project-scoped volume, not by inventing a named slug inside that volume.
 
+Developer and Reviewer intentionally do **not** share the gateway singleton dispatcher lock file.
+Each worker overlays a role-private project-scoped volume at `/kanban/kanban`, while the same shared
+Kanban volume is also mounted at `/kanban-shared`. Bootstrap re-exports Hermes-native shared
+`attachments`, `logs`, `boards`, `workspaces` and `current` paths from each private control directory
+back to `/kanban-shared/kanban/*`. Consequently `/kanban/kanban/.dispatcher.lock` remains an enabled
+upstream singleton lock but is private per worker gateway, whereas `/kanban/kanban.db` and every native
+board surface remain shared. Hermes still owns both the process-lifetime singleton lock and the
+DB-scoped per-tick dispatch lock; the integration adds no scheduler, forced dispatch path or upstream
+patch.
+
 Existing consumers that declared a non-default board must not be recreated blindly after updating this
 integration. First inventory the current shared DB, native board metadata, referenced attachments and
 worker logs, and record rollback inputs. If the existing DB is already the legacy/default

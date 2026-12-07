@@ -1,0 +1,20 @@
+services:
+  developer:
+    network_mode: none
+    volumes:
+      - type: bind
+        source: ./tests/fixtures/kanban_worker_client.py
+        target: /opt/hermes/hermes_cli/kanban_worker_client.py
+        read_only: true
+        bind:
+          create_host_path: false
+
+  reviewer:
+    network_mode: none
+    volumes:
+      - type: bind
+        source: ./tests/fixtures/kanban_worker_client.py
+        target: /opt/hermes/hermes_cli/kanban_worker_client.py
+        read_only: true
+        bind:
+          create_host_path: false

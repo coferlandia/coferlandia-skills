@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## v2.32.10 (2026-12-07)
+
+### Skills
+
+No public skill contract version changes.
+
+### Repository and protocol
+
+- Restores independent Hermes v0.23.6 gateway-embedded dispatchers for Developer and Reviewer while preserving one shared native Kanban home and SQLite board.
+- Keeps each upstream singleton dispatcher lock enabled inside a role-private `/kanban/kanban` control volume and re-exports native attachments, logs, board metadata/current state and workspace metadata to the shared Kanban volume.
+- Preserves the existing DB-scoped dispatch lock, per-role `dispatch_profiles`, ESTOP behavior, worker-home isolation, reviewer read-only candidate access and supervisor non-dispatching boundary; no upstream Hermes patch, forced dispatch path or custom scheduler is introduced.
+- Adds a Linux acceptance regression against the exact pinned Hermes v0.23.6 image with two real gateways, deterministic provider-free workers, automatic Developer -> Reviewer same-card handoff, duplicate-claim checks, restart/recreate coverage and ESTOP/resume coverage.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.32.9 to v2.32.10 for the compatible public Hermes integration correction.
+- Keeps `integration:hermes` as the exact-vendoring surface; the Docker integration tree remains outside the installable plugin archive.
+
+### Migration or compatibility
+
+- Consumers adopting this revision must recreate their reviewed worker topology so the new dispatcher-control volumes and shared Kanban alias mounts are materialized; changing the Skills pin alone does not alter an already-running container.
+- The durable `/kanban/kanban.db` board remains in place and is not copied or rewritten by this correction.
+- Live activation, admission and continuation of existing cards remain consumer-owned operational changes and are not part of this release.
+
+
 ## v2.32.9 (2026-12-06)
 
 ### Skills

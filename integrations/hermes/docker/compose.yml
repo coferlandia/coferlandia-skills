@@ -51,11 +51,24 @@ services:
         mkdir -p /state/developer/profiles/developer /state/reviewer/profiles/reviewer
         mkdir -p /state/developer/profiles/reviewer /state/developer/profiles_run_elsewhere
         mkdir -p /bootstrap/skills-guard/.hub
+        mkdir -p /bootstrap/kanban/kanban/attachments
+        mkdir -p /bootstrap/kanban/kanban/logs
+        mkdir -p /bootstrap/kanban/kanban/boards
+        mkdir -p /bootstrap/kanban/kanban/workspaces
+        for role in developer reviewer; do
+          mkdir -p /bootstrap/dispatcher-control/$${role}
+          ln -sfn /kanban-shared/kanban/attachments /bootstrap/dispatcher-control/$${role}/attachments
+          ln -sfn /kanban-shared/kanban/logs /bootstrap/dispatcher-control/$${role}/logs
+          ln -sfn /kanban-shared/kanban/boards /bootstrap/dispatcher-control/$${role}/boards
+          ln -sfn /kanban-shared/kanban/workspaces /bootstrap/dispatcher-control/$${role}/workspaces
+          ln -sfn /kanban-shared/kanban/current /bootstrap/dispatcher-control/$${role}/current
+        done
         cp /bootstrap/peer-source/reviewer-SOUL.md /bootstrap/peer/reviewer/SOUL.md
         cp /bootstrap/peer-source/reviewer-run-elsewhere.json /bootstrap/peer/profiles_run_elsewhere/reviewer.json
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /state/developer /state/reviewer
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/skills-hub
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/kanban
+        chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/dispatcher-control
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/peer
         chmod 0444 /bootstrap/peer/reviewer/SOUL.md /bootstrap/peer/profiles_run_elsewhere/reviewer.json
         cp /bootstrap/config.yaml /opt/data/config.yaml
@@ -72,6 +85,8 @@ services:
       - reviewer-root-skills-hub:/bootstrap/skills-hub/reviewer-root:rw
       - reviewer-profile-skills-hub:/bootstrap/skills-hub/reviewer-profile:rw
       - kanban:/bootstrap/kanban:rw
+      - developer-dispatcher-control:/bootstrap/dispatcher-control/developer:rw
+      - reviewer-dispatcher-control:/bootstrap/dispatcher-control/reviewer:rw
       - developer-peer-reviewer:/bootstrap/peer/reviewer:rw
       - developer-peer-run-elsewhere:/bootstrap/peer/profiles_run_elsewhere:rw
       - type: bind
@@ -151,6 +166,8 @@ services:
     volumes:
       - developer-home:/opt/worker:rw
       - kanban:/kanban:rw
+      - kanban:/kanban-shared:rw
+      - developer-dispatcher-control:/kanban/kanban:rw
       - worker-skills-guard:/opt/worker/skills:ro
       - developer-root-skills-hub:/opt/worker/skills/.hub:rw
       - worker-skills-guard:/opt/worker/profiles/developer/skills:ro
@@ -203,6 +220,8 @@ services:
     volumes:
       - reviewer-home:/opt/worker:rw
       - kanban:/kanban:rw
+      - kanban:/kanban-shared:rw
+      - reviewer-dispatcher-control:/kanban/kanban:rw
       - worker-skills-guard:/opt/worker/skills:ro
       - reviewer-root-skills-hub:/opt/worker/skills/.hub:rw
       - worker-skills-guard:/opt/worker/profiles/reviewer/skills:ro
@@ -254,6 +273,8 @@ volumes:
   developer-home:
   reviewer-home:
   kanban:
+  developer-dispatcher-control:
+  reviewer-dispatcher-control:
   worker-skills-guard:
   supervisor-skills-hub:
   developer-root-skills-hub:
