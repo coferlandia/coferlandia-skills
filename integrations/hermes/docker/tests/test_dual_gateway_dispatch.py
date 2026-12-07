@@ -313,8 +313,10 @@ class DualGatewaySharedBoardTests(unittest.TestCase):
         self.assertEqual(reviewer_view["task"], first["task"])
         self.assertEqual(reviewer_view["runs"], first["runs"])
 
-        # Recreate both gateways without replacing any named volume. Each must
-        # reacquire its own process-lifetime lock and leave the finished card alone.
+        # The production runner bootstraps before recreate. Re-run it against
+        # the existing named volumes to prove dispatcher-control preparation is
+        # idempotent, then recreate both gateways without replacing any volume.
+        self._compose("--profile", "bootstrap", "run", "--rm", "bootstrap", timeout=600)
         self._compose("up", "-d", "--force-recreate", "developer", "reviewer", timeout=180)
         self._wait_until(
             lambda: self._lock_state("developer") == "contended"
