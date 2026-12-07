@@ -1,5 +1,18 @@
 # Changelog — project-orchestrator
 
+## 2.21 — 2026-12-07
+
+### Added
+
+- Adds optional versioned supervisor-authorized write scope with explicit allowed paths and protected validation artifacts, bound to the task-start Git baseline and exact task identity.
+- Accepts the same bounded contract from frozen task/spec Markdown through the `coferlandia-write-authorization:v1` JSON marker while preserving direct normalized manifest support.
+
+### Changed
+
+- Binds deterministic validation evidence to the current authorization identity and post-validation candidate diff; a passing validation command cannot authorize unauthorized writes or protected-artifact changes.
+- Rejects validation commands that mutate the candidate while executing, rechecks authorization before task/review-fix/holistic-fix commits and review acceptance, and preserves legacy tasks without formal scope as explicitly unbounded compatibility.
+- Keeps legitimate TDD available by authorizing test paths explicitly and documents the Git-observable boundary rather than claiming filesystem sandboxing or automatic Hermes coverage.
+
 ## 2.20 — 2026-12-06
 
 ### Changed

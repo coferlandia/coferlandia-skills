@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .authorization import normalize_write_authorization, parse_write_authorization_block
 from .contracts import ValidationError
 
 EXECUTION_MODES = {"direct-plan", "task-execution"}
@@ -192,6 +193,10 @@ def direct_plan_manifest(spec: Path) -> dict[str, Any]:
         "final_pr": None,
         "squash_sha": None,
     }
+    write_authorization = parse_write_authorization_block(text)
+    if write_authorization is not None:
+        value["tasks"][0]["write_authorization"] = write_authorization
+
     try:
         strategy = parse_execution_strategy(text)
     except ValidationError:
@@ -279,6 +284,8 @@ def validate_manifest(value: dict[str, Any]) -> dict[str, Any]:
                 f"task {task_id} work_item_type must be task or bug: {task.get('work_item_type')}"
             )
         task["work_item_type"] = work_item_type
+        if "write_authorization" in task:
+            task["write_authorization"] = normalize_write_authorization(task["write_authorization"])
 
     id_set = set(ids)
     coverage = value.get("contract_coverage")

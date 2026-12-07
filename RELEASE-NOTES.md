@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## v2.34.0 (2026-12-07)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| project-orchestrator | 2.20 | 2.21 | Adds opt-in supervisor-authorized write scope and protected validation artifacts bound to exact Git/task evidence. |
+
+### Repository and protocol
+
+- Project Orchestrator can consume a versioned `write_authorization` contract from the normalized task manifest or the frozen `coferlandia-write-authorization:v1` JSON block.
+- Deterministic validation now records pre/post candidate identity, rejects validation-time candidate mutation, and refuses passing evidence based on out-of-scope writes or modified protected validation artifacts.
+- Candidate, review-fix and holistic-fix commit paths recheck the frozen authorization; explicit test paths remain available for legitimate TDD.
+- Focused regression coverage includes protected modification/deletion/rename, out-of-scope writes, authorized TDD, stale authorization evidence, validation-time mutation and an end-to-end synthetic controller probe.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.33.0 to v2.34.0 for the substantial compatible Project Orchestrator integrity capability.
+- No new lifecycle controller, LLM gate, scheduler or provider-specific policy is introduced.
+
+### Migration or compatibility
+
+- Existing tasks without a formal write authorization remain `legacy-unbounded`; this release does not retrofit inferred restrictions onto historical contracts.
+- Bounded tasks must use normalized repository-relative paths; protected validation paths remain immutable for the bound task even when their parent subtree is writable.
+- Enforcement covers Git-observable repository changes and does not claim filesystem sandboxing for ignored/external side effects.
+- Native Hermes `chat dev` / `chat reviewer` execution does not automatically execute the Project Orchestrator guard; no Durazno/Oracle runtime or consumer deployment changes are part of this release.
+
 ## v2.33.0 (2026-12-07)
 
 ### Repository and protocol
