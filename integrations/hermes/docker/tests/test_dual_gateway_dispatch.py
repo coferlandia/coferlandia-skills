@@ -44,6 +44,7 @@ class DualGatewaySharedBoardTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.project = "cof193-" + uuid.uuid4().hex[:10]
         self.env = os.environ.copy()
+        self.compose_file = COMPOSE
         self._prepare_fixture_files()
         self.addCleanup(self._cleanup)
 
@@ -120,7 +121,8 @@ class DualGatewaySharedBoardTests(unittest.TestCase):
         cmd = [
             "docker", "compose", "--ansi", "never",
             "-p", self.project,
-            "-f", str(COMPOSE),
+            "--project-directory", str(DOCKER_DIR),
+            "-f", str(self.compose_file),
             "-f", str(OVERRIDE),
             *args,
         ]
@@ -271,9 +273,70 @@ class DualGatewaySharedBoardTests(unittest.TestCase):
             1,
         )
 
+    def test_original_shared_lock_topology_blocks_automatic_handoff(self):
+        # Reconstruct the pre-fix worker mounts, preserving the real pinned
+        # gateways, native DB, role routing and provider-free fixture.
+        original = COMPOSE.read_text(encoding="utf-8")
+        alias = "      - kanban:/kanban-shared:rw\n"
+        self.assertEqual(original.count(alias), 2)
+        original = original.replace(alias, "")
+        for role in ("developer", "reviewer"):
+            mount = f"      - {role}-dispatcher-control:/kanban/kanban:rw\n"
+            self.assertEqual(original.count(mount), 1)
+            original = original.replace(mount, "")
+        self.compose_file = self.root / "original.compose.yml"
+        self.compose_file.write_text(original, encoding="utf-8")
+        task = self._create_task("original topology negative control")
+        # Start Reviewer first to reproduce the observed live failure reliably.
+        self._compose("up", "-d", "reviewer", timeout=600)
+        self._wait_until(
+            lambda: self._lock_state("reviewer") == "contended",
+            timeout=20, label="reviewer to own the original shared lock",
+        )
+        self._compose("up", "-d", "developer", timeout=600)
+
+        def developer_refused():
+            message = "another gateway already holds the dispatcher lock"
+            logs = self._compose("logs", "--no-color", "developer").stdout
+            if message in logs:
+                return True
+            gateway_log = self._exec_python(
+                "developer",
+                "from pathlib import Path; p=Path('/opt/worker/logs/gateway.log'); "
+                "print(p.read_text() if p.exists() else '')",
+            )
+            return message in gateway_log
+
+        self._wait_until(
+            developer_refused, timeout=30,
+            label="developer native singleton lock refusal",
+        )
+        self.assertEqual(self._lock_inode("developer"), self._lock_inode("reviewer"))
+        self.assertEqual(self._lock_state("developer"), "contended")
+        time.sleep(2.2)
+        for service in ("developer", "reviewer"):
+            blocked = self._snapshot(service, task)
+            self.assertEqual(blocked["task"]["status"], "ready")
+            self.assertEqual(blocked["runs"], [])
+
     def test_two_real_gateways_dispatch_and_handoff_on_one_shared_board(self):
         first_task = self._create_task("dual-gateway automatic handoff")
-        self._compose("up", "-d", "developer", "reviewer", timeout=600)
+        self._compose("up", "-d", "developer", timeout=600)
+
+        def awaiting_review():
+            snap = self._snapshot("developer", first_task)
+            if snap["task"] and snap["task"]["status"] == "review":
+                return snap
+            return None
+
+        self._wait_until(awaiting_review, timeout=30, label="developer native review request")
+        # With Reviewer absent, Developer must not claim the review lane.
+        time.sleep(2.2)
+        waiting = self._snapshot("developer", first_task)
+        self.assertEqual(waiting["task"]["status"], "review")
+        self.assertEqual([r["profile"] for r in waiting["runs"]], ["developer"])
+        self.assertEqual(waiting["runs"][0]["outcome"], "review_requested")
+        self._compose("up", "-d", "reviewer", timeout=600)
 
         self._wait_until(
             lambda: self._lock_state("developer") == "contended"
@@ -347,11 +410,14 @@ class DualGatewaySharedBoardTests(unittest.TestCase):
         self.assertEqual(paused["task"]["status"], "ready")
         self.assertEqual(paused["runs"], [])
 
-        for service in ("developer", "reviewer"):
-            self._compose(
-                "exec", "-T", service, "/opt/hermes/.venv/bin/hermes", "resume",
-                timeout=30,
-            )
+        self._compose("exec", "-T", "reviewer", "/opt/hermes/.venv/bin/hermes", "resume", timeout=30)
+        # Reviewer is enabled while Developer remains paused: the ready lane
+        # must remain untouched, even with an eligible Developer task present.
+        time.sleep(2.2)
+        reviewer_only = self._snapshot("reviewer", second_task)
+        self.assertEqual(reviewer_only["task"]["status"], "ready")
+        self.assertEqual(reviewer_only["runs"], [])
+        self._compose("exec", "-T", "developer", "/opt/hermes/.venv/bin/hermes", "resume", timeout=30)
         second = self._wait_task_done(second_task)
         self._assert_native_handoff(second)
 
