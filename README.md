@@ -2,7 +2,7 @@
 
 Operational contracts and reusable Chat delivery controllers for AI agents working on real software projects.
 
-Coferlandia Skills turns general-purpose models into specialized collaborators with explicit responsibilities, bounded authority, deterministic tooling, and auditable outcomes. The repository follows the [Agent Skills](https://agentskills.io) specification for its public skills and additionally maintains a public Chat prompt family for Development, independent Review, Qualification, Integration, aggregate Release, and explicit emergency Hotfix orchestration.
+Coferlandia Skills turns general-purpose models into specialized collaborators with explicit responsibilities, bounded authority, deterministic tooling, and auditable outcomes. The repository follows the [Agent Skills](https://agentskills.io) specification for its public skills and additionally maintains a public Chat prompt family for Planning, Development, independent Review, Qualification, Integration, aggregate Release, and explicit emergency Hotfix orchestration.
 
 ## Is this library for you?
 
@@ -18,7 +18,7 @@ It is probably not the right fit when you only need isolated prompt snippets, ex
 ## Operating philosophy
 
 - **Agent Skills are operational contracts, not prompt fragments.** Each skill defines activation conditions, authority, boundaries, outputs, and completion criteria.
-- **Chat delivery controllers are first-class but distinct.** `chat-coder`, `chat-reviewer`, `ci`, `merge`, `chat-release`, and `hotfix` are centrally maintained prompts for Chat execution surfaces; `local-ci` and `local-release` provide the corresponding LOCAL qualification surfaces.
+- **Chat delivery controllers are first-class but distinct.** `chat-planner`, `chat-coder`, `chat-reviewer`, `ci`, `merge`, `chat-release`, and `hotfix` are centrally maintained prompts for Chat execution surfaces; `local-ci` and `local-release` provide the corresponding LOCAL qualification surfaces.
 - **Deterministic Control & Semantic Delegation.** Deterministic code owns responsibilities that admit explicit, complete and maintainable formal contracts; models own open-ended contextual interpretation and judgment. Closed formal matching remains valid, while semantic outputs are bound to verified context and validated before deterministic execution.
 - **Every responsibility has one owner.** Planning, architecture, implementation, Qualification, Integration, release publication, emergency orchestration, and durable knowledge are not silently duplicated.
 - **Autonomy remains supervised and traceable.** Human or agentic control authorities may approve work, but consequential decisions and evidence remain inspectable.
@@ -45,6 +45,10 @@ instance policy belong in the consuming repository.
 | **Evidence and Critical Reasoning** | Evaluate claims through explicit evidence, confidence, and source traceability. |
 
 See the [Skills Guide](./SKILLS-GUIDE.md) for the human-oriented catalog, selection guidance, boundaries, and expected outcomes.
+
+## Conversational planning
+
+Use `chat planner` to explore ideas, documents, bug reports or existing work collaboratively and formalize approved canonical work contracts. It does not implicitly start execution. See [Chat Planner](./prompts/chat-planner.md).
 
 ## Chat delivery flow
 

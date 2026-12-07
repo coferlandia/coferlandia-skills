@@ -44,7 +44,7 @@ class PromptPackagingTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (repo / "prompts/INDEX.md").write_text("# Prompts\n", encoding="utf-8")
-            for name in ("chat-coder.md", "ci.md", "merge.md", "registry.json"):
+            for name in ("chat-planner.md", "chat-coder.md", "ci.md", "merge.md", "registry.json"):
                 (repo / "prompts" / name).write_text(name + "\n", encoding="utf-8")
             for name in ("README.md", "AGENTS.md", "SKILLS-GUIDE.md", "RELEASE-NOTES.md", "LICENSE"):
                 (repo / name).write_text(name + "\n", encoding="utf-8")
@@ -57,6 +57,7 @@ class PromptPackagingTests(unittest.TestCase):
                 names = set(archive.namelist())
 
             self.assertIn("prompts/INDEX.md", names)
+            self.assertIn("prompts/chat-planner.md", names)
             self.assertIn("prompts/chat-coder.md", names)
             self.assertIn("prompts/ci.md", names)
             self.assertIn("prompts/merge.md", names)
