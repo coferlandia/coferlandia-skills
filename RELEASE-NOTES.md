@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## v2.32.9 (2026-12-06)
+
+### Skills
+
+No public skill contract version changes.
+
+### Repository and protocol
+
+- Fixes the portable Hermes Docker single-board contract so supervisor, developer, reviewer, explicit CLI access, board enumeration and the authenticated dashboard resolve the same project-scoped Kanban database.
+- Sets the shared native Kanban home to `/kanban`, keeps the existing `/kanban/kanban.db` worker pin, and uses Hermes' native `default` board for the single-board Docker lane.
+- Adds fail-closed runner validation that rejects unsupported non-default `HERMES_BOARD` declarations before bootstrap/service lifecycle.
+- Extends focused Docker regression coverage for shared native board discovery while preserving project-scoped volumes, isolated role homes, dispatcher boundaries and the existing exact-vendoring surface.
+
+### Plugin and packaging
+
+- Bumps the repository/plugin from v2.32.8 to v2.32.9 for the compatible public Hermes integration correction.
+- Keeps `integration:hermes` as the exact-vendoring surface; the Docker integration tree remains outside the installable plugin archive.
+
+### Migration or compatibility
+
+- Existing single-board consumers whose durable DB is already `/kanban/kanban.db` do not need a SQLite move or copy, but must update their reviewed consumer configuration to the supported native `default` board when adopting this revision.
+- A non-default `HERMES_BOARD` now fails closed in the portable Docker runner. Installations that genuinely use native named-board metadata require a separate reviewed preservation/migration plan instead of silent retargeting.
+- Before recreating an existing installation, inventory required historical attachments and worker logs because changing the native Kanban home can change their resolved filesystem roots; do not copy or edit a live SQLite/WAL database to manufacture compatibility.
+- Model/provider routing, worker credentials, reviewer read-only candidate access, Git authority and SDLC lifecycle semantics are unchanged.
+
 ## v2.32.8 (2026-12-06)
 
 ### Skills
