@@ -467,7 +467,7 @@ class HermesDockerRunnerTests(unittest.TestCase):
             "reviewer-dispatcher-control:/bootstrap/dispatcher-control/reviewer:rw",
             bootstrap,
         )
-        self.assertIn("mkdir -p /bootstrap/dispatcher-control/${role}", bootstrap)
+        self.assertIn("mkdir -p /bootstrap/dispatcher-control/$${role}", bootstrap)
         for shared_path in ("attachments", "logs", "boards", "workspaces"):
             self.assertIn(
                 "mkdir -p /bootstrap/kanban/kanban/{}".format(shared_path),
@@ -475,12 +475,12 @@ class HermesDockerRunnerTests(unittest.TestCase):
             )
             self.assertIn(
                 "ln -sfn /kanban-shared/kanban/{0} "
-                "/bootstrap/dispatcher-control/${{role}}/{0}".format(shared_path),
+                "/bootstrap/dispatcher-control/$${{role}}/{0}".format(shared_path),
                 bootstrap,
             )
         self.assertIn(
             "ln -sfn /kanban-shared/kanban/current "
-            "/bootstrap/dispatcher-control/${role}/current",
+            "/bootstrap/dispatcher-control/$${role}/current",
             bootstrap,
         )
         self.assertIn("  developer-dispatcher-control:\n", text)
