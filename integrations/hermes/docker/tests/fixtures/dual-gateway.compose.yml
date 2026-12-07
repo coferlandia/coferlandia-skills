@@ -1,5 +1,6 @@
 services:
   developer:
+    hostname: gateway-developer
     network_mode: none
     volumes:
       - type: bind
@@ -10,6 +11,7 @@ services:
           create_host_path: false
 
   reviewer:
+    hostname: gateway-reviewer
     network_mode: none
     volumes:
       - type: bind
