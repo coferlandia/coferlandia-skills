@@ -353,6 +353,39 @@ class HermesDockerRunnerTests(unittest.TestCase):
         self.assertIn("HERMES_DEVELOPER_WORKSPACE=", env_example)
         self.assertIn("target: /review-output", reviewer)
 
+    def test_kanban_contract_uses_shared_native_default_board(self):
+        text = COMPOSE.read_text(encoding="utf-8")
+        env_example = (COMPOSE.parent / "instance.env.example").read_text(encoding="utf-8")
+        worker = text.split("  environment: &worker-environment\n", 1)[1].split("\n\nservices:", 1)[0]
+        supervisor = text.split("\n  supervisor:", 1)[1].split("\n  developer:", 1)[0]
+
+        self.assertEqual(text.count("HERMES_KANBAN_HOME: /kanban"), 2)
+        self.assertIn("HERMES_KANBAN_DB: /kanban/kanban.db", worker)
+        self.assertIn("HERMES_KANBAN_BOARD: ${HERMES_BOARD:-default}", worker)
+        self.assertIn("HERMES_KANBAN_HOME: /kanban", supervisor)
+        self.assertIn("HERMES_KANBAN_DB: /kanban/kanban.db", supervisor)
+        self.assertIn("HERMES_KANBAN_BOARD: ${HERMES_BOARD:-default}", supervisor)
+        self.assertIn("HERMES_BOARD=default", env_example)
+        self.assertNotIn("HERMES_BOARD=example-dev", env_example)
+
+    def test_preflight_rejects_non_default_kanban_board(self):
+        runner = load_runner()
+        good = "nousresearch/hermes-agent:v0.23.6@sha256:" + "9" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            _, ctx = self.context(tmp)
+
+            def fake_run(command, **kwargs):
+                if command[-2:] == ["config", "--quiet"]:
+                    return Result()
+                if command[-2:] == ["config", "--environment"]:
+                    return Result(stdout="HERMES_BOARD=unexpected-board\n")
+                if command[-2:] == ["config", "--images"]:
+                    return Result(stdout=good + "\n")
+                return Result()
+
+            with self.assertRaisesRegex(ValueError, "HERMES_BOARD.*default"):
+                runner.preflight(ctx, run=fake_run)
+
     def test_compose_template_preserves_portable_isolation_contract(self):
         text = COMPOSE.read_text(encoding="utf-8")
         for forbidden in ("container_name:", "depends_on:", "docker.sock", '["kanban", "daemon"'):
