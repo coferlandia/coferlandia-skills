@@ -146,6 +146,15 @@ def compose_environment(ctx: Context, *, run=subprocess.run) -> dict[str, str]:
     return values
 
 
+def validate_kanban_environment(values: dict[str, str]) -> str:
+    board = (values.get("HERMES_BOARD") or "default").strip() or "default"
+    if board != "default":
+        raise ValueError(
+            "HERMES_BOARD must be 'default' for the portable single-board Docker integration"
+        )
+    return board
+
+
 def source_settings(ctx: Context, *, run=subprocess.run) -> SourceSettings:
     values = compose_environment(ctx, run=run)
     revision = values.get("COFERLANDIA_SOURCE_REVISION", "").strip()
@@ -394,6 +403,7 @@ def preflight(ctx: Context, *, run=subprocess.run) -> list[str]:
     if config.returncode != 0:
         detail = (config.stderr or config.stdout or "docker compose config failed").strip()
         raise ValueError(detail)
+    validate_kanban_environment(compose_environment(ctx, run=run))
     images = _completed(run, prefix + ["config", "--images"])
     if images.returncode != 0:
         detail = (images.stderr or images.stdout or "docker compose config --images failed").strip()

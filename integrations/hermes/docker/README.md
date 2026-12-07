@@ -34,6 +34,23 @@ that nested mountpoint inside the guard while the guard is writable and fixes ow
 Hub volume before gateways start; runtime services then remount the parent local-skills trees read-only.
 The bootstrap also owns the shared Kanban volume with the configured worker UID/GID before gateways start, so supervisor, developer and reviewer can use the same durable SQLite board without root-owned lock or WAL sidecars blocking non-root workers.
 
+The portable Docker lane is intentionally a **single native board per Compose project**. The shared
+Kanban volume is also the native Kanban home (`HERMES_KANBAN_HOME=/kanban`), and the supported board
+slug is Hermes' native `default`; the existing `HERMES_KANBAN_DB=/kanban/kanban.db` pin remains in
+place for dispatched/fenced worker resolution. This makes implicit worker access, explicit CLI access,
+board enumeration and the authenticated dashboard resolve the same project-scoped database instead of
+falling back to a role-local Hermes home. The runner rejects a non-default `HERMES_BOARD` before
+bootstrap/service lifecycle. Separate installations remain isolated by their Compose project and
+project-scoped volume, not by inventing a named slug inside that volume.
+
+Existing consumers that declared a non-default board must not be recreated blindly after updating this
+integration. First inventory the current shared DB, native board metadata, referenced attachments and
+worker logs, and record rollback inputs. If the existing DB is already the legacy/default
+`/kanban/kanban.db`, no SQLite move or copy is required; update the declared board only through the
+consumer's reviewed activation change. Any installation that actually uses native named-board metadata
+or stores required historical artifacts under a role-local Kanban home needs a separate reviewed
+preservation/migration plan. Never copy or edit a live SQLite/WAL database to manufacture compatibility.
+
 Developer and reviewer run Hermes' native gateway-embedded Kanban dispatcher, restricted by each
 home's `kanban.dispatch_profiles`. The generic stack deliberately does not use the deprecated
 `hermes kanban daemon --force` compatibility path. Workers pass `gateway run --no-supervise` because

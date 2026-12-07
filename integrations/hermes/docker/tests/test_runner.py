@@ -210,7 +210,8 @@ class HermesDockerRunnerTests(unittest.TestCase):
                 return Result(stdout=good + "\n" if command[-2:] == ["config", "--images"] else "")
             self.assertEqual(runner.preflight(ctx, run=fake_run), [good])
             self.assertEqual(calls[0][-2:], ["config", "--quiet"])
-            self.assertEqual(calls[1][-2:], ["config", "--images"])
+            self.assertEqual(calls[1][-2:], ["config", "--environment"])
+            self.assertEqual(calls[2][-2:], ["config", "--images"])
 
     def test_resolved_images_all_require_exact_pins(self):
         runner = load_runner()

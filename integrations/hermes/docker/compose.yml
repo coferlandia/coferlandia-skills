@@ -26,8 +26,9 @@ x-worker-common: &worker-common
     HOME: /opt/worker
     HERMES_HOME: /opt/worker
     HERMES_WRITE_SAFE_ROOT: /workspace
+    HERMES_KANBAN_HOME: /kanban
     HERMES_KANBAN_DB: /kanban/kanban.db
-    HERMES_KANBAN_BOARD: ${HERMES_BOARD:-coferlandia-dev}
+    HERMES_KANBAN_BOARD: ${HERMES_BOARD:-default}
     HERMES_KANBAN_WORKSPACES_ROOT: /workspace
     HERMES_KANBAN_DISPATCH_IN_GATEWAY: "1"
     COFERLANDIA_SOURCE_DIR: /opt/coferlandia-source
@@ -107,8 +108,9 @@ services:
       HERMES_DASHBOARD: "1"
       HERMES_DASHBOARD_HOST: "0.0.0.0"
       HERMES_DASHBOARD_PORT: "9119"
+      HERMES_KANBAN_HOME: /kanban
       HERMES_KANBAN_DB: /kanban/kanban.db
-      HERMES_KANBAN_BOARD: ${HERMES_BOARD:-coferlandia-dev}
+      HERMES_KANBAN_BOARD: ${HERMES_BOARD:-default}
       HERMES_KANBAN_WORKSPACES_ROOT: /workspace
       HERMES_KANBAN_DISPATCH_IN_GATEWAY: "0"
       COFERLANDIA_SOURCE_DIR: /opt/coferlandia-source
