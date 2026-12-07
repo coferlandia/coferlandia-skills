@@ -255,7 +255,12 @@ class DualGatewaySharedBoardTests(unittest.TestCase):
         self.assertTrue(all(r["ended_at"] is not None for r in snapshot["runs"]))
         claimed = [e for e in snapshot["events"] if e["kind"] == "claimed"]
         self.assertEqual(len(claimed), 2)
-        sources = [json.loads(e["payload"] or "{}").get("source_status") for e in claimed]
+        # Hermes v0.23.6 omits source_status on the ordinary ready claim and
+        # adds it only for the review-lane claim; absence therefore means ready.
+        sources = [
+            json.loads(e["payload"] or "{}").get("source_status", "ready")
+            for e in claimed
+        ]
         self.assertEqual(sources, ["ready", "review"])
         self.assertEqual(
             len([e for e in snapshot["events"] if e["kind"] == "review_requested"]),
