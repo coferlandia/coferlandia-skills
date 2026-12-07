@@ -231,12 +231,14 @@ class DualGatewaySharedBoardTests(unittest.TestCase):
         self.fail(f"timed out waiting for {label}; last_error={last_error}\n{logs}")
 
     def _wait_task_done(self, task_id: str) -> dict:
+        def done_snapshot():
+            snap = self._snapshot("developer", task_id)
+            if snap["task"] and snap["task"]["status"] == "done":
+                return snap
+            return None
+
         return self._wait_until(
-            lambda: (
-                (snap := self._snapshot("developer", task_id))
-                if snap["task"] and snap["task"]["status"] == "done"
-                else None
-            ),
+            done_snapshot,
             timeout=30,
             label=f"task {task_id} to reach done",
         )
