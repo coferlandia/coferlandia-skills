@@ -11,7 +11,7 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.16"
+  version: "4.17"
   category: engineering
   status: active
   tested: "2026-12-06 - mode-aware Developer/Debugger termination, worker-role convergence, execution integrity, and reviewer separation covered by repository contract tests."

@@ -185,11 +185,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.34.0 — 2026-12-07**
+**v2.35.0 — 2026-12-08**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| project-orchestrator | 2.21 | Adds opt-in supervisor-authorized write scope and protected validation artifacts bound to exact Git/task evidence. |
+| software-development | 4.17 | Requires proportional validation scope, frequency and execution placement while preserving complete invariants and mandatory evidence. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

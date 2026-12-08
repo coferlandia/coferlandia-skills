@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## v2.35.0 (2026-12-08)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.16 | 4.17 | Requires proportional validation scope, frequency and execution placement while preserving complete invariants and mandatory evidence. |
+
+### Repository and protocol
+
+- Updates Chat Coder from 1.13.0 to 1.14.0 with proportional Test Impact planning and authorized execution precedence.
+- Defines shared CI infrastructure as a stable capability boundary.
+- Requires separate control-authority approval for repository-owned remote Development adaptation.
+- Extends existing focused prompt and delivery contract tests.
+
+### Plugin and packaging
+
+- Ships the updated software-development skill, Chat Coder prompt and shared Development validation policy.
+
+### Migration or compatibility
+
+- Existing required checks and Qualification strategy ownership remain binding.
+- No CI infrastructure, workflow, runtime or schema changes are introduced.
+
 ## v2.34.0 (2026-12-07)
 
 ### Skills
