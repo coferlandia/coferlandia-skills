@@ -41,6 +41,12 @@ class ChatCoderTestImpactContractTests(unittest.TestCase):
         self.assertIn("expensive/heavy", self.text)
         self.assertIn("why a cheaper level would lose semantics", self.text)
 
+    def test_validation_scope_frequency_and_environment_are_proportional(self):
+        self.assertIn("applicable stage/frequency and existing authorized execution environment", self.text)
+        self.assertIn("proportionally to affected invariants and change risk", self.text)
+        self.assertIn("upstream integration contracts", self.text)
+        self.assertIn("existing required checks remain binding", self.text)
+
     def test_cost_never_authorizes_downgrading_real_semantics(self):
         for semantic in (
             "database",

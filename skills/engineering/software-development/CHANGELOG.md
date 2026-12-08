@@ -1,5 +1,11 @@
 # Changelog — software-development
 
+## 4.17 — 2026-12-08
+
+### Changed
+
+- Requires proportional validation scope, frequency and execution placement while preserving complete invariants and mandatory evidence.
+
 ## 4.16 — 2026-12-06
 
 ### Changed
