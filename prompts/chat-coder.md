@@ -123,7 +123,7 @@ Heavy-test justification:
 - NONE | <why a cheaper level would lose semantics>
 
 Expected validation surface:
-- ...
+- <applicable stage/frequency and existing authorized execution environment>
 
 Repository-owned performance budget/tooling:
 - <discovered authority | NONE>
@@ -155,6 +155,8 @@ Tier 4 — migration/history/E2E/full-stack
 ```
 
 Use the cheapest test level that preserves the complete invariant. Tier 3/4 tests, or any test the repository classifies as expensive/heavy, require a concrete Heavy-test justification explaining why a cheaper level would lose semantics.
+
+Choose validation scope, stage/frequency and execution environment proportionally to affected invariants and change risk. Validate the repository's changes and upstream integration contracts; justify broader upstream suites only when an affected invariant requires them. Prefer existing authorized local or dedicated environments for specialized, costly or architecture-specific checks. Apply the shared CI capability and required-evidence boundary in `_protocol/delivery/DEVELOPMENT_VALIDATION.md`; existing required checks remain binding until an explicitly approved repository contract change takes effect.
 
 Cost optimization must not replace a test with a cheaper level when that would lose real database, authentication, tenancy, locks, transactions, migrations, network, side effects, or equivalent system guarantees. A cheaper test must not replace integration or end-to-end authority merely because it executes faster; correctness and the complete invariant remain controlling.
 
@@ -252,9 +254,9 @@ Immediately before the terminal development review and handoff, discover and run
 
 Development requirements do not weaken merely because the active Chat client cannot execute them locally. Resolve where the required checks can run using `_protocol/delivery/DEVELOPMENT_VALIDATION.md` when that shared protocol is available:
 
-1. Prefer direct execution in the active development environment when it can correctly run every applicable required check.
+1. Prefer direct execution in the active development environment, or another existing authorized local/dedicated execution environment, when it can correctly run every applicable required check and return fresh candidate-bound evidence.
 2. If direct execution is unavailable, look for a current repository-owned remote Development contract, canonically `.coferlandia/development/validation.json`, validate its fingerprint and declared GitHub workflow/gate, and read its declared submission mode.
-3. When that contract is absent and an installed `coferlandia-ci-adapter` supports remote Development adaptation, Chat Coder may explicitly delegate only the minimum bootstrap needed to execute its required Development checks. Derive commands, services, runner labels, shell and paths from repository truth; never invent them.
+3. When that contract is absent, obtain explicit control-authority approval for a repository-owned need to create a remote Development surface before delegating to an installed `coferlandia-ci-adapter`. Only after that approval may Chat Coder delegate only the minimum bootstrap needed. Work-item implementation authority or an unavailable execution environment alone does not authorize adaptation. Derive commands, services, runner labels, shell and paths from repository truth; never invent them.
 4. If the contract declares `existing-pr-events`, create or reuse the one allowed Draft PR before remote validation and observe its declared event-driven Development gate. When `submission.trigger.kind` is `pull-request-label`, first reconstruct current PR/head/base/fingerprint and compatible runs; add the declared label only when fresh execution is needed and no compatible queued/running/successful request exists. Respect declared base branches. Keep the label through bounded, atomically published correction candidates so synchronization requests fresh validation; do not publish intermediate edits while armed. After current GREEN evidence and final review, remove the label before writing READY_FOR_CI. This Development stage leaves the PR Draft: only an already-resolved GITHUB_NATIVE `ci` owns the Ready transition; `chat dev` stops and explicit LOCAL follows its own lifecycle. If that mode also declares an exact-head dispatch fallback, use the fallback only when the normal event surface cannot produce fresh evidence for the current Draft candidate.
 5. If the contract declares primary `workflow-dispatch-exact-head`, do not wait for or manufacture a PR event. Dispatch only the repository-declared trusted control ref (`control_ref`) with the current Draft PR number plus exact current head SHA, after checking for a compatible queued/running/completed request so reentry does not create duplicates. Never dispatch the candidate branch as control-plane authority.
 6. Observe only the declared Development gate for the exact current PR head SHA and current Development contract fingerprint. Pending, skipped, cancelled, stale, superseded, old-SHA or old-fingerprint evidence is not GREEN.
@@ -287,7 +289,7 @@ Environment change: YES | NO
 
 Never expose secret values. Synchronize `.env.example` or the repository's equivalent environment template when applicable, and update repository-owned deployment/runbook documentation when the operational contract changed. Discover and execute any repository-owned deterministic environment/configuration contract checker. If required environment documentation, synchronization, deployment instructions, or deterministic validation is missing, stale, contradictory or no authorized Development execution backend can execute it, treat that as a development blocker.
 
-Do not emit `READY_FOR_CI` while an applicable required development check is failing, skipped, unknown, stale, or was run against an older candidate SHA. A required versioned derived artifact that is missing, stale, manually approximated instead of produced by the repository-owned mechanism, or would still change under an applicable deterministic generation/freshness check is also a development blocker. Reproducible diagnostic/report outputs that are not repository-declared versioned contracts are not required candidate files and do not block readiness solely because a committed snapshot is absent or stale. When local execution is unavailable, require fresh repository-owned remote Development evidence rather than reporting readiness without execution.
+Do not emit `READY_FOR_CI` while an applicable required development check is failing, skipped, unknown, stale, or was run against an older candidate SHA. A required versioned derived artifact that is missing, stale, manually approximated instead of produced by the repository-owned mechanism, or would still change under an applicable deterministic generation/freshness check is also a development blocker. Reproducible diagnostic/report outputs that are not repository-declared versioned contracts are not required candidate files and do not block readiness solely because a committed snapshot is absent or stale. When no authorized local execution is available, require fresh repository-owned remote Development evidence rather than reporting readiness without execution.
 
 These checks establish source-candidate development readiness only. They do not replace Qualification against the repository's effective or synthetic merge candidate.
 

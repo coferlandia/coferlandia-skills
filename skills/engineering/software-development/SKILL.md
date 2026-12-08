@@ -325,6 +325,8 @@ Study + Test Impact + approved/executable plan
 
 Tests, acceptance criteria, A/B runs, migrations, benchmarks, external proofs, and discovered in-scope regressions are evidence inside the implementation loop, not lifecycle phases or approval checkpoints. The approved plan/work contract authorizes bounded corrections; re-approval is required only for material changes to scope, architecture, public/shared contracts, compatibility, destructive behavior, dependencies, or another reserved decision. Durable status records are for blockers, authority decisions, and terminal handoffs, not internal iterations.
 
+At Test Impact planning, match validation scope, stage/frequency and execution environment to affected invariants and risk. Use the least costly test level that preserves the complete invariant, validate repository changes and upstream integration contracts, and justify broader dependency suites only when needed. Prefer existing authorized local/dedicated execution for specialized or costly checks with fresh candidate-bound evidence. Existing required checks remain binding until an explicitly approved repository contract change takes effect. Apply the stable shared CI capability boundary and remote-adaptation approval rule in `_protocol/delivery/DEVELOPMENT_VALIDATION.md`.
+
 ### Execution integrity
 
 The assigned work contract is the source of authorized scope. Read it completely, use only the bounded repository/dependency context needed to execute or review it correctly, and complete every authorized and feasible obligation before reporting completion.

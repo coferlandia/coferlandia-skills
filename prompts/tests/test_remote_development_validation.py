@@ -19,6 +19,16 @@ class ChatCoderRemoteDevelopmentTests(unittest.TestCase):
         self.assertIn("current Development contract fingerprint", text)
         self.assertIn("Block only when no authorized Development execution backend", text)
 
+    def test_remote_bootstrap_requires_separate_repository_need_and_approval(self):
+        text = PROMPT.read_text(encoding="utf-8")
+        protocol = PROTOCOL.read_text(encoding="utf-8")
+        self.assertIn("explicit control-authority approval for a repository-owned need", text)
+        self.assertIn("unavailable execution environment alone does not authorize adaptation", text)
+        self.assertIn("separately from ordinary work-item implementation authority", protocol)
+        self.assertIn("existing authorized local/dedicated execution cannot satisfy", protocol)
+        self.assertIn("stable capability boundary", protocol)
+        self.assertIn("demonstrated cross-project need and separate approval", protocol)
+
     def test_exact_head_dispatch_is_bounded_fallback_not_qualification(self):
         text = PROMPT.read_text(encoding="utf-8")
         protocol = PROTOCOL.read_text(encoding="utf-8")

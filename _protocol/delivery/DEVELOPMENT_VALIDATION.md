@@ -46,13 +46,15 @@ Prefer repository-owned affected/scoped routing when it exists. Development shou
 
 A script shared with Qualification is acceptable only when repository policy independently declares it as a Development check and its normal execution cost is genuinely compatible with iterative Development feedback. Remote execution being available does not make an otherwise expensive Qualification suite a suitable Development gate.
 
+Treat shared CI infrastructure as a stable capability boundary. Select existing authorized execution surfaces according to test semantics, risk, architecture, capacity and the approved stage/frequency. Specialized checks can execute locally or in an existing dedicated environment with fresh candidate-bound evidence. Existing required checks remain binding until an explicitly approved repository contract change takes effect. Shared infrastructure changes require a demonstrated cross-project need and separate approval; a single project's test or an agent's missing tools alone is not sufficient.
+
 ## Execution precedence
 
 A Development controller resolves validation in this order:
 
-1. Execute the repository-owned Development checks directly when the active environment can do so correctly.
+1. Execute the repository-owned Development checks directly in the active environment or another existing authorized local/dedicated execution environment that can run them correctly and return fresh candidate-bound evidence.
 2. When direct execution is unavailable, use a current repository-owned remote Development contract according to its declared primary submission mode.
-3. When that contract is absent and the explicitly available repository adapter is authorized to materialize it, delegate only the minimal Development adaptation and then use the resulting remote surface.
+3. When that contract is absent, delegate only the minimal Development adaptation to the available repository adapter after explicit control-authority approval of a repository-owned need for the new surface. If that approval is absent, preserve the existing execution contract.
 4. Block when no authorized execution backend can produce fresh evidence for the exact candidate.
 
 This precedence is about **where Development checks execute**. It does not select or fall back between Qualification strategies.
@@ -172,9 +174,11 @@ A repository may technically reuse scripts between Development and Qualification
 
 ## Adapter bootstrap
 
-When Chat Coder has explicit authority to implement a work item, it may delegate creation of the missing remote Development surface to an installed `coferlandia-ci-adapter` if:
+Chat Coder may delegate creation of a missing remote Development surface to an installed `coferlandia-ci-adapter` when all of these conditions hold:
 
-- local required checks cannot execute correctly;
+- a repository-owned need for a persistent remote Development surface is established, beyond the limitations of the active agent or its environment;
+- the control authority explicitly approves that adaptation, separately from ordinary work-item implementation authority;
+- existing authorized local/dedicated execution cannot satisfy the approved repository need;
 - the repository does not already own an equivalent current Development surface;
 - repository facts needed to render the contract are deterministic;
 - the adaptation changes only the bounded Development contract/workflow;
