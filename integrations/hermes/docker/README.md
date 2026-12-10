@@ -34,6 +34,13 @@ that nested mountpoint inside the guard while the guard is writable and fixes ow
 Hub volume before gateways start; runtime services then remount the parent local-skills trees read-only.
 The bootstrap also owns the shared Kanban volume with the configured worker UID/GID before gateways start, so supervisor, developer and reviewer can use the same durable SQLite board without root-owned lock or WAL sidecars blocking non-root workers.
 
+The workers keep launcher-owned dependency publication state in the existing private writable
+`/tmp/hermes-runtime` tmpfs (`HERMES_INSTALL_STATE_DIR=/tmp/hermes-runtime/install-state`).
+This isolates official-image launcher recovery from persistent role homes and read-only configuration
+bind mounts. Apply the configuration by recreating the affected workers while preserving volumes;
+retain existing home journals and do not run package-manager repair against mounted configuration.
+The supervisor retains its existing install-state behavior.
+
 The portable Docker lane is intentionally a **single native board per Compose project**. The shared
 Kanban volume is also the native Kanban home (`HERMES_KANBAN_HOME=/kanban`), and the supported board
 slug is Hermes' native `default`; the existing `HERMES_KANBAN_DB=/kanban/kanban.db` pin remains in

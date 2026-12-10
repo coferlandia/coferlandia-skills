@@ -25,6 +25,7 @@ x-worker-common: &worker-common
   environment: &worker-environment
     HOME: /opt/worker
     HERMES_HOME: /opt/worker
+    HERMES_INSTALL_STATE_DIR: /tmp/hermes-runtime/install-state
     HERMES_WRITE_SAFE_ROOT: /workspace
     HERMES_KANBAN_HOME: /kanban
     HERMES_KANBAN_DB: /kanban/kanban.db
