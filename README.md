@@ -185,11 +185,7 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.35.0 — 2026-12-08**
-
-| Changed skill | Version | Main change |
-|---|---:|---|
-| software-development | 4.17 | Requires proportional validation scope, frequency and execution placement while preserving complete invariants and mandatory evidence. |
+**v2.35.1 — 2026-12-09**
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v2.35.1 (2026-12-09)
+
+### Repository and protocol
+
+- Isolates official-image Hermes worker launcher state in the existing private runtime tmpfs to prevent recovery from attempting to replace read-only configuration binds.
+- Adds focused Docker provisioning regression coverage.
+
+### Migration or compatibility
+
+- Recreate affected workers from the reviewed Compose configuration, preserving persistent volumes and role isolation. No Hermes image or supervisor change.
+
 ## v2.35.0 (2026-12-08)
 
 ### Skills
