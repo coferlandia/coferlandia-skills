@@ -447,6 +447,27 @@ class HermesDockerRunnerTests(unittest.TestCase):
         self.assertGreaterEqual(text.count("create_host_path: false"), 10)
 
 
+    def test_worker_launcher_state_is_private_and_ephemeral(self):
+        text = COMPOSE.read_text(encoding="utf-8")
+        common, services = text.split("\nservices:\n", 1)
+        env = common.split("  environment: &worker-environment\n", 1)[1]
+        self.assertIn("    HERMES_INSTALL_STATE_DIR: /tmp/hermes-runtime/install-state\n", env)
+        self.assertIn(
+            "    - /tmp/hermes-runtime:rw,nosuid,nodev,noexec,size=16m,mode=0700,"
+            "uid=${HERMES_WORKER_UID:-10000},gid=${HERMES_WORKER_GID:-10000}\n",
+            common,
+        )
+        supervisor, workers = services.split("\n  developer:\n", 1)
+        self.assertNotIn("HERMES_INSTALL_STATE_DIR", supervisor)
+        developer, reviewer = workers.split("\n  reviewer:\n", 1)
+        reviewer = reviewer.split("\nvolumes:\n", 1)[0]
+        for role in (developer, reviewer):
+            self.assertIn("    <<: *worker-common\n", role)
+            self.assertIn("      <<: *worker-environment\n", role)
+            self.assertNotIn("HERMES_INSTALL_STATE_DIR", role)
+            self.assertNotIn("target: /tmp/hermes-runtime", role)
+        self.assertEqual(text.count("HERMES_INSTALL_STATE_DIR:"), 1)
+
     def test_worker_dispatcher_lock_namespace_is_private_but_native_board_paths_stay_shared(self):
         text = COMPOSE.read_text(encoding="utf-8")
         bootstrap = text.split("\n  bootstrap:", 1)[1].split("\n  supervisor:", 1)[0]
