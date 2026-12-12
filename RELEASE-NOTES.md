@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v2.35.2 (2026-12-12)
+
+### Repository and protocol
+
+- Documents the runtime-neutral agile engineering foundations and maps existing delivery responsibilities to their authoritative contracts without changing Skill, prompt, controller, or runtime behavior.
+
 ## v2.35.1 (2026-12-09)
 
 ### Repository and protocol
