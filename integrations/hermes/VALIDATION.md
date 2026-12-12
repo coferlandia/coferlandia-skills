@@ -623,6 +623,20 @@ Resume/retry through the native approved recovery path.
 - changed candidate cannot advance from stale run state;
 - no replacement card is created merely because the worker failed.
 
+### Optional bounded Analyst continuation
+
+When the selected deployment claims bounded Analyst delegation, exercise the existing P07/P08/P09/P10
+boundaries with disposable work: direct executable work without Analyst; a material blocker with an
+authorized grouped deterministic check and original-task resume; a semantic read-only evidence
+assignment where necessary; and independent review/rework without another Analyst by default.
+Interrupt before block, after evidence execution and before unblock. Missing/truncated or stale
+receipts, unresolved or unsafe results, duplicate or unauthorized requests, exhausted budget and
+uncertain ownership must not authorize continuation. A material contract change requires revised
+approval and invalidates affected evidence. Verify exact input identity, unchanged read-only subject,
+settled run, no duplicate effects, accepted receipts and authorized native resume. Use existing
+fixture/run records; static contract assertions do not establish runtime PASS. This optional mapping
+does not introduce a general requirement to enable Analyst or a new model-performance gate.
+
 # P11 — Repeat provisioning and unrelated-state preservation
 
 Required: both modes.
