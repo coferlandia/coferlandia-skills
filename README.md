@@ -1,6 +1,6 @@
 # coferlandia-skills
 
-Operational contracts and reusable Chat delivery controllers for AI agents working on real software projects.
+A runtime-neutral agile software engineering framework for human and agentic teams, delivered through operational Agent Skills and reusable Chat delivery controllers.
 
 Coferlandia Skills turns general-purpose models into specialized collaborators with explicit responsibilities, bounded authority, deterministic tooling, and auditable outcomes. The repository follows the [Agent Skills](https://agentskills.io) specification for its public skills and additionally maintains a public Chat prompt family for Planning, Development, independent Review, Qualification, Integration, aggregate Release, and explicit emergency Hotfix orchestration.
 
@@ -23,6 +23,17 @@ It is probably not the right fit when you only need isolated prompt snippets, ex
 - **Every responsibility has one owner.** Planning, architecture, implementation, Qualification, Integration, release publication, emergency orchestration, and durable knowledge are not silently duplicated.
 - **Autonomy remains supervised and traceable.** Human or agentic control authorities may approve work, but consequential decisions and evidence remain inspectable.
 - **Controllers compose without becoming inseparable.** They support complete workflows while remaining independently useful.
+
+### Agile engineering foundations
+
+Coferlandia Skills adapts established engineering practices to supervised human and agentic work:
+
+- **Product value and empirical improvement** — clarify outcomes, prioritize a backlog, and inspect delivered increments and evidence, drawing on the [Scrum Guide](https://scrumguides.org/).
+- **Continuous flow** — prefer small, executable work items, make blockers and dependencies visible, and manage work in progress according to available capacity, drawing on the [Kanban Guide](https://kanbanguides.org/).
+- **Built-in quality** — use simple design, test-driven development, refactoring, and fast feedback, drawing on [Extreme Programming](https://agilealliance.org/glossary/xp/).
+- **Reliable delivery** — use proportionate automated validation, independent peer review, and frequent integration, drawing on [DORA's continuous delivery practices](https://dora.dev/).
+
+These are methodological foundations, not a requirement to adopt Scrum events or fixed-length sprints. The actual execution and quality policies remain in the existing role and delivery contracts. The [Skills Guide](./SKILLS-GUIDE.md#agile-engineering-responsibilities) maps these responsibilities to their owners.
 
 ### Runtime-neutral control authority
 
@@ -185,7 +196,7 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.35.1 — 2026-12-09**
+**v2.35.2 — 2026-12-12**
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
