@@ -17,6 +17,22 @@ Use [`skills/INDEX.md`](./skills/INDEX.md) as the canonical Agent Skill inventor
 - For release Qualification, `local-release` is `LOCAL`, while explicit `chat-release` is `GITHUB_NATIVE`.
 - No LOCAL/GITHUB_NATIVE surface silently falls back to the other.
 
+## Agile engineering responsibilities
+
+Apply the framework through the existing contracts rather than introducing another lifecycle or mandatory agent hierarchy.
+
+| Responsibility | Authoritative contract |
+|---|---|
+| Product intent, priorities, work refinement and tracking | [Coferlandia Project Manager](./skills/ops/coferlandia-project-manager/SKILL.md) |
+| Material architecture decisions | [The Architect](./skills/engineering/the-architect/SKILL.md) |
+| Technical analysis, implementation, test impact and review roles | [Software Development](./skills/engineering/software-development/SKILL.md) |
+| Authorized control, validation evidence and delivery boundaries | [Delivery Protocol](./_protocol/delivery/DELIVERY_PROTOCOL.md) |
+| Durable project knowledge | [Project Documentation Archivist](./skills/content/project-documentation-archivist/SKILL.md) |
+
+Work-item acceptance criteria describe the requested outcome. Readiness to execute comes from the applicable approved work contract; Analyst decomposition is optional when the contract is already executable. The shared delivery contracts establish the quality, evidence, independent review and Integration obligations. Ordinary completed development closes at verified Integration; release, deployment and operational acceptance remain separately governed.
+
+Choose the smallest sufficient increment and refine it proportionately. Use the selected tracking and execution surface to manage capacity and inspect outcomes; this guide does not prescribe additional board states, a scheduler, or an automated work-in-progress policy.
+
 ## Skill System
 
 | Skill | Use when | Delivers | Boundary |
