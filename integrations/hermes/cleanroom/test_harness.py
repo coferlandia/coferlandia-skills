@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from argparse import Namespace
 from pathlib import Path
 
@@ -228,7 +229,7 @@ class CleanroomHarnessTests(unittest.TestCase):
             self.assertIn(required_permission, after_harness_validation)
         self.assertIn("continue-on-error: true", after_harness_validation)
         self.assertIn("HERMES_CLEANROOM_MODEL_API_KEY: ${{ secrets.HERMES_CLEANROOM_MODEL_API_KEY }}", after_execute)
-        self.assertIn("HERMES_CLEANROOM_GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}", after_execute)
+        self.assertIn("HERMES_CLEANROOM_GITHUB_TOKEN: ${{ steps.app-token.outcome == 'success' && steps.app-token.outputs.token || '' }}", after_execute)
         self.assertIn('if [[ "$DISPATCH_REF" != "$DEFAULT_BRANCH" ]]', workflow)
         self.assertIn('if [[ -n "$REQUESTED_REVISION" && "$REQUESTED_REVISION" != "$TRUSTED_REVISION" ]]', workflow)
         self.assertIn(
@@ -238,24 +239,96 @@ class CleanroomHarnessTests(unittest.TestCase):
 
     def test_app_installation_token_scope_without_user_role(self):
         repository = "example-org/example-repo"
-        report = harness.EvidenceReport(mode="controller-supervised")
+        valid_repo = {"full_name": repository, "permissions": {"push": True, "admin": False, "maintain": False}}
+        valid_scope = {"total_count": 1, "repositories": [{"full_name": repository}]}
+        cases = [
+            ("valid", valid_repo, valid_scope, True),
+            ("missing permissions", {"full_name": repository}, valid_scope, False),
+            ("missing identity", {"permissions": valid_repo["permissions"]}, valid_scope, False),
+            ("admin", {**valid_repo, "permissions": {"push": True, "admin": True}}, valid_scope, False),
+            ("maintain", {**valid_repo, "permissions": {"push": True, "admin": False, "maintain": True}}, valid_scope, False),
+            ("no push", {**valid_repo, "permissions": {"push": False, "admin": False}}, valid_scope, False),
+            ("unknown admin", {**valid_repo, "permissions": {"push": True}}, valid_scope, False),
+            ("malformed permissions", [], valid_scope, False),
+            ("wrong repo", {**valid_repo, "full_name": "example-org/other"}, valid_scope, False),
+            ("malformed scope", valid_repo, [], False),
+            ("missing scope", valid_repo, {}, False),
+            ("wrong scope", valid_repo, {"total_count": 1, "repositories": [{"full_name": "example-org/other"}]}, False),
+            ("broad scope", valid_repo, {"total_count": 2, "repositories": valid_scope["repositories"] + [{"full_name": "example-org/other"}]}, False),
+            ("inconsistent scope", valid_repo, {"total_count": 1, "repositories": valid_scope["repositories"] + [None]}, False),
+            ("boolean count", valid_repo, {**valid_scope, "total_count": True}, False),
+        ]
+
+        for label, repo_payload, scope_payload, expected in cases:
+            with self.subTest(label=label):
+                report = harness.EvidenceReport(mode="controller-supervised")
+                ctx = Namespace(args=Namespace(repository=repository))
+
+                class AppRunner:
+                    def run(self, name, args, **kwargs):
+                        if args == ["gh", "api", f"repos/{repository}"]:
+                            payload = repo_payload
+                        elif args == ["gh", "api", "installation/repositories"]:
+                            payload = scope_payload
+                        else:
+                            raise AssertionError(f"unexpected command: {args}")
+                        return Namespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+                runner = AppRunner()
+                runner.report = report
+                self.assertEqual(harness.verify_github_token_scope(ctx, runner, "synthetic-app-token"), expected)
+                self.assertNotIn("example-org/other", json.dumps(report.to_json_obj()))
+
+    def test_app_scope_api_failure_and_invalid_json_fail_closed(self):
+        repository = "example-org/example-repo"
         ctx = Namespace(args=Namespace(repository=repository))
+        valid_repo = {"full_name": repository, "permissions": {"push": True, "admin": False}}
 
-        class AppRunner:
-            def run(self, name, args, **kwargs):
-                if args[:3] == ["gh", "api", "graphql"]:
-                    payload = {"data": {"repository": {"viewerPermission": None}}}
-                elif args == ["gh", "api", f"repos/{repository}"]:
-                    payload = {"full_name": repository, "permissions": {"push": True, "admin": False, "maintain": False}}
-                elif args == ["gh", "api", "installation/repositories"]:
-                    payload = {"total_count": 1, "repositories": [{"full_name": repository}]}
-                else:
-                    raise AssertionError(f"unexpected command: {args}")
-                return Namespace(returncode=0, stdout=json.dumps(payload), stderr="")
+        for replies in (
+            [Namespace(returncode=1, stdout="", stderr="error")],
+            [Namespace(returncode=0, stdout="{", stderr="")],
+            [Namespace(returncode=0, stdout=json.dumps(valid_repo), stderr=""), Namespace(returncode=1, stdout="", stderr="error")],
+            [Namespace(returncode=0, stdout=json.dumps(valid_repo), stderr=""), Namespace(returncode=0, stdout="{", stderr="")],
+        ):
+            runner = mock.Mock()
+            runner.report = harness.EvidenceReport(mode="controller-supervised")
+            runner.run.side_effect = replies
+            self.assertFalse(harness.verify_github_token_scope(ctx, runner, "synthetic-app-token"))
+            self.assertEqual(runner.report.events[-1].status, "FAIL")
 
-        runner = AppRunner()
-        runner.report = report
-        self.assertTrue(harness.verify_github_token_scope(ctx, runner, "synthetic-app-token"))
+    def test_missing_token_or_unverified_scope_prevents_fixture_and_provisioning(self):
+        for token, expected_code, expected_exit in (
+            ("", "CLEANROOM_BLOCKED_GITHUB_CREDENTIAL", 2),
+            ("synthetic-app-token", "CLEANROOM_CONFORMANCE_FAILED", 1),
+        ):
+            with self.subTest(token_present=bool(token)), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                source = root / "source"
+                validation = source / "integrations" / "hermes" / "VALIDATION.md"
+                validation.parent.mkdir(parents=True)
+                validation.write_text("synthetic", encoding="utf-8")
+                output = root / "output"
+                args = harness.build_parser().parse_args([
+                    "run", "--source-root", str(source), "--output-dir", str(output),
+                    "--work-root", str(root), "--repository", "example-org/example-repo",
+                    "--run-id", "123", "--coferlandia-revision", "a" * 40,
+                    "--provider", "openrouter", "--model", "synthetic-model",
+                    "--confirm-disposable-writes", "true",
+                ])
+                with mock.patch.dict(os.environ, {
+                    "HERMES_CLEANROOM_MODEL_API_KEY": "synthetic-model-key",
+                    "HERMES_CLEANROOM_GITHUB_TOKEN": token,
+                }), mock.patch.object(harness.CommandRunner, "run", return_value=Namespace(stdout="a" * 40)), \
+                     mock.patch.object(harness, "verify_github_token_scope", return_value=False) as scope, \
+                     mock.patch.object(harness, "install_hermes") as install, \
+                     mock.patch.object(harness, "create_github_fixture") as fixture:
+                    self.assertEqual(harness.run(args), expected_exit)
+                    install.assert_not_called()
+                    fixture.assert_not_called()
+                    self.assertEqual(scope.call_count, int(bool(token)))
+                report = json.loads((output / "hermes-cleanroom.json").read_text(encoding="utf-8"))
+                self.assertEqual(report["cleanroom_code"], expected_code)
+                self.assertEqual(report["properties"]["P06"], "UNVERIFIED")
 
     def test_fixture_allowlist_has_only_cleanroom_paths(self):
         prefix = "integrations/hermes/cleanroom-fixture/"

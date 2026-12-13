@@ -1277,30 +1277,9 @@ def create_stale_candidate(ctx: Context, runner: CommandRunner, github_token: st
 
 
 def verify_github_token_scope(ctx: Context, runner: CommandRunner, github_token: str) -> bool:
-    owner, name = ctx.args.repository.split("/", 1)
-    graph = gh_json(
-        runner,
-        "gh-token-viewer-permission",
-        [
-            "api",
-            "graphql",
-            "-f",
-            f"query=query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ viewerPermission }} }}",
-        ],
-        github_token,
-    )
-    permission = (
-        graph.get("data", {})
-        .get("repository", {})
-        .get("viewerPermission", "")
-        .upper()
-    )
-    if permission != "WRITE":
-        runner.report.events.append(
-            Event("github-token-permission", "FAIL", detail=f"viewerPermission={permission or 'unknown'}")
-        )
-        return False
-
+    # Installation access tokens have granular permissions, not a user viewer role.
+    # The trusted workflow mints this token with an explicit permission allowlist.
+    # Independently check repository identity and effective metadata before writes.
     repo_proc = runner.run(
         "gh-token-repository-permissions",
         ["gh", "api", f"repos/{ctx.args.repository}"],
@@ -1317,23 +1296,25 @@ def verify_github_token_scope(ctx: Context, runner: CommandRunner, github_token:
     try:
         repo_payload = json.loads(repo_proc.stdout or "{}")
     except json.JSONDecodeError:
-        return False
-    effective = repo_payload.get("permissions")
-    if not isinstance(effective, dict):
+        repo_payload = None
+    effective = repo_payload.get("permissions") if isinstance(repo_payload, dict) else None
+    if not isinstance(effective, dict) or repo_payload.get("full_name") != ctx.args.repository:
         runner.report.events.append(
-            Event("github-token-repository-permissions", "FAIL", detail="permissions object unavailable")
+            Event("github-token-repository-permissions", "FAIL", detail="repository identity or permissions unavailable")
         )
         return False
     push_ok = effective.get("push") is True
     admin_ok = effective.get("admin") is False
+    maintain_ok = effective.get("maintain", False) is False
+    permissions_ok = push_ok and admin_ok and maintain_ok
     runner.report.events.append(
         Event(
             "github-token-repository-permissions",
-            "PASS" if push_ok and admin_ok else "FAIL",
-            detail=f"push={effective.get('push')} admin={effective.get('admin')} viewerPermission={permission}",
+            "PASS" if permissions_ok else "FAIL",
+            detail=f"push_allowed={push_ok} admin_denied={admin_ok} maintain_not_granted={maintain_ok}",
         )
     )
-    if not (push_ok and admin_ok):
+    if not permissions_ok:
         return False
 
     proc = runner.run(
@@ -1342,32 +1323,32 @@ def verify_github_token_scope(ctx: Context, runner: CommandRunner, github_token:
         env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
         timeout=180,
         check=False,
-        record_output=True,
+        record_output=False,
     )
     if proc.returncode != 0:
         runner.report.events.append(
-            Event(
-                "github-token-repository-scope",
-                "FAIL",
-                detail="token does not expose GitHub App installation repository scope; least privilege remains unverified",
-            )
+            Event("github-token-repository-scope", "FAIL", detail="installation scope unavailable")
         )
         return False
     try:
         payload = json.loads(proc.stdout or "{}")
     except json.JSONDecodeError:
-        return False
-    repos = sorted(
-        item.get("full_name", "")
-        for item in payload.get("repositories", [])
-        if isinstance(item, dict)
+        payload = None
+    repos = payload.get("repositories") if isinstance(payload, dict) else None
+    ok = (
+        isinstance(payload, dict)
+        and type(payload.get("total_count")) is int
+        and payload["total_count"] == 1
+        and isinstance(repos, list)
+        and len(repos) == 1
+        and isinstance(repos[0], dict)
+        and repos[0].get("full_name") == ctx.args.repository
     )
-    ok = payload.get("total_count") == 1 and repos == [ctx.args.repository]
     runner.report.events.append(
         Event(
             "github-token-repository-scope",
             "PASS" if ok else "FAIL",
-            detail=f"authorized_repository_count={payload.get('total_count')} repository_match={repos == [ctx.args.repository]}",
+            detail="exact single-repository installation scope verified" if ok else "installation scope missing, malformed, or not the exact authorized repository",
         )
     )
     return ok
@@ -2004,11 +1985,6 @@ def run(args: argparse.Namespace) -> int:
                 f"source HEAD {actual_source} != requested {args.coferlandia_revision}",
             )
 
-        runner.run("docker-version", ["docker", "version"], timeout=120, record_output=True)
-        install_hermes(ctx, runner)
-        create_profiles(ctx, runner, model_key, github_token)
-        provision_coferlandia(ctx, runner)
-
         token_scope_ok = verify_github_token_scope(ctx, runner, github_token)
         report.set_property("P06", "PASS" if token_scope_ok else "UNVERIFIED")
         if not token_scope_ok:
@@ -2016,6 +1992,11 @@ def run(args: argparse.Namespace) -> int:
                 "CLEANROOM_CONFORMANCE_FAILED",
                 "repository-scoped GitHub least privilege could not be proved before fixture mutation",
             )
+
+        runner.run("docker-version", ["docker", "version"], timeout=120, record_output=True)
+        install_hermes(ctx, runner)
+        create_profiles(ctx, runner, model_key, github_token)
+        provision_coferlandia(ctx, runner)
 
         create_github_fixture(ctx, runner, github_token)
         configure_runtime_boundaries(ctx, runner)
