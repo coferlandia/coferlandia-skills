@@ -196,7 +196,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.35.2 — 2026-12-12**
+**v2.36.0 — 2026-12-12**
+
+| Changed skill | Version | Main change |
+|---|---:|---|
+| software-development | 4.19 | Adds optional bounded Analyst investigation and authorized evidence-based continuation without changing the direct implementation path or independent review. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

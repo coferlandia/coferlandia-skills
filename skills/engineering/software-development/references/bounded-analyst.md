@@ -25,15 +25,17 @@ investigation does not manufacture a decomposition, task graph, or synthetic REQ
 When existing evidence is insufficient, Analyst returns a durable checkpoint and one grouped
 request by default: request identity, contract and subject identity, check IDs, concrete questions,
 expected evidence, authorization limits, conclusions already reached and remaining questions.
-Use the existing authorized result/blocker record. The active control authority accepts or
+Use the existing authorized result/blocker record and the shared delivery protocol's authority and
+Minimum Necessary Role Knowledge. The active control authority accepts or
 rejects the request and the authorized controller owns effects and continuity. Validate current
 subject, authority, settled ownership, request identity and duplicate history, allowed scope
 and remaining budget before performing any effect.
 
 Run fully specified, authorized deterministic checks through existing execution capabilities.
 Only when semantic investigation is necessary may the control authority assign a bounded
-read-only investigation to an existing implementation role, with no production edits or
-publication authority; verify the assigned subject remains unchanged. Analyst and evidence
+read-only Developer investigation, not a feature assignment or a new implementation task.
+Return the requested evidence and terminate without implementation, reviewer coordination or
+publication; verify the assigned subject remains unchanged. Analyst and evidence
 workers do not select or dispatch other roles. A request is not shell execution authority.
 A further evidence round requires a documented new material gap and explicit approval within
 the remaining budget; otherwise return the unresolved blocker. Do not poll with a model,
