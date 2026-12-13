@@ -307,6 +307,35 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("Do not toggle Ready/Draft", text)
         self.assertIn("same-candidate transient failure", text)
 
+    def test_ci_allows_only_authorized_source_correction_return_to_draft(self):
+        text = (PROMPTS / "ci.md").read_text(encoding="utf-8")
+        activation = text.split("## Qualification activation barrier", 1)[1].split("### Premature activation recovery", 1)[0]
+        failure = text.split("## Failure loop", 1)[1].split("## Durable READY_FOR_MERGE", 1)[0]
+        for token in (
+            "Do not toggle Ready/Draft",
+            "stage transition for a source correction",
+            "does not authorize a same-candidate replacement activation",
+        ):
+            self.assertIn(token, activation)
+        for token in (
+            "repository policy requires Draft Development",
+            "same PR and controlling work item",
+            "invalidate old delivery eligibility",
+            "reconcile pending or uncertain effects",
+            "return the current open Ready PR to Draft once",
+            "verified current authority and exact head/base readback",
+            "Reentry observes the current state",
+            "old head's conversion-triggered run cannot establish readiness",
+            "genuinely new candidate has fresh complete Development validation",
+            "applicable adjunct evidence, independent review and durable READY_FOR_CI",
+            "If the correction produces no new candidate",
+            "same-candidate transient failure remains under the existing bounded retry rules",
+            "premature activation without valid prior readiness",
+            "Standalone Qualification without resolved Development authority",
+        ):
+            self.assertIn(token, failure)
+        self.assertIn("A new candidate invalidates old qualification evidence", failure)
+
     def test_ci_recovers_premature_ready_activation_only_from_preexisting_development_evidence(self):
         text = (PROMPTS / "ci.md").read_text(encoding="utf-8")
         self.assertIn("Premature activation recovery", text)

@@ -49,6 +49,22 @@ class ChatCoderRemoteDevelopmentTests(unittest.TestCase):
         self.assertIn("Remote Development validation", ready)
         self.assertIn("exact Candidate SHA", ready)
 
+    def test_remote_gate_does_not_implicitly_cover_required_adjuncts(self):
+        protocol = " ".join(PROTOCOL.read_text(encoding="utf-8").split())
+        ready = READY.read_text(encoding="utf-8")
+        for token in (
+            "not automatically every applicable repository-owned Development obligation",
+            "approved repository/work contract requires additional checks",
+            "exact workflow/job/check or command identity",
+            "candidate binding, accepted result and authorized execution route",
+            "Missing or ambiguous applicability/evidence fails closed",
+            "do not infer obligations solely from observed workflows or branch-protection contexts",
+            "do not substitute Qualification evidence for Development",
+        ):
+            self.assertIn(token, protocol)
+        self.assertIn("every applicable cheap deterministic development check", ready)
+        self.assertIn("no applicable required development check is failing, skipped, unknown", ready)
+
     def test_remote_workflow_authority_is_fail_closed(self):
         protocol = PROTOCOL.read_text(encoding="utf-8")
         for token in (

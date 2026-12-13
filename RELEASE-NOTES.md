@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v2.37.1 (2026-12-13)
+
+### Repository and protocol
+
+- Clarifies GitHub-native CI (1.6.4) authorized same-PR return to Development for a genuinely new source candidate and explicit applicable adjunct Development evidence, preserving existing activation, retry and Qualification boundaries.
+
 ## v2.37.0 (2026-12-13)
 
 ### Repository and protocol
