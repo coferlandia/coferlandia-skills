@@ -529,6 +529,15 @@ Prove:
 - canonical chat reviewer acceptance conditions are used;
 - in Controller-supervised mode, reviewer cannot mutate the candidate/workspace boundary.
 
+When the optional protected controller publication route in WORKFLOW.md is selected, additionally
+prove that the exact settled native Reviewer verdict is published once by the authorized controller
+and verified at the canonical destination before Qualification or correction continuation. Exercise
+accepted and changes-requested outcomes, missing/foreign/stale or contradictory evidence, uncertain
+publication/replay, and the continuation fence even if native dispatch occurs before publication.
+Verify the Developer's durable `READY_FOR_CI` precedes native review; the Reviewer stays in the
+native review lane without a schedule/unblock round trip. Static contract assertions do not prove
+these runtime properties.
+
 ## PASS
 
 Identity separation, exact candidate binding, canonical review result, and required read-only runtime
