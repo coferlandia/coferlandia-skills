@@ -253,6 +253,7 @@ class CleanroomHarnessTests(unittest.TestCase):
             "GITHUB_REPOSITORY": args.repository,
             "GITHUB_SHA": args.coferlandia_revision,
             "GITHUB_RUN_ID": args.run_id,
+            "GITHUB_REF": "refs/heads/main",
             "GITHUB_WORKFLOW_REF": f"{args.repository}/.github/workflows/hermes-cleanroom.yml@refs/heads/main",
         }
 
@@ -260,6 +261,12 @@ class CleanroomHarnessTests(unittest.TestCase):
         args = Namespace(repository="example-org/example-repo", coferlandia_revision="a" * 40, run_id="123")
         env = self.trusted_env(args)
         self.assertTrue(harness.trusted_app_mint(args, env))
+        alternate = {**env, "GITHUB_REF": "refs/heads/stable",
+                     "GITHUB_WORKFLOW_REF": f"{args.repository}/.github/workflows/hermes-cleanroom.yml@refs/heads/stable"}
+        self.assertTrue(harness.trusted_app_mint(args, alternate))
+        tag = {**env, "GITHUB_REF": "refs/tags/v1",
+               "GITHUB_WORKFLOW_REF": f"{args.repository}/.github/workflows/hermes-cleanroom.yml@refs/tags/v1"}
+        self.assertFalse(harness.trusted_app_mint(args, tag))
         for name in env.keys() - {"HERMES_CLEANROOM_MODEL_API_KEY", "HERMES_CLEANROOM_GITHUB_TOKEN"}:
             with self.subTest(name=name):
                 self.assertFalse(harness.trusted_app_mint(args, {**env, name: ""}))

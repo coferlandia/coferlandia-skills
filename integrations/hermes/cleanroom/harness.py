@@ -1281,6 +1281,8 @@ def create_stale_candidate(ctx: Context, runner: CommandRunner, github_token: st
 def trusted_app_mint(args: argparse.Namespace, env: dict[str, str]) -> bool:
     # This is a binding to the trusted workflow's successful pinned issuer output,
     # not a claim that an arbitrary local environment is a trusted execution.
+    # The workflow already verifies its dispatch ref is the default branch.
+    ref = env.get("GITHUB_REF", "")
     return bool(
         re.fullmatch(r"[1-9][0-9]*", env.get("HERMES_CLEANROOM_GITHUB_APP_INSTALLATION_ID", ""))
         and env.get("GITHUB_ACTIONS") == "true"
@@ -1288,7 +1290,9 @@ def trusted_app_mint(args: argparse.Namespace, env: dict[str, str]) -> bool:
         and env.get("GITHUB_REPOSITORY") == args.repository
         and env.get("GITHUB_SHA") == args.coferlandia_revision
         and env.get("GITHUB_RUN_ID") == args.run_id
-        and env.get("GITHUB_WORKFLOW_REF") == f"{args.repository}/.github/workflows/hermes-cleanroom.yml@refs/heads/main"
+        and ref.startswith("refs/heads/")
+        and len(ref) > len("refs/heads/")
+        and env.get("GITHUB_WORKFLOW_REF") == f"{args.repository}/.github/workflows/hermes-cleanroom.yml@{ref}"
     )
 
 

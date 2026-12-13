@@ -111,9 +111,21 @@ App only on this repository. Even if the installation can see more repositories,
 a token restricted to the current repository and the harness independently verifies that the token
 observes exactly one authorized repository before any synthetic GitHub mutation.
 
-The trusted workflow passes the token and its installation ID only when the pinned App token action actually succeeds. The harness binds that successful mint output to the trusted workflow, repository, run and revision. The explicit granular permission allowlist above restricts the issued token.
+The trusted workflow passes the token and its installation ID only when the pinned App token action
+actually succeeds. The harness binds that successful mint output to the trusted workflow, repository,
+run, revision and dispatch branch. The workflow checks that the dispatch branch is the default branch.
+The explicit granular permission allowlist above restricts the issued token.
 
-Before installing Hermes or creating any fixture, the harness checks REST repository identity, non-admin metadata, exact singleton installation repository scope and a read-only Administration permission probe (`GET /repos/{owner}/{repo}/keys`). The probe must return HTTP 403 with GitHub's specific App permission-denial message; success, rate limits, missing resources, authentication and transport failures remain unverified. Raw permission-probe responses are not recorded. Legacy collaborator `push` metadata is not evidence of an App Contents grant: effective write capability is established by the existing disposable branch, Issue, candidate push and PR operations. Full P06 remains UNVERIFIED until these operations and the existing Integration and runtime authority/isolation probes succeed. The installation ID is a workflow-produced runtime input, not an operator-configured variable or a substitute for the permission probes.
+Before installing Hermes or creating any fixture, the harness checks REST repository identity,
+non-admin metadata, exact singleton installation repository scope and a read-only Administration
+permission probe (`GET /repos/{owner}/{repo}/keys`). The probe must return HTTP 403 with GitHub's
+specific App permission-denial message; success, rate limits, missing resources, authentication and
+transport failures remain unverified. Raw permission-probe responses are not recorded. Legacy
+collaborator `push` metadata is not evidence of an App Contents grant: effective write capability is
+established by the existing disposable branch, Issue, candidate push and PR operations. Full P06
+remains UNVERIFIED until these operations and the existing Integration and runtime authority/isolation
+probes succeed. The installation ID is a workflow-produced runtime input, not an operator-configured
+variable or a substitute for the permission probes.
 
 See [GitHub's installation access token contract](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) and [List deploy keys (Administration: read)](https://docs.github.com/en/rest/deploy-keys/deploy-keys#list-deploy-keys).
 
