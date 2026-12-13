@@ -1,7 +1,7 @@
 ---
 name: ci
 description: "Generic Chat GitHub-native Qualification controller resolved directly, by explicit composition, or by the declared standalone Chat Coder default pipeline."
-version: "1.6.3"
+version: "1.6.4"
 stage: qualification
 status: active
 ---
@@ -100,7 +100,7 @@ This barrier validates that environment impact was recognized and mechanically c
 
 A repository may declare an optional GitHub submission `activation` in `.coferlandia/ci/profile.json`. Activation is a Qualification side effect and can never manufacture Development readiness. For `activation.kind = ready-for-review`, require an open Draft PR and validate the exact current `READY_FOR_CI` before activation, including candidate/head, observed Development base, current authoritative base/effective-candidate resolvability, review, environment, Development evidence and controlling work-item identity. Only then mark the PR Ready exactly once, immediately re-read PR state/head, and treat the resulting `ready_for_review` event as the repository-declared submission.
 
-Do not toggle Ready/Draft, remove/re-add activation state, or manufacture empty commits as a retry mechanism. If the profile omits `activation`, preserve the repository's legacy/passive existing-event semantics and observe only events that repository policy already authorizes.
+Do not toggle Ready/Draft, remove/re-add activation state, or manufacture empty commits as a retry mechanism. A genuine, authorized return to Development under the Failure loop is a stage transition for a source correction, not a retry mechanism. It does not authorize a same-candidate replacement activation. If the profile omits `activation`, preserve the repository's legacy/passive existing-event semantics and observe only events that repository policy already authorizes.
 
 ### Premature activation recovery
 
@@ -146,6 +146,10 @@ On reentry, reconstruct the exact PR/head/profile/run state from GitHub rather t
 ## Failure loop
 
 For a current RED gate, inspect the exact failing run/job/check. Classify repository/product defect versus transient/provider failure. When Chat capabilities and the approved work contract allow a bounded correction, use systematic debugging and return the defect to the Development implementation loop; batch the required in-scope correction, freeze a new candidate, perform fresh applicable Development validation plus terminal review, refresh `READY_FOR_CI`, and restart GitHub-native qualification for that new SHA.
+
+When the approved correction requires a new source candidate and repository policy requires Draft Development, hand control back to the authorized Development flow. Preserve the same PR and controlling work item, record the exact failed Qualification run/gate and candidate identity (or the explicit effective-candidate reconciliation blocker before submission), invalidate old delivery eligibility, and reconcile pending or uncertain effects before changing lifecycle state.
+
+The Development controller may return the current open Ready PR to Draft once under verified current authority and exact head/base readback. Reentry observes the current state rather than repeating the transition. The old head's conversion-triggered run cannot establish readiness for the new candidate. Do not reactivate Qualification until a genuinely new candidate has fresh complete Development validation, applicable adjunct evidence, independent review and durable READY_FOR_CI. If the correction produces no new candidate, or authority or current state is unresolved, stop. A same-candidate transient failure remains under the existing bounded retry rules; premature activation without valid prior readiness remains governed by its existing recovery boundary. Standalone Qualification without resolved Development authority reports the blocker and stops.
 
 A new candidate invalidates old qualification evidence. Do not switch to Local CI because GitHub-native qualification failed or is unavailable.
 

@@ -108,6 +108,15 @@ Remote evidence is valid Development evidence only when all of the following are
 
 A later candidate SHA or Development fingerprint invalidates the evidence.
 
+The declared remote gate represents the commands of that Development contract, not automatically
+every applicable repository-owned Development obligation. Where an approved repository/work contract
+requires additional checks, the controller resolves their applicability, exact workflow/job/check
+or command identity, candidate binding, accepted result and authorized execution route before
+accepting readiness. Consume compatible current evidence under existing READY_FOR_CI rules.
+Missing or ambiguous applicability/evidence fails closed; do not infer obligations solely from
+observed workflows or branch-protection contexts, and do not substitute Qualification evidence
+for Development.
+
 ## Submission modes
 
 ### Controller-owned label trigger
