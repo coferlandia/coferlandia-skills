@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -234,6 +235,27 @@ class CleanroomHarnessTests(unittest.TestCase):
             "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2",
             workflow,
         )
+
+    def test_app_installation_token_scope_without_user_role(self):
+        repository = "example-org/example-repo"
+        report = harness.EvidenceReport(mode="controller-supervised")
+        ctx = Namespace(args=Namespace(repository=repository))
+
+        class AppRunner:
+            def run(self, name, args, **kwargs):
+                if args[:3] == ["gh", "api", "graphql"]:
+                    payload = {"data": {"repository": {"viewerPermission": None}}}
+                elif args == ["gh", "api", f"repos/{repository}"]:
+                    payload = {"full_name": repository, "permissions": {"push": True, "admin": False, "maintain": False}}
+                elif args == ["gh", "api", "installation/repositories"]:
+                    payload = {"total_count": 1, "repositories": [{"full_name": repository}]}
+                else:
+                    raise AssertionError(f"unexpected command: {args}")
+                return Namespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+        runner = AppRunner()
+        runner.report = report
+        self.assertTrue(harness.verify_github_token_scope(ctx, runner, "synthetic-app-token"))
 
     def test_fixture_allowlist_has_only_cleanroom_paths(self):
         prefix = "integrations/hermes/cleanroom-fixture/"
