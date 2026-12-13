@@ -196,7 +196,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.35.2 — 2026-12-12**
+**v2.35.3 — 2026-12-12**
+
+| Changed skill | Version | Main change |
+|---|---:|---|
+| software-development | 4.18 | Clarifies authorized repository-specific execution preparation and reporting of unavailable required validation capabilities without widening worker authority. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->

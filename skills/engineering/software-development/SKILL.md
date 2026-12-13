@@ -11,7 +11,7 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.17"
+  version: "4.18"
   category: engineering
   status: active
   tested: "2026-12-06 - mode-aware Developer/Debugger termination, worker-role convergence, execution integrity, and reviewer separation covered by repository contract tests."
@@ -146,6 +146,12 @@ For Human-supervised implementation, the plan/work contract must record one work
 An explicitly assigned existing workspace from the user, human supervisor, or authorized controller
 overrides default workspace creation. Before modifying files, verify the current directory and branch
 match the assignment when those identities apply. On mismatch, stop; do not switch/create another workspace.
+
+### Repository execution preparation
+
+- Within the authorized workspace, implementation roles prepare the repository-specific execution environment using its applicable instructions, package metadata and lockfiles, scripts, and existing validation contracts. Use the approved Test Impact and work contract as the authority for required checks. A ready contract does not require a second plan or approval for already authorized preparation.
+- Discover the required capabilities, versions, services, and commands from repository-owned sources; verify that the active execution surface provides them. Prefer compatible existing environments and runtime-provided tools. When authorized, prepare isolated project dependencies using repository-declared commands and pinned inputs where available. Keep shared runtimes, host configuration, credentials, and unrelated tracked files unchanged. A missing Coferlandia-specific manifest alone does not block preparation when repository-owned instructions are sufficient.
+- Execute applicable focused checks locally when their semantics and authority are preserved. When a required check cannot run on the assigned surface, report the concrete missing capability and the affected check to the authorized control authority using the existing handoff/dependency protocol. Use existing repository-approved delegated validation under DEVELOPMENT_VALIDATION.md where applicable; preserve pending, failed, stale, and unavailable evidence as distinct from passing evidence. Do not claim completion while a required obligation is unsatisfied. Escalate material conflicts, unsupported preparation, or changes to approved dependency/scope/security policy; do not broaden permissions or create a validation backend as a workaround.
 
 ### Commit-message proposal at every handoff
 
