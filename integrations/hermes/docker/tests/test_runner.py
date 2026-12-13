@@ -338,7 +338,7 @@ class HermesDockerRunnerTests(unittest.TestCase):
         text = COMPOSE.read_text(encoding="utf-8")
         env_example = (COMPOSE.parent / "instance.env.example").read_text(encoding="utf-8")
         developer = text.split("\n  developer:", 1)[1].split("\n  reviewer:", 1)[0]
-        reviewer = text.split("\n  reviewer:", 1)[1].split("\nvolumes:", 1)[0]
+        reviewer = text.split("\n  reviewer:", 1)[1].split("\n  analyst:", 1)[0]
 
         developer_workspace = (
             "source: ${HERMES_DEVELOPER_WORKSPACE:?HERMES_DEVELOPER_WORKSPACE is required}\n"
@@ -395,7 +395,7 @@ class HermesDockerRunnerTests(unittest.TestCase):
         self.assertIn("COFERLANDIA_MANIFEST_FILE", text)
         self.assertIn('"127.0.0.1:${HERMES_DASHBOARD_PORT:-9119}:9119"'.replace("\\", ""), text)
         self.assertIn("worker-skills-guard:/opt/data/skills:ro", text)
-        self.assertEqual(text.count("worker-skills-guard:/opt/worker/skills:ro"), 2)
+        self.assertEqual(text.count("worker-skills-guard:/opt/worker/skills:ro"), 3)
         for mount in (
             "supervisor-skills-hub:/opt/data/skills/.hub:rw",
             "developer-root-skills-hub:/opt/worker/skills/.hub:rw",
@@ -438,7 +438,7 @@ class HermesDockerRunnerTests(unittest.TestCase):
         )
         self.assertIn(expected_hub_chown, text)
         self.assertEqual(text.count('profiles: ["controller"]'), 2)
-        self.assertEqual(text.count('["gateway", "run", "--no-supervise"]'), 2)
+        self.assertEqual(text.count('["gateway", "run", "--no-supervise"]'), 3)
         self.assertEqual(text.count('HERMES_KANBAN_DISPATCH_IN_GATEWAY: "1"'), 1)
         self.assertEqual(text.count('HERMES_KANBAN_DISPATCH_IN_GATEWAY: "0"'), 1)
         self.assertIn("read_only: true", text)
@@ -460,8 +460,9 @@ class HermesDockerRunnerTests(unittest.TestCase):
         supervisor, workers = services.split("\n  developer:\n", 1)
         self.assertNotIn("HERMES_INSTALL_STATE_DIR", supervisor)
         developer, reviewer = workers.split("\n  reviewer:\n", 1)
-        reviewer = reviewer.split("\nvolumes:\n", 1)[0]
-        for role in (developer, reviewer):
+        reviewer, analyst = reviewer.split("\n  analyst:\n", 1)
+        analyst = analyst.split("\nvolumes:\n", 1)[0]
+        for role in (developer, reviewer, analyst):
             self.assertIn("    <<: *worker-common\n", role)
             self.assertIn("      <<: *worker-environment\n", role)
             self.assertNotIn("HERMES_INSTALL_STATE_DIR", role)
@@ -472,7 +473,7 @@ class HermesDockerRunnerTests(unittest.TestCase):
         text = COMPOSE.read_text(encoding="utf-8")
         bootstrap = text.split("\n  bootstrap:", 1)[1].split("\n  supervisor:", 1)[0]
         developer = text.split("\n  developer:", 1)[1].split("\n  reviewer:", 1)[0]
-        reviewer = text.split("\n  reviewer:", 1)[1].split("\nvolumes:", 1)[0]
+        reviewer = text.split("\n  reviewer:", 1)[1].split("\n  analyst:", 1)[0]
 
         for role, section in (("developer", developer), ("reviewer", reviewer)):
             self.assertIn("kanban:/kanban:rw", section)
@@ -506,6 +507,48 @@ class HermesDockerRunnerTests(unittest.TestCase):
         )
         self.assertIn("  developer-dispatcher-control:\n", text)
         self.assertIn("  reviewer-dispatcher-control:\n", text)
+
+    def test_optional_analyst_inputs_and_isolation(self):
+        runner = load_runner()
+        runner.validate_optional_analyst_environment({"COMPOSE_PROFILES": "controller"})
+        with self.assertRaisesRegex(ValueError, "requires the controller"):
+            runner.validate_optional_analyst_environment({"COMPOSE_PROFILES": "analyst"})
+        with self.assertRaisesRegex(ValueError, "HERMES_ANALYST_ROOT_CONFIG"):
+            runner.validate_optional_analyst_environment({"COMPOSE_PROFILES": "controller,analyst"})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            values = {"COMPOSE_PROFILES": "controller,analyst"}
+            for key in ("ROOT_CONFIG", "PROFILE_CONFIG", "ENV_FILE"):
+                path = root / key
+                path.touch()
+                values["HERMES_ANALYST_" + key] = str(path)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            values["HERMES_ANALYST_WORKSPACE"] = str(workspace)
+            runner.validate_optional_analyst_environment(values)
+            values["HERMES_REVIEWER_ENV_FILE"] = values["HERMES_ANALYST_ENV_FILE"]
+            with self.assertRaisesRegex(ValueError, "separate role env file"):
+                runner.validate_optional_analyst_environment(values)
+        text = COMPOSE.read_text(encoding="utf-8")
+        analyst = text.split("\n  analyst:", 1)[1].split("\nvolumes:", 1)[0]
+        bootstrap = text.split("\n  bootstrap:", 1)[1].split("\n  supervisor:", 1)[0]
+        self.assertIn('profiles: ["analyst"]', analyst)
+        for mount in (
+            "analyst-home:/opt/worker:rw",
+            "kanban:/kanban:rw",
+            "kanban:/kanban-shared:rw",
+            "analyst-dispatcher-control:/kanban/kanban:rw",
+            "worker-skills-guard:/opt/worker/profiles/analyst/skills:ro",
+            "analyst-root-skills-hub:/opt/worker/skills/.hub:rw",
+            "analyst-profile-skills-hub:/opt/worker/profiles/analyst/skills/.hub:rw",
+            "target: /workspace\n        read_only: true",
+        ):
+            self.assertIn(mount, analyst)
+        for forbidden in ("developer-home:", "reviewer-home:", "toolchain", "docker.sock", "review-output", "HERMES_REVIEWER_ENV_FILE", "HERMES_DEVELOPER_ENV_FILE"):
+            self.assertNotIn(forbidden, analyst)
+        self.assertIn("for role in developer reviewer analyst; do", bootstrap)
+        self.assertIn("analyst-home:/state/analyst:rw", bootstrap)
+        self.assertIn("analyst-dispatcher-control:/bootstrap/dispatcher-control/analyst:rw", bootstrap)
 
     def test_specialized_worker_toolset_contract_is_minimal_native_cli_config(self):
         fragment = (

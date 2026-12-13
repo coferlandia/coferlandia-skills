@@ -278,12 +278,18 @@ class DualGatewaySharedBoardTests(unittest.TestCase):
         # gateways, native DB, role routing and provider-free fixture.
         original = COMPOSE.read_text(encoding="utf-8")
         alias = "      - kanban:/kanban-shared:rw\n"
-        self.assertEqual(original.count(alias), 2)
-        original = original.replace(alias, "")
+        # Scope the negative control to the original two gateways; the
+        # optional Analyst is not part of this historical regression.
+        start = original.index("\n  developer:\n")
+        end = original.index("\n  analyst:\n", start)
+        pair = original[start:end]
+        self.assertEqual(pair.count(alias), 2)
+        pair = pair.replace(alias, "")
         for role in ("developer", "reviewer"):
             mount = f"      - {role}-dispatcher-control:/kanban/kanban:rw\n"
-            self.assertEqual(original.count(mount), 1)
-            original = original.replace(mount, "")
+            self.assertEqual(pair.count(mount), 1)
+            pair = pair.replace(mount, "")
+        original = original[:start] + pair + original[end:]
         self.compose_file = self.root / "original.compose.yml"
         self.compose_file.write_text(original, encoding="utf-8")
         task = self._create_task("original topology negative control")
@@ -320,6 +326,42 @@ class DualGatewaySharedBoardTests(unittest.TestCase):
             self.assertEqual(blocked["runs"], [])
 
     def test_two_real_gateways_dispatch_and_handoff_on_one_shared_board(self):
+        # Reuse this existing Linux fixture for real Compose rendering only;
+        # no third gateway or inference is necessary to verify the declaration.
+        disabled = json.loads(self._compose("config", "--format", "json").stdout)
+        self.assertNotIn("analyst", disabled["services"])
+        previous_env = self.env.copy()
+        try:
+            root_config = self.root / "analyst-root.yaml"
+            root_config.write_text("kanban:\n  dispatch_profiles: [analyst]\n", encoding="utf-8")
+            analyst_env = self.root / "analyst.env"
+            analyst_env.touch()
+            self.env.update({
+                "COMPOSE_PROFILES": "controller,analyst",
+                "HERMES_ANALYST_ROOT_CONFIG": str(root_config),
+                "HERMES_ANALYST_PROFILE_CONFIG": self.env["HERMES_REVIEWER_PROFILE_CONFIG"],
+                "HERMES_ANALYST_ENV_FILE": str(analyst_env),
+                "HERMES_ANALYST_WORKSPACE": self.env["HERMES_DEVELOPER_WORKSPACE"],
+            })
+            enabled = json.loads(self._compose("config", "--format", "json").stdout)
+            self.assertEqual(set(enabled["services"]), set(disabled["services"]) | {"analyst"})
+            analyst = enabled["services"]["analyst"]
+            self.assertTrue(analyst["read_only"])
+            self.assertIn("ALL", analyst["cap_drop"])
+            self.assertIn("no-new-privileges:true", analyst["security_opt"])
+            self.assertEqual(analyst["profiles"], ["analyst"])
+            mounts = {v["target"]: v for v in analyst["volumes"]}
+            self.assertEqual(mounts["/opt/worker"]["source"], "analyst-home")
+            self.assertEqual(mounts["/kanban"]["source"], "kanban")
+            self.assertEqual(mounts["/kanban/kanban"]["source"], "analyst-dispatcher-control")
+            self.assertTrue(mounts["/workspace"]["read_only"])
+            self.assertTrue(mounts["/opt/worker/profiles/analyst/.env"]["read_only"])
+            self.assertEqual(mounts["/opt/worker/profiles/analyst/.env"]["source"], str(analyst_env))
+            self.assertNotIn("/opt/coferlandia-toolchain", mounts)
+            self.assertNotIn("/var/run/docker.sock", mounts)
+        finally:
+            self.env = previous_env
+
         first_task = self._create_task("dual-gateway automatic handoff")
         self._compose("up", "-d", "developer", timeout=600)
 

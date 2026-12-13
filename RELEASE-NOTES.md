@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## v2.37.1 (2026-12-13)
+
+### Repository and protocol
+
+- Clarifies GitHub-native CI (1.6.4) authorized same-PR return to Development for a genuinely new source candidate and explicit applicable adjunct Development evidence, preserving existing activation, retry and Qualification boundaries.
+
+## v2.37.0 (2026-12-13)
+
+### Repository and protocol
+
+- Adds an optional isolated native Analyst to the portable Hermes Docker topology, preserving the existing supervisor-only and three-role controller modes, shared Kanban and role-private state.
+
+### Migration or compatibility
+
+- Analyst is opt-in via controller,analyst with distinct authorized inputs; existing modes require no Analyst configuration. Consumer adoption and runtime acceptance remain separate.
+
 ## v2.36.1 (2026-12-12)
 
 ### Repository and protocol
