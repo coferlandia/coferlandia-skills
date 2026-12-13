@@ -373,6 +373,12 @@ candidate freeze
 The subsequent Kanban review is an additional independent runtime acceptance of the exact candidate.
 It does not grant Integration authority.
 
+If the worker cannot publish to GitHub under its authorized capabilities, the protected controller
+may transport its exact role-produced `READY_FOR_CI` after a native publication request and positive
+settlement. A scheduled request is not readiness. The same Developer resumes under current
+authority and requests native review only after the controller has verified the actual durable
+GitHub `READY_FOR_CI` for the current candidate.
+
 When Development is current and ready, the worker uses the native task lifecycle:
 
 ```text
@@ -411,9 +417,35 @@ The reviewer must independently reconstruct:
 - current `READY_FOR_CI`;
 - exact candidate SHA named by the review handoff.
 
+#### Protected controller publication
+
+The direct publication route remains valid. When the approved worker is read-only on GitHub, use
+`chat reviewer` with an explicit inline-only instruction and resolve the canonical publication
+destination from the work item. Persist the complete canonical verdict as a durable native result
+bound to the independent review run before its genuine native completion or changes-requested
+transition. The result is review evidence, not GitHub publication or delivery authority.
+
+Before the native transition, the authorized controller must establish an enforceable continuation
+fence on both the delivery and correction paths. After positive settlement, it verifies the
+independent role and run claimed from review, exact work contract, candidate head/base and
+native outcome consistency, then publishes the exact unchanged canonical body once to its resolved
+destination and verifies authenticated publication and readback. Native completion or
+changes-requested does not by itself satisfy that fence. Preserve the original role judgment;
+the controller may transport it but may not synthesize or alter it. A native result reference
+is not a GitHub comment reference.
+
+Do not schedule/unblock the Reviewer to wait for publication: in Hermes v0.23.6 that would
+resume in the Development lane and lose native review-claim provenance. Before Qualification or
+authorized correction continuation (including publication of a changed candidate), require the
+applicable verified canonical publication. Missing, foreign, stale, contradictory or uncertain
+evidence remains fenced; reconcile uncertain effects before retry and require current authority
+for any new mutation. Native dispatch or Done alone is not authority. If the protected surface
+cannot enforce the fence, this alternative is unavailable.
+
 #### Review accepted
 
-Publish the canonical review at its required destination.
+Publish the canonical review at its required destination, or use the protected controller
+publication route above.
 
 Only when the exact candidate satisfies the canonical review contract — including Critical = 0,
 Important = 0, complete declared scope, and no contradiction with the current authoritative contract —
@@ -424,7 +456,7 @@ kanban_complete(
   summary = <accepted-review summary>,
   metadata = {
     "candidate_sha": "<exact-sha>",
-    "review": "<durable-review-reference>"
+    "review": "<actual published review or durable native verdict reference>"
   }
 )
 ```
@@ -436,7 +468,9 @@ That terminal state is only runtime evidence. It cannot merge a PR, produce
 
 #### Review requests changes
 
-Publish the canonical findings, then return the same card to the original implementer:
+Publish the canonical findings before the native transition in the direct route, or persist the
+complete verdict and use protected controller publication above. Return the same card to the
+original implementer:
 
 ```text
 kanban_request_changes(
@@ -448,7 +482,8 @@ Hermes routes the task back without treating the review cycle as a blocker loop.
 
 The old candidate-bound review and `READY_FOR_CI` are now stale.
 
-The implementation worker must:
+Before correction execution, verify the applicable canonical findings have been published and
+current correction authority exists. The implementation worker must:
 
 1. reconstruct the current work item and prior findings;
 2. execute the bounded correction through `chat dev`;
@@ -508,7 +543,8 @@ Before Qualification, the Delivery execution re-reads GitHub and proves:
 - the controlling work item is still the same;
 - the PR/current candidate is the same candidate accepted by Card A;
 - current `READY_FOR_CI` matches that candidate;
-- current independent review matches that candidate;
+- current independent review matches that candidate and its canonical GitHub publication has been
+  verified; any protected-controller publication fence is resolved;
 - the repository's Qualification profile is current;
 - the integration profile/surface still has explicit current authority.
 

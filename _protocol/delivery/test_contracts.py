@@ -247,5 +247,44 @@ class DeliveryContractTests(unittest.TestCase):
             "bounded-analyst-independent-review-rework",
         }.issubset(ids))
 
+    def test_hermes_protected_review_publication_preserves_native_and_delivery_gates(self):
+        workflow = (ROOT / "integrations" / "hermes" / "WORKFLOW.md").read_text(encoding="utf-8")
+        validation = (ROOT / "integrations" / "hermes" / "VALIDATION.md").read_text(encoding="utf-8")
+        development = workflow.split("### Development execution", 1)[1].split("### Review execution", 1)[0]
+        self.assertIn("A scheduled request is not readiness", development)
+        self.assertIn("verified the actual durable", development)
+        self.assertIn("-> durable READY_FOR_CI\\n-> Hermes first-class independent review lane", development)
+        protected = workflow.split("#### Protected controller publication", 1)[1].split("#### Review accepted", 1)[0]
+        for phrase in (
+            "explicit inline-only instruction",
+            "durable native result",
+            "Before the native transition",
+            "enforceable continuation",
+            "After positive settlement",
+            "run claimed from review",
+            "exact unchanged canonical body once",
+            "authenticated publication and readback",
+            "Do not schedule/unblock the Reviewer",
+            "Before Qualification or",
+            "authorized correction continuation",
+            "Missing, foreign, stale, contradictory or uncertain",
+            "Native dispatch or Done alone is not authority",
+        ):
+            self.assertIn(phrase, protected)
+        self.assertLess(protected.index("Before the native transition"), protected.index("After positive settlement"))
+        accepted = workflow.split("#### Review accepted", 1)[1].split("#### Review requests changes", 1)[0]
+        self.assertIn("Publish the canonical review at its required destination", accepted)
+        self.assertIn("kanban_complete(", accepted)
+        rejected = workflow.split("#### Review requests changes", 1)[1].split("## Card B", 1)[0]
+        self.assertIn("kanban_request_changes(", rejected)
+        self.assertIn("Before correction execution", rejected)
+        self.assertIn("fresh `READY_FOR_CI`", rejected)
+        entry = workflow.split("### Delivery entry checks", 1)[1].split("### Qualification and Integration", 1)[0]
+        self.assertIn("canonical GitHub publication has been", entry)
+        self.assertIn("publication fence is resolved", entry)
+        self.assertIn("Card A being `done` is not one of these authority proofs", entry)
+        self.assertIn("accepted and changes-requested outcomes", validation)
+        self.assertIn("Static contract assertions do not prove", validation)
+
 if __name__ == "__main__":
     unittest.main()

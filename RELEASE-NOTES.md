@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v2.36.1 (2026-12-12)
+
+### Repository and protocol
+
+- Clarifies the optional protected-controller publication route for native Hermes review results, preserving durable Development readiness, independent judgment and verified publication before Qualification or correction continuation.
+
 ## v2.36.0 (2026-12-12)
 
 ### Skills
