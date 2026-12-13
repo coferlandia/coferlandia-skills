@@ -155,6 +155,34 @@ def validate_kanban_environment(values: dict[str, str]) -> str:
     return board
 
 
+def validate_optional_analyst_environment(values: dict[str, str]) -> None:
+    profiles = {part.strip() for part in values.get("COMPOSE_PROFILES", "").split(",")}
+    if "analyst" not in profiles and "*" not in profiles:
+        return
+    if "controller" not in profiles and "*" not in profiles:
+        raise ValueError("Analyst requires the controller Compose profile")
+    required = (
+        "HERMES_ANALYST_ROOT_CONFIG",
+        "HERMES_ANALYST_PROFILE_CONFIG",
+        "HERMES_ANALYST_ENV_FILE",
+        "HERMES_ANALYST_WORKSPACE",
+    )
+    for key in required:
+        raw = values.get(key, "").strip()
+        if not raw:
+            raise ValueError(f"{key} is required for the Analyst profile")
+        path = Path(raw)
+        if not path.is_absolute():
+            raise ValueError(f"{key} must be an absolute path")
+        if not (path.is_dir() if key.endswith("_WORKSPACE") else path.is_file()):
+            raise ValueError(f"{key} does not identify the required existing path")
+    analyst_env = Path(values["HERMES_ANALYST_ENV_FILE"]).resolve()
+    for role in ("SUPERVISOR", "DEVELOPER", "REVIEWER"):
+        other = values.get(f"HERMES_{role}_ENV_FILE", "").strip()
+        if other and Path(other).resolve() == analyst_env:
+            raise ValueError("Analyst must have a separate role env file")
+
+
 def source_settings(ctx: Context, *, run=subprocess.run) -> SourceSettings:
     values = compose_environment(ctx, run=run)
     revision = values.get("COFERLANDIA_SOURCE_REVISION", "").strip()
@@ -403,7 +431,9 @@ def preflight(ctx: Context, *, run=subprocess.run) -> list[str]:
     if config.returncode != 0:
         detail = (config.stderr or config.stdout or "docker compose config failed").strip()
         raise ValueError(detail)
-    validate_kanban_environment(compose_environment(ctx, run=run))
+    values = compose_environment(ctx, run=run)
+    validate_kanban_environment(values)
+    validate_optional_analyst_environment(values)
     images = _completed(run, prefix + ["config", "--images"])
     if images.returncode != 0:
         detail = (images.stderr or images.stdout or "docker compose config --images failed").strip()

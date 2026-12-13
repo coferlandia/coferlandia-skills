@@ -7,6 +7,22 @@ Controller-supervised mode. It is deliberately thin: Docker Compose owns service
 volume and network lifecycle, Hermes owns gateway/Kanban/profile behavior, and Coferlandia Skills
 owns SDLC authority.
 
+### Optional bounded Analyst
+
+For controller-supervised installations, `COMPOSE_PROFILES=controller,analyst` enables an
+additional isolated native Analyst worker. Supply all four absolute `HERMES_ANALYST_*` paths
+shown in `instance.env.example`, including a distinct role env file and an authorized
+read-only workspace. The root configuration restricts `kanban.dispatch_profiles` to
+`[analyst]`; the named profile has role-owned authentication and the consumer's bounded
+analysis tool policy. The Analyst receives no developer toolchain or publication authority.
+The ordinary `controller` and supervisor-only modes need no Analyst inputs and start no
+Analyst gateway. Bootstrap prepares the optional private volumes using the existing shared
+board and skills guard; inactive volumes do not grant execution authority. Disable a deployed
+Analyst only through an authorized settled maintenance operation: run `down` while its
+profile is still enabled, then remove the profile and start the selected mode. Preserve its
+volumes and backup coverage. The runner checks enabled Analyst inputs during `init`, `up`, `restart` and `check` preflight. This is optional capacity, not a mandatory SDLC stage or evidence of runtime
+conformance.
+
 ## Contract
 
 - Use an exact versioned Hermes image pinned to the architecture-specific `sha256` manifest digest.
