@@ -1,7 +1,7 @@
 ---
 name: software-development
 description: >
-  Use when a task needs a development role: broad technical analysis/decomposition, a feature
+  Use when a task needs a development role: technical analysis/decomposition or bounded investigation, a feature
   request, bug, detailed executable work contract, or request to review an implementation against
   its contract. Applies to code changes in Git repositories, including Retouch Mode, concurrent
   agent work, and Human-supervised or Controller-supervised integration.
@@ -11,7 +11,7 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.18"
+  version: "4.19"
   category: engineering
   status: active
   tested: "2026-12-06 - mode-aware Developer/Debugger termination, worker-role convergence, execution integrity, and reviewer separation covered by repository contract tests."
@@ -37,15 +37,13 @@ exists later in the lifecycle. Otherwise, if the request does not name a role, a
 
 | Request signal | Role |
 |---|---|
-| Explicit request to analyze/decompose a specification, plan, Epic, or implementation initiative into execution-ready tasks | `analyst` |
+| Explicit request for execution decomposition or control-authority assignment of a bounded material technical uncertainty | `analyst` |
 | Review, validate, or compare an implementation/diff with its work contract | `code-reviewer` |
 | Detailed executable work contract with resolved implementation direction and acceptance criteria | `coding-agent` |
 | Bug, regression, failing test, exception, or incorrect behavior | `debugger` |
 | Feature, functional improvement, new implementation, or approved refactor | `developer` |
 
-A detailed executable plan still routes directly to `coding-agent`. Do not route it through
-`analyst` merely because Analyst exists; decomposition must be requested or selected by the active
-project workflow.
+A detailed executable plan still routes directly to `coding-agent`. Decomposition must be requested or selected; bounded Analyst investigation requires material uncertainty and control-authority assignment. An expressly assigned read-only Developer evidence investigation follows [bounded investigation](references/bounded-analyst.md), not the ordinary implementation steps.
 
 Use **development role** for the collective implementation/review roles. `analyst` is an
 analysis-only role and never implements production code.
@@ -172,9 +170,7 @@ In Controller-supervised mode, no subrole uses the direct-human exception. Contr
 
 ## Role: analyst
 
-Use `analyst` when the user or selected project workflow asks for broad technical analysis and
-execution decomposition. Analyst is independently invokable and does not require
-an execution controller, a coding agent, GitHub, or immediate implementation.
+Use `analyst` independently for broad technical analysis and execution decomposition, or for a control-authority-assigned bounded material uncertainty. For the latter, follow [bounded investigation](references/bounded-analyst.md) and return its result; the remaining Analyst steps apply to broad decomposition. Neither mode requires an execution controller, a coding agent, GitHub, or immediate implementation.
 
 Supported source contracts include:
 
@@ -369,7 +365,7 @@ Activate `coding-agent` for a sufficiently detailed **Executable Work Contract**
 1. Read the complete assigned contract and directly referenced execution documents; confirm compatibility with repository reality.
 2. In Human-supervised mode, use the recorded current-branch/worktree choice; in Controller-supervised mode, use only an explicitly assigned workspace when one exists and the bounded contract files supplied for execution.
 3. For Analyst-decomposed work, avoid repeating broad architecture research; inspect only context needed to execute and validate the prescribed approach.
-4. Escalate only when the contract materially contradicts repository reality, omits a required implementation decision, or is unsafe/impossible; never silently redesign scope.
+4. Escalate only when the contract materially contradicts repository reality, omits a required implementation decision, or is unsafe/impossible; return the blocker to control authority, never silently redesign scope or dispatch another role.
 5. Use `superpowers:test-driven-development` when available; otherwise follow RED-GREEN-REFACTOR and disclose the fallback.
 6. Execute one bounded implementation loop, keeping acceptance criteria as evidence rather than phases; batch related corrections.
 7. Freeze the completed candidate/diff, run required terminal validation, and update only in-scope traceability. In Human-supervised mode, hand off once to a distinct reviewer under the active workflow. In Controller-supervised mode, return the required result and actual validation evidence to the authorized controller and terminate; the controller owns reviewer selection/dispatch and later lifecycle coordination. When an assigned native runtime explicitly requires a preassigned handoff transport signal, perform only that transport action as part of returning the result; it does not authorize reviewer selection, lifecycle decisions, or review work. The reviewer remains distinct from the implementation agent.

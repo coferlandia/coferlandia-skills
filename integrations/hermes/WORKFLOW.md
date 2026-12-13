@@ -583,6 +583,25 @@ Do not encode review as a blocker.
 
 The authorized human/supervisor comments and unblocks only when the blocker is actually resolved.
 
+### Optional bounded Analyst mapping
+
+For material technical uncertainty, the control authority may select the bounded Analyst contract in
+[`software-development`](../../skills/engineering/software-development/references/bounded-analyst.md).
+A complete executable work contract follows the ordinary direct Development path. No Analyst is
+required by the native lifecycle.
+
+Use native task/run evidence and the existing blocker/resume surface. Before `needs_input`, persist
+an authorized compact checkpoint/request and exact durable reference; a block reason, truncated
+worker projection or cross-task comment alone is not complete evidence or authority. Verify that
+the previous run and ownership are settled before any evidence execution. Use existing authorized
+execution paths and verify current request/subject, receipt, scope, ownership and budget before
+unblocking the original task. Native dependency promotion is usable only when the same authorization
+and accepted-evidence conditions are established; Done/archived status alone cannot resolve a
+blocker. Reconcile existing effects on interruption; do not create a replacement implementation
+card, poll with a model, or assume a resumed run retains its earlier session. Use explicit authorized
+native resume when safe automatic continuation is not established. No new runtime state or dispatch
+authority follows from the optional role.
+
 ### Duplicate admission attempt
 
 Retry the same deterministic idempotency key.
@@ -631,6 +650,7 @@ This projection does not grant authority and must not be used as a substitute fo
 | Runtime surface | May coordinate Kanban | May modify implementation | May publish review | May qualify | May integrate/close |
 |---|---:|---:|---:|---:|---:|
 | Human supervisor | when authorized | only by current repo authority | yes when acting as reviewer | only through selected Qualification authority | only through explicit Integration authority |
+| Analyst profile (when selected) | assigned investigation lifecycle only | no | no | no | no |
 | Implementation profile | task lifecycle only | within approved Development contract | no independent self-review | no | no |
 | Review profile | review lifecycle only | no in Controller-supervised mode | yes | no | no |
 | Integration profile | Delivery-card lifecycle | no new Development changes | consumes current review | yes when explicitly authorized | yes when explicitly authorized |

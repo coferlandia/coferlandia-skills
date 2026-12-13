@@ -212,5 +212,40 @@ class DeliveryContractTests(unittest.TestCase):
         self.assertIn("Direct human exceptions remain human-only", normalized_skill)
         self.assertIn("never widens authority merely because a controller is external", normalized_skill)
 
+    def test_bounded_analyst_is_optional_and_control_authority_owns_continuation(self):
+        skill_root = ROOT / "skills" / "engineering" / "software-development"
+        skill = (skill_root / "SKILL.md").read_text(encoding="utf-8")
+        analyst = (skill_root / "references" / "bounded-analyst.md").read_text(encoding="utf-8")
+        workflow = (ROOT / "integrations" / "hermes" / "WORKFLOW.md").read_text(encoding="utf-8")
+        validation = (ROOT / "integrations" / "hermes" / "VALIDATION.md").read_text(encoding="utf-8")
+        cases = json.loads((skill_root / "tests" / "cases.json").read_text(encoding="utf-8"))
+        self.assertIn("A detailed executable plan still routes directly to `coding-agent`", skill)
+        self.assertIn("references/bounded-analyst.md", skill)
+        for phrase in (
+            "Only the authorized control authority selects the optional Analyst",
+            "one grouped",
+            "authorized controller owns",
+            "do not select or dispatch other roles",
+            "reconcile durable state first",
+            "Resume the original blocked work only when",
+            "explicitly approved revised contract and invalidation",
+            "Independent review retains its distinct role",
+        ):
+            self.assertIn(phrase, analyst)
+        self.assertIn("No Analyst is\nrequired by the native lifecycle.", workflow)
+        self.assertIn("Done/archived status alone cannot resolve", workflow)
+        self.assertIn("explicit authorized\nnative resume", workflow)
+        self.assertIn("static contract assertions do not establish runtime PASS", validation)
+        ids = {case["id"] for case in cases["evaluations"]}
+        self.assertTrue({
+            "detailed-plan-routes-to-coding-agent",
+            "coding-agent-converges-low-impact-choice",
+            "bounded-analyst-existing-blocker",
+            "bounded-analyst-semantic-evidence",
+            "bounded-analyst-unresolved-or-material-change",
+            "bounded-analyst-interrupted-or-duplicate-evidence",
+            "bounded-analyst-independent-review-rework",
+        }.issubset(ids))
+
 if __name__ == "__main__":
     unittest.main()
