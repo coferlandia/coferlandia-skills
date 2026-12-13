@@ -20,8 +20,7 @@ Analyst gateway. Bootstrap prepares the optional private volumes using the exist
 board and skills guard; inactive volumes do not grant execution authority. Disable a deployed
 Analyst only through an authorized settled maintenance operation: run `down` while its
 profile is still enabled, then remove the profile and start the selected mode. Preserve its
-volumes and backup coverage. The runner checks enabled Analyst inputs before lifecycle
-commands. This is optional capacity, not a mandatory SDLC stage or evidence of runtime
+volumes and backup coverage. The runner checks enabled Analyst inputs during `init`, `up`, `restart` and `check` preflight. This is optional capacity, not a mandatory SDLC stage or evidence of runtime
 conformance.
 
 ## Contract

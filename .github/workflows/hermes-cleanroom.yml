@@ -115,7 +115,7 @@ jobs:
         continue-on-error: true
         env:
           HERMES_CLEANROOM_MODEL_API_KEY: ${{ secrets.HERMES_CLEANROOM_MODEL_API_KEY }}
-          HERMES_CLEANROOM_GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          HERMES_CLEANROOM_GITHUB_TOKEN: ${{ steps.app-token.outcome == 'success' && steps.app-token.outputs.token || '' }}
           REVISION: ${{ steps.revision.outputs.revision }}
           HERMES_COMMIT: ${{ inputs.hermes_commit }}
           PROVIDER: ${{ inputs.provider }}
