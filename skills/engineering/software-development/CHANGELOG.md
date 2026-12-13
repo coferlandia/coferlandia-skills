@@ -1,5 +1,11 @@
 # Changelog — software-development
 
+## 4.19 — 2026-12-12
+
+### Changed
+
+- Adds optional bounded Analyst investigation and authorized evidence-based continuation without changing the direct implementation path or independent review.
+
 ## 4.18 — 2026-12-12
 
 ### Changed

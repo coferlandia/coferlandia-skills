@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## v2.36.0 (2026-12-12)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.18 | 4.19 | Adds optional bounded Analyst investigation and authorized evidence-based continuation without changing the direct implementation path or independent review. |
+
+### Repository and protocol
+
+- Maps the optional investigation to native Hermes blocker/resume and existing conformance probes; no new runtime or controller.
+
 ## v2.35.3 (2026-12-12)
 
 ### Skills
