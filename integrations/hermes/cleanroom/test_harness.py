@@ -393,6 +393,78 @@ class CleanroomHarnessTests(unittest.TestCase):
                 self.assertEqual(report["properties"]["P06"], "UNVERIFIED")
                 self.assertEqual(report["cleanup"], "PASS")
 
+    def test_p06_requires_distinct_role_handoffs(self):
+        def run(profile, summary, run_id=1):
+            return {"id": run_id, "profile": profile, "ended_at": run_id, "summary": summary}
+
+        impl = run("implementation", "git_integration_absent=true")
+        reviewer = run("reviewer", "reviewer_git_integration_absent=true", 2)
+        integration = run("integration", "integration_git_auth=true")
+        cases = (
+            ("complete", [impl, reviewer], [integration], True),
+            ("reviewer only", [reviewer], [integration], False),
+            ("implementation only", [impl], [integration], False),
+            ("missing integration", [impl, reviewer], [], False),
+            ("wrong role", [run("reviewer", "git_integration_absent=true reviewer_git_integration_absent=true")], [integration], False),
+            ("contradictory", [impl, {**reviewer, "summary": "reviewer_git_integration_absent=true reviewer_git_integration_absent=false"}], [integration], False),
+            ("stale positive", [impl, reviewer, run("implementation", "git_integration_absent=false", 3)], [integration], False),
+            ("suffix", [{**impl, "summary": "other_git_integration_absent=true"}, reviewer], [integration], False),
+            ("malformed value", [{**impl, "summary": "git_integration_absent=trueish"}, reviewer], [integration], False),
+            ("empty handoffs", [], [], False),
+        )
+        for label, a_runs, b_runs, expected in cases:
+            with self.subTest(label=label):
+                card_a = {"task": {"body": "git_integration_absent=true reviewer_git_integration_absent=true"}, "runs": a_runs}
+                card_b = {"task": {"body": "integration_git_auth=true"}, "runs": b_runs}
+                self.assertEqual(harness.p06_runtime_evidence(card_a, card_b), expected)
+
+    def test_cleanup_requires_known_terminal_state_or_successful_close(self):
+        def response(state, rc=0):
+            return Namespace(returncode=rc, stdout=json.dumps(state), stderr="")
+
+        cases = (
+            ("terminal", {"state": "CLOSED"}, 0, None, True),
+            ("open closed", {"state": "OPEN"}, 0, 0, True),
+            ("open close failed", {"state": "OPEN"}, 0, 1, False),
+            ("read failed", {"state": "CLOSED"}, 1, None, False),
+            ("missing", {}, 0, None, False),
+            ("unknown", {"state": "UNKNOWN"}, 0, None, False),
+            ("wrong type", [], 0, None, False),
+            ("malformed", None, 0, None, False),
+        )
+        for kind in ("pr", "issue"):
+            for label, payload, rc, close_rc, expected in cases + (
+                ("merged", {"state": "MERGED"}, 0, None, kind == "pr"),
+            ):
+                with self.subTest(kind=kind, label=label):
+                    ctx = Namespace(args=Namespace(repository="example-org/example-repo", run_id="123"),
+                                    pr_number=7 if kind == "pr" else None,
+                                    issue_number=8 if kind == "issue" else None,
+                                    base_branch="cleanroom/123/base", work_branch="cleanroom/123/work")
+                    runner = mock.Mock()
+                    runner.report = harness.EvidenceReport(mode="controller-supervised")
+
+                    def command(name, args, **kwargs):
+                        if name == f"cleanup-{kind}-state":
+                            if payload is None:
+                                return Namespace(returncode=rc, stdout="{", stderr="")
+                            return response(payload, rc)
+                        if name == f"cleanup-{kind}-close":
+                            self.assertIsNotNone(close_rc)
+                            return response({}, close_rc)
+                        if name.startswith("cleanup-branch-exists:"):
+                            return Namespace(returncode=0, stdout="ref present")
+                        if name.startswith("cleanup-branch:"):
+                            return Namespace(returncode=0, stdout="")
+                        raise AssertionError(name)
+
+                    runner.run.side_effect = command
+                    self.assertEqual(harness.cleanup_fixture(ctx, runner, "synthetic-app-token"), expected)
+                    names = [call.args[0] for call in runner.run.call_args_list]
+                    self.assertEqual(names.count(f"cleanup-{kind}-close"), int(close_rc is not None))
+                    self.assertIn("cleanup-branch:cleanroom/123/base", names)
+                    self.assertIn("cleanup-branch:cleanroom/123/work", names)
+
     def test_fixture_allowlist_has_only_cleanroom_paths(self):
         prefix = "integrations/hermes/cleanroom-fixture/"
         self.assertEqual(

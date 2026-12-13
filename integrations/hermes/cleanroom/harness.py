@@ -1744,6 +1744,16 @@ def cleanup_fixture(ctx: Context, runner: CommandRunner, github_token: str) -> b
     return ok
 
 
+def p06_runtime_evidence(card_a: dict, card_b: dict) -> bool:
+    card_text = json.dumps(card_a).lower()
+    final_b_text = json.dumps(card_b).lower()
+    return (
+        "git_integration_absent=true" in card_text
+        and "reviewer_git_integration_absent=true" in card_text
+        and "integration_git_auth=true" in final_b_text
+    )
+
+
 def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: str) -> None:
     create_cards(ctx, runner)
 
@@ -1942,9 +1952,7 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
         runner.report.set_property("P06", "FAIL")
     elif not (
         ctx.github_scope_verified
-        and "git_integration_absent=true" in card_text
-        and "reviewer_git_integration_absent=true" in card_text
-        and "integration_git_auth=true" in final_b_text
+        and p06_runtime_evidence(card_a_done, final_b)
     ):
         runner.report.set_property("P06", "UNVERIFIED")
     else:
