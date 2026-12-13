@@ -111,10 +111,16 @@ App only on this repository. Even if the installation can see more repositories,
 a token restricted to the current repository and the harness independently verifies that the token
 observes exactly one authorized repository before any synthetic GitHub mutation.
 
-For a conformance PASS, the effective token must also report WRITE rather than MAINTAIN/ADMIN
-authority and must not expose broader repository scope.
+The trusted workflow passes the token only when the pinned App token action actually succeeds
+(not merely when its continue-on-error step is displayed as successful). The explicit granular
+permission allowlist above restricts the issued token; GitHub Apps do not have a GraphQL user
+`viewerPermission` role. Before installing Hermes or creating any fixture, the harness verifies
+REST repository identity and effective permission metadata (push allowed, admin denied, no
+reported maintain privilege), and checks that the installation token lists exactly the authorized
+repository. Missing or contradictory metadata and malformed or broader scope fail closed.
+Only boolean outcomes and generic diagnostics are recorded for those permission probes.
 
-The harness fails closed before creating branches, Issues, or PRs when that scope cannot be observed.
+See [GitHub's installation access token contract](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app).
 
 The short-lived installation token is never stored as a repository secret. It exists only as the
 masked output of the token-minting step and is passed to the harness as the runtime-only
