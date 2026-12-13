@@ -247,7 +247,7 @@ class CleanroomHarnessTests(unittest.TestCase):
             ("missing identity", {"permissions": valid_repo["permissions"]}, valid_scope, False),
             ("admin", {**valid_repo, "permissions": {"push": True, "admin": True}}, valid_scope, False),
             ("maintain", {**valid_repo, "permissions": {"push": True, "admin": False, "maintain": True}}, valid_scope, False),
-            ("no push", {**valid_repo, "permissions": {"push": False, "admin": False}}, valid_scope, False),
+            ("App Contents write with legacy push false (run 49145809577)", {**valid_repo, "permissions": {"push": False, "admin": False, "maintain": False}}, valid_scope, True),
             ("unknown admin", {**valid_repo, "permissions": {"push": True}}, valid_scope, False),
             ("malformed permissions", [], valid_scope, False),
             ("wrong repo", {**valid_repo, "full_name": "example-org/other"}, valid_scope, False),
