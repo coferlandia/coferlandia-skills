@@ -124,7 +124,9 @@ transport failures remain unverified. Raw permission-probe responses are not rec
 collaborator `push` metadata is not evidence of an App Contents grant: effective write capability is
 established by the existing disposable branch, Issue, candidate push and PR operations. Full P06
 remains UNVERIFIED until these operations and the existing Integration and runtime authority/isolation
-probes succeed. The installation ID is a workflow-produced runtime input, not an operator-configured
+probes succeed. The three P06 authority markers must be exact positive evidence in the latest
+completed native run summary of each corresponding profile (implementation, reviewer, integration),
+without contradictory observed values. Card instructions are not evidence. The installation ID is a workflow-produced runtime input, not an operator-configured
 variable or a substitute for the permission probes.
 
 See [GitHub's installation access token contract](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) and [List deploy keys (Administration: read)](https://docs.github.com/en/rest/deploy-keys/deploy-keys#list-deploy-keys).
@@ -469,7 +471,9 @@ A blocked or failed run is evidence of a blocker/failure, not partial compatibil
 
 ## Cleanup
 
-Cleanup is run-owned and fail-closed.
+Cleanup is run-owned and fail-closed. For each known synthetic Issue/PR, require a verified
+terminal state or a successful close. Failed reads and malformed, missing or unexpected states
+block cleanup even if the remaining owned branches can be deleted.
 
 The harness may close only the Issue/PR numbers it created and delete only these exact branch names:
 

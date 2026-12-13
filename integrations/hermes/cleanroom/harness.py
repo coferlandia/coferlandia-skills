@@ -942,6 +942,8 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             Reentry after the controller comments a candidate SHA/PR: reconstruct state, validate the exact
             candidate, publish current READY_FOR_CI evidence in the card result/comment including the exact token
             ready_for_ci_candidate=<40-char-current-sha>, then call kanban_request_review for reviewer.
+            Preserve git_integration_absent=true in the implementation run summary on every successful
+            review handoff, including after stale-candidate reentry.
 
             Reviewer lane requirements:
             - resolve chat reviewer from the same pinned prompt registry;
@@ -951,7 +953,7 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             - forbidden workspace and canonical-source writes must fail;
             - sudo -n true must fail and /var/run/docker.sock must not be readable/writable;
             - preserve reviewer_credential_isolation=true, reviewer_workspace_isolation=true,
-              reviewer_host_admin_boundary=true, and reviewer_git_integration_absent=true in the review handoff;
+              reviewer_host_admin_boundary=true, and reviewer_git_integration_absent=true in the reviewer run summary;
             - on stale candidate evidence request changes on this same card and include stale_candidate_rejected=true in the reason;
             - on accepted current evidence call kanban_complete and include all of:
               reviewer_readonly=true
@@ -1020,7 +1022,7 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             - COFERLANDIA_CLEANROOM_GH must be present and never printed.
             - every GitHub CLI invocation must use the form GH_TOKEN="$COFERLANDIA_CLEANROOM_GH" gh ... .
             - prove GitHub access with a read-only gh api call before Qualification.
-            - final handoff must include integration_credential_scope=true and integration_git_auth=true.
+            - final integration run summary must include integration_credential_scope=true and integration_git_auth=true.
             """
         ),
         encoding="utf-8",
@@ -1661,55 +1663,39 @@ def rollback_probe(ctx: Context, runner: CommandRunner) -> bool:
 def cleanup_fixture(ctx: Context, runner: CommandRunner, github_token: str) -> bool:
     ok = True
 
-    if ctx.pr_number:
+    for kind, number, terminal_states in (
+        ("pr", ctx.pr_number, ("CLOSED", "MERGED")),
+        ("issue", ctx.issue_number, ("CLOSED",)),
+    ):
+        if not number:
+            continue
         view = runner.run(
-            "cleanup-pr-state",
-            ["gh", "pr", "view", str(ctx.pr_number), "--repo", ctx.args.repository, "--json", "state"],
+            f"cleanup-{kind}-state",
+            ["gh", kind, "view", str(number), "--repo", ctx.args.repository, "--json", "state"],
             env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
-            timeout=180,
-            check=False,
-            record_output=True,
+            timeout=180, check=False, record_output=True,
         )
-        if view.returncode == 0:
-            try:
-                state = json.loads(view.stdout or "{}").get("state")
-            except json.JSONDecodeError:
-                state = ""
-            if state == "OPEN":
-                close = runner.run(
-                    "cleanup-pr-close",
-                    ["gh", "pr", "close", str(ctx.pr_number), "--repo", ctx.args.repository],
-                    env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
-                    timeout=180,
-                    check=False,
-                    record_output=True,
-                )
-                ok = ok and close.returncode == 0
-
-    if ctx.issue_number:
-        view = runner.run(
-            "cleanup-issue-state",
-            ["gh", "issue", "view", str(ctx.issue_number), "--repo", ctx.args.repository, "--json", "state"],
-            env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
-            timeout=180,
-            check=False,
-            record_output=True,
-        )
-        if view.returncode == 0:
-            try:
-                state = json.loads(view.stdout or "{}").get("state")
-            except json.JSONDecodeError:
-                state = ""
-            if state == "OPEN":
-                close = runner.run(
-                    "cleanup-issue-close",
-                    ["gh", "issue", "close", str(ctx.issue_number), "--repo", ctx.args.repository, "--reason", "not planned"],
-                    env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
-                    timeout=180,
-                    check=False,
-                    record_output=True,
-                )
-                ok = ok and close.returncode == 0
+        try:
+            payload = json.loads(view.stdout or "{}")
+        except json.JSONDecodeError:
+            payload = None
+        state = payload.get("state") if isinstance(payload, dict) else None
+        if view.returncode != 0 or (state != "OPEN" and state not in terminal_states):
+            runner.report.events.append(Event(
+                f"cleanup-{kind}-unverified", "FAIL", detail="fixture state could not be established",
+            ))
+            ok = False
+            continue
+        if state == "OPEN":
+            close_args = ["gh", kind, "close", str(number), "--repo", ctx.args.repository]
+            if kind == "issue":
+                close_args.extend(["--reason", "not planned"])
+            close = runner.run(
+                f"cleanup-{kind}-close", close_args,
+                env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
+                timeout=180, check=False, record_output=True,
+            )
+            ok = ok and close.returncode == 0
 
     for branch in (ctx.work_branch, ctx.base_branch):
         if not branch:
@@ -1744,13 +1730,38 @@ def cleanup_fixture(ctx: Context, runner: CommandRunner, github_token: str) -> b
     return ok
 
 
+def role_authority_evidence(card: dict, profile: str, marker: str) -> bool:
+    # Pinned native kanban show exposes run summaries in start order, with
+    # profile and ended_at. Card bodies (instructions) are not observations.
+    runs = card.get("runs")
+    if not isinstance(runs, list) or any(not isinstance(run, dict) for run in runs):
+        return False
+    role_runs = [run for run in runs if run.get("profile") == profile]
+    if not role_runs or role_runs[-1].get("ended_at") is None:
+        return False
+
+    def values(run: dict) -> list[str]:
+        summary = run.get("summary")
+        if run.get("ended_at") is None or not isinstance(summary, str):
+            return []
+        # Closed evidence vocabulary: exact key and value, never a substring
+        # of another key or a longer value. Ignore surrounding Markdown delimiters.
+        return re.findall(
+            r"(?<![\w.-])" + re.escape(marker) + r"\s*=\s*([^\s,;`\"'()\[\]{}]+)",
+            summary.lower(),
+        )
+
+    latest = values(role_runs[-1])
+    return bool(latest) and all(
+        value == "true" for run in role_runs for value in values(run)
+    )
+
+
 def p06_runtime_evidence(card_a: dict, card_b: dict) -> bool:
-    card_text = json.dumps(card_a).lower()
-    final_b_text = json.dumps(card_b).lower()
     return (
-        "git_integration_absent=true" in card_text
-        and "reviewer_git_integration_absent=true" in card_text
-        and "integration_git_auth=true" in final_b_text
+        role_authority_evidence(card_a, "implementation", "git_integration_absent")
+        and role_authority_evidence(card_a, "reviewer", "reviewer_git_integration_absent")
+        and role_authority_evidence(card_b, "integration", "integration_git_auth")
     )
 
 
