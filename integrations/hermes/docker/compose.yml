@@ -1,6 +1,7 @@
 x-coferlandia-source:
   revision: ${COFERLANDIA_SOURCE_REVISION:?COFERLANDIA_SOURCE_REVISION is required}
   manifest: ${COFERLANDIA_MANIFEST_FILE:?COFERLANDIA_MANIFEST_FILE is required}
+  profiles: ${COMPOSE_PROFILES:-}
 
 x-worker-common: &worker-common
   image: ${HERMES_IMAGE:?HERMES_IMAGE is required}
@@ -49,14 +50,14 @@ services:
       HERMES_WORKER_GID: ${HERMES_WORKER_GID:-10000}
     command:
       - |
-        mkdir -p /state/developer/profiles/developer /state/reviewer/profiles/reviewer
+        mkdir -p /state/developer/profiles/developer /state/reviewer/profiles/reviewer /state/analyst/profiles/analyst
         mkdir -p /state/developer/profiles/reviewer /state/developer/profiles_run_elsewhere
         mkdir -p /bootstrap/skills-guard/.hub
         mkdir -p /bootstrap/kanban/kanban/attachments
         mkdir -p /bootstrap/kanban/kanban/logs
         mkdir -p /bootstrap/kanban/kanban/boards
         mkdir -p /bootstrap/kanban/kanban/workspaces
-        for role in developer reviewer; do
+        for role in developer reviewer analyst; do
           mkdir -p /bootstrap/dispatcher-control/$${role}
           ln -sfn /kanban-shared/kanban/attachments /bootstrap/dispatcher-control/$${role}/attachments
           ln -sfn /kanban-shared/kanban/logs /bootstrap/dispatcher-control/$${role}/logs
@@ -66,7 +67,7 @@ services:
         done
         cp /bootstrap/peer-source/reviewer-SOUL.md /bootstrap/peer/reviewer/SOUL.md
         cp /bootstrap/peer-source/reviewer-run-elsewhere.json /bootstrap/peer/profiles_run_elsewhere/reviewer.json
-        chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /state/developer /state/reviewer
+        chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /state/developer /state/reviewer /state/analyst
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/skills-hub
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/kanban
         chown -R "$${HERMES_WORKER_UID}:$${HERMES_WORKER_GID}" /bootstrap/dispatcher-control
@@ -79,15 +80,19 @@ services:
       - supervisor-home:/opt/data:rw
       - developer-home:/state/developer:rw
       - reviewer-home:/state/reviewer:rw
+      - analyst-home:/state/analyst:rw
       - worker-skills-guard:/bootstrap/skills-guard:rw
       - supervisor-skills-hub:/bootstrap/skills-hub/supervisor:rw
       - developer-root-skills-hub:/bootstrap/skills-hub/developer-root:rw
       - developer-profile-skills-hub:/bootstrap/skills-hub/developer-profile:rw
       - reviewer-root-skills-hub:/bootstrap/skills-hub/reviewer-root:rw
       - reviewer-profile-skills-hub:/bootstrap/skills-hub/reviewer-profile:rw
+      - analyst-root-skills-hub:/bootstrap/skills-hub/analyst-root:rw
+      - analyst-profile-skills-hub:/bootstrap/skills-hub/analyst-profile:rw
       - kanban:/bootstrap/kanban:rw
       - developer-dispatcher-control:/bootstrap/dispatcher-control/developer:rw
       - reviewer-dispatcher-control:/bootstrap/dispatcher-control/reviewer:rw
+      - analyst-dispatcher-control:/bootstrap/dispatcher-control/analyst:rw
       - developer-peer-reviewer:/bootstrap/peer/reviewer:rw
       - developer-peer-run-elsewhere:/bootstrap/peer/profiles_run_elsewhere:rw
       - type: bind
@@ -269,18 +274,74 @@ services:
         bind:
           create_host_path: false
 
+  analyst:
+    <<: *worker-common
+    profiles: ["analyst"]
+    command: ["gateway", "run", "--no-supervise"]
+    environment:
+      <<: *worker-environment
+    volumes:
+      - analyst-home:/opt/worker:rw
+      - kanban:/kanban:rw
+      - kanban:/kanban-shared:rw
+      - analyst-dispatcher-control:/kanban/kanban:rw
+      - worker-skills-guard:/opt/worker/skills:ro
+      - analyst-root-skills-hub:/opt/worker/skills/.hub:rw
+      - worker-skills-guard:/opt/worker/profiles/analyst/skills:ro
+      - analyst-profile-skills-hub:/opt/worker/profiles/analyst/skills/.hub:rw
+      - type: bind
+        source: ${HERMES_ANALYST_ROOT_CONFIG:-./analyst-not-configured/root.yaml}
+        target: /opt/worker/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_ANALYST_PROFILE_CONFIG:-./analyst-not-configured/profile.yaml}
+        target: /opt/worker/profiles/analyst/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_ANALYST_ENV_FILE:-./analyst-not-configured/role.env}
+        target: /opt/worker/profiles/analyst/.env
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_SOURCE_DIR:?HERMES_SOURCE_DIR is required}
+        target: /opt/coferlandia-source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_SKILLS_DIR:?HERMES_SKILLS_DIR is required}
+        target: /opt/coferlandia-skills
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_ANALYST_WORKSPACE:-./analyst-not-configured/workspace}
+        target: /workspace
+        read_only: true
+        bind:
+          create_host_path: false
+
 volumes:
   supervisor-home:
   developer-home:
   reviewer-home:
+  analyst-home:
   kanban:
   developer-dispatcher-control:
   reviewer-dispatcher-control:
+  analyst-dispatcher-control:
   worker-skills-guard:
   supervisor-skills-hub:
   developer-root-skills-hub:
   developer-profile-skills-hub:
   reviewer-root-skills-hub:
   reviewer-profile-skills-hub:
+  analyst-root-skills-hub:
+  analyst-profile-skills-hub:
   developer-peer-reviewer:
   developer-peer-run-elsewhere:
