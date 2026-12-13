@@ -253,7 +253,7 @@ class DeliveryContractTests(unittest.TestCase):
         development = workflow.split("### Development execution", 1)[1].split("### Review execution", 1)[0]
         self.assertIn("A scheduled request is not readiness", development)
         self.assertIn("verified the actual durable", development)
-        self.assertIn("-> durable READY_FOR_CI\\n-> Hermes first-class independent review lane", development)
+        self.assertIn("-> durable READY_FOR_CI\n-> Hermes first-class independent review lane", development)
         protected = workflow.split("#### Protected controller publication", 1)[1].split("#### Review accepted", 1)[0]
         for phrase in (
             "explicit inline-only instruction",
