@@ -469,6 +469,152 @@ class CleanroomHarnessTests(unittest.TestCase):
                     self.assertIn("cleanup-branch:cleanroom/123/base", names)
                     self.assertIn("cleanup-branch:cleanroom/123/work", names)
 
+    def real_git_fixture(self, workspace):
+        report = harness.EvidenceReport(mode="controller-supervised")
+        runner = harness.CommandRunner(report, [], dict(os.environ))
+        ctx = Namespace(workspace=workspace)
+        runner.run("test-init", ["git", "init", "-q"], cwd=workspace)
+        fixture = workspace / "integrations" / "hermes" / "cleanroom-fixture"
+        fixture.mkdir(parents=True)
+        (fixture / "result.txt").write_bytes(b"CLEANROOM_OK\n")
+        (fixture / "test_result.py").write_text(
+            "from pathlib import Path\nassert Path(__file__).with_name('result.txt').read_bytes() == b'CLEANROOM_OK\\n'\n",
+            encoding="utf-8",
+        )
+        return ctx, runner, fixture
+
+    def test_real_git_fixture_inventory_and_scope(self):
+        with tempfile.TemporaryDirectory() as td:
+            workspace = Path(td)
+            ctx, runner, fixture = self.real_git_fixture(workspace)
+            self.assertEqual(harness.changed_paths(ctx, runner), harness.ALLOWED_FIXTURE_PATHS)
+            self.assertEqual(harness.assert_fixture_scope(ctx, runner), harness.ALLOWED_FIXTURE_PATHS)
+            names = ["test_write.txt", "file with spaces.txt"]
+            if os.name != "nt":
+                names.extend(["literal -> arrow.txt", "line\nbreak.txt", "carriage\rreturn.txt"])
+            for name in names:
+                with self.subTest(name=name):
+                    extra = workspace / name
+                    extra.write_text("unexpected", encoding="utf-8")
+                    self.assertEqual(harness.changed_paths(ctx, runner), harness.ALLOWED_FIXTURE_PATHS | {name})
+                    with self.assertRaises(harness.CleanroomFailed):
+                        harness.assert_fixture_scope(ctx, runner)
+                    self.assertTrue(extra.exists())
+                    extra.unlink()
+            (fixture / "result.txt").unlink()
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.assert_fixture_scope(ctx, runner)
+
+    def test_real_git_rename_preserves_out_of_scope_source(self):
+        with tempfile.TemporaryDirectory() as td:
+            workspace = Path(td)
+            ctx, runner, fixture = self.real_git_fixture(workspace)
+            original = workspace / "outside.txt"
+            original.write_bytes(b"CLEANROOM_OK\n")
+            runner.run("test-add-original", ["git", "add", "--", "outside.txt"], cwd=workspace)
+            runner.run("test-baseline", [
+                "git", "-c", "user.name=Cleanroom Test", "-c", "user.email=test@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "baseline",
+            ], cwd=workspace)
+            (fixture / "result.txt").unlink()
+            original.rename(fixture / "result.txt")
+            runner.run("test-stage-rename", ["git", "add", "-A"], cwd=workspace)
+            self.assertEqual(harness.changed_paths(ctx, runner), harness.ALLOWED_FIXTURE_PATHS | {"outside.txt"})
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.assert_fixture_scope(ctx, runner)
+
+    def test_fixture_test_cannot_expand_scope_before_staging(self):
+        with tempfile.TemporaryDirectory() as td:
+            workspace = Path(td)
+            ctx, runner, fixture = self.real_git_fixture(workspace)
+            (fixture / "test_result.py").write_text(
+                "from pathlib import Path\nPath('test_write.txt').write_text('unexpected')\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.controller_commit_candidate(ctx, runner, "unused-token", message="not committed")
+            self.assertTrue((workspace / "test_write.txt").exists())
+            self.assertNotIn("candidate-add", [event.name for event in runner.report.events])
+
+    def test_staged_required_file_removed_by_test_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, runner, fixture = self.real_git_fixture(Path(td))
+            (fixture / "test_result.py").write_text(
+                "from pathlib import Path\nPath(__file__).with_name('result.txt').unlink()\n",
+                encoding="utf-8",
+            )
+            runner.run("test-stage", ["git", "add", "--", *sorted(harness.ALLOWED_FIXTURE_PATHS)], cwd=ctx.workspace)
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.assert_fixture_scope(ctx, runner)
+            self.assertFalse((fixture / "result.txt").exists())
+
+    def test_stale_candidate_rejects_extra_before_or_after_fixture_test(self):
+        for staged in (False, True):
+            with self.subTest(staged=staged), tempfile.TemporaryDirectory() as td:
+                ctx, runner, fixture = self.real_git_fixture(Path(td))
+                ctx.work_branch = "unused"
+                runner.run("test-config-name", ["git", "config", "user.name", "Cleanroom Test"], cwd=ctx.workspace)
+                runner.run("test-config-email", ["git", "config", "user.email", "test@example.invalid"], cwd=ctx.workspace)
+                runner.run("test-config-sign", ["git", "config", "commit.gpgsign", "false"], cwd=ctx.workspace)
+                extra = ctx.workspace / "test_write.txt"
+                if not staged:
+                    with (fixture / "test_result.py").open("a", encoding="utf-8") as f:
+                        f.write("Path('test_write.txt').write_text('unexpected')\n")
+                runner.run("test-stage-a", ["git", "add", "--", *sorted(harness.ALLOWED_FIXTURE_PATHS)], cwd=ctx.workspace)
+                runner.run("test-commit-a", ["git", "commit", "-qm", "candidate A"], cwd=ctx.workspace)
+                if staged:
+                    extra.write_text("unexpected", encoding="utf-8")
+                    runner.run("test-stage-extra", ["git", "add", "--", extra.name], cwd=ctx.workspace)
+                # Never contact a remote, even if the old buggy path reaches push.
+                real_run = runner.run
+
+                def local_only(name, args, **kwargs):
+                    if name == "stale-push":
+                        self.fail("unexpected attempt to deliver out-of-scope candidate B")
+                    return real_run(name, args, **kwargs)
+
+                with mock.patch.object(runner, "run", side_effect=local_only):
+                    with self.assertRaises(harness.CleanroomFailed):
+                        harness.create_stale_candidate(ctx, runner, "unused-token")
+                self.assertTrue(extra.exists())
+                self.assertNotIn("stale-commit", [event.name for event in runner.report.events])
+
+    def test_staged_delta_requires_exact_additions_or_modification(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, runner, fixture = self.real_git_fixture(Path(td))
+            paths = harness.assert_fixture_scope(ctx, runner)
+            harness.stage_fixture_delta(ctx, runner, paths, expected_status="A ", event="test-stage-a")
+            self.assertEqual(harness.fixture_status(ctx, runner), {path: "A " for path in paths})
+            runner.run("test-commit-a", [
+                "git", "-c", "user.name=Cleanroom Test", "-c", "user.email=test@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "candidate A",
+            ], cwd=ctx.workspace)
+            test_path = "integrations/hermes/cleanroom-fixture/test_result.py"
+            with (fixture / "test_result.py").open("a", encoding="utf-8") as f:
+                f.write("# candidate B\n")
+            paths = harness.assert_fixture_scope(ctx, runner, {test_path})
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.stage_fixture_delta(ctx, runner, paths, expected_status="A ", event="test-wrong-kind")
+            harness.stage_fixture_delta(ctx, runner, paths, expected_status="M ", event="test-stage-b")
+            self.assertEqual(harness.fixture_status(ctx, runner), {test_path: "M "})
+            extra = ctx.workspace / "test_write.txt"
+            extra.write_text("unexpected", encoding="utf-8")
+            runner.run("test-stage-extra", ["git", "add", "--", extra.name], cwd=ctx.workspace)
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.stage_fixture_delta(ctx, runner, paths, expected_status="M ", event="test-extra-staged")
+
+    def test_malformed_fixture_status_fails_closed(self):
+        ctx = Namespace(workspace=Path("."))
+        for raw in (
+            b"?? missing-terminator", b"?? \0", b"R  target\0source\0",
+            b"XY path\0", b"   path\0", b"?? path\0A  path\0",
+        ):
+            with self.subTest(raw=raw):
+                runner = mock.Mock()
+                runner.run.return_value = Namespace(stdout=raw)
+                with self.assertRaises(harness.CleanroomFailed):
+                    harness.changed_paths(ctx, runner)
+
     def test_fixture_allowlist_has_only_cleanroom_paths(self):
         prefix = "integrations/hermes/cleanroom-fixture/"
         self.assertEqual(
