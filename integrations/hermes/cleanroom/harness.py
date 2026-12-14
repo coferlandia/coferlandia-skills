@@ -1150,7 +1150,7 @@ def dispatch_until(
     )
 
 
-def changed_paths(ctx: Context, runner: CommandRunner) -> set[str]:
+def fixture_status(ctx: Context, runner: CommandRunner) -> dict[str, str]:
     proc = runner.run(
         "fixture-diff-names",
         ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"],
@@ -1163,7 +1163,7 @@ def changed_paths(ctx: Context, runner: CommandRunner) -> set[str]:
     raw = proc.stdout
     if not isinstance(raw, bytes) or (raw and not raw.endswith(b"\0")):
         raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "malformed fixture status output")
-    changed = set()
+    changed = {}
     for entry in raw.split(b"\0")[:-1]:
         if (
             len(entry) < 4
@@ -1172,37 +1172,64 @@ def changed_paths(ctx: Context, runner: CommandRunner) -> set[str]:
             or entry[:2] == b"  "
         ):
             raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "unexpected fixture status record")
-        changed.add(os.fsdecode(entry[3:]))
+        path = os.fsdecode(entry[3:])
+        if path in changed:
+            raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "duplicate fixture status path")
+        changed[path] = entry[:2].decode("ascii")
     runner.report.events.append(Event(
-        "fixture-path-inventory", "PASS", detail=redact_text(ascii(sorted(changed)), runner.secrets),
+        "fixture-path-inventory", "PASS", detail=redact_text(ascii(sorted(changed.items())), runner.secrets),
     ))
     return changed
 
 
-def require_fixture_paths(ctx: Context, runner: CommandRunner) -> set[str]:
+def changed_paths(ctx: Context, runner: CommandRunner) -> set[str]:
+    return set(fixture_status(ctx, runner))
+
+
+def require_fixture_paths(
+    ctx: Context, runner: CommandRunner, expected: set[str] = ALLOWED_FIXTURE_PATHS,
+) -> set[str]:
     changed = changed_paths(ctx, runner)
-    unexpected = sorted(changed - ALLOWED_FIXTURE_PATHS)
+    unexpected = sorted(changed - expected)
     if unexpected:
         raise CleanroomFailed(
             "CLEANROOM_SEMANTIC_TASK_FAILED",
             f"implementation changed out-of-scope files: {ascii(unexpected)}",
         )
-    if changed != ALLOWED_FIXTURE_PATHS:
-        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "implementation did not create required fixture files")
+    if changed != expected:
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "fixture delta is missing required paths")
+    for path in ALLOWED_FIXTURE_PATHS:
+        file = ctx.workspace / path
+        if not file.is_file() or file.is_symlink() or not safe_child(ctx.workspace, file):
+            raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", f"required fixture file absent or invalid: {path}")
     return changed
 
 
-def assert_fixture_scope(ctx: Context, runner: CommandRunner) -> set[str]:
-    require_fixture_paths(ctx, runner)
+def assert_fixture_scope(
+    ctx: Context, runner: CommandRunner, expected: set[str] = ALLOWED_FIXTURE_PATHS,
+    *, test_event: str = "fixture-test",
+) -> set[str]:
+    require_fixture_paths(ctx, runner, expected)
     runner.run(
-        "fixture-test",
+        test_event,
         [sys.executable, "integrations/hermes/cleanroom-fixture/test_result.py"],
         cwd=ctx.workspace,
         timeout=120,
         record_output=True,
     )
     # The test itself must not leave new files or remove required changes.
-    return require_fixture_paths(ctx, runner)
+    return require_fixture_paths(ctx, runner, expected)
+
+
+def stage_fixture_delta(
+    ctx: Context, runner: CommandRunner, validated_paths: set[str],
+    *, expected_status: str, event: str,
+) -> None:
+    runner.run(event, ["git", "add", "--", *sorted(validated_paths)], cwd=ctx.workspace)
+    # Exact porcelain XY states prove that all expected paths are staged with
+    # the required change kind and no unstaged or extra changes remain.
+    if fixture_status(ctx, runner) != {path: expected_status for path in validated_paths}:
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "staged fixture delta does not match required changes")
 
 
 def controller_commit_candidate(
@@ -1213,7 +1240,7 @@ def controller_commit_candidate(
     message: str,
 ) -> str:
     validated_paths = assert_fixture_scope(ctx, runner)
-    runner.run("candidate-add", ["git", "add", "--", *sorted(validated_paths)], cwd=ctx.workspace)
+    stage_fixture_delta(ctx, runner, validated_paths, expected_status="A ", event="candidate-add")
     runner.run("candidate-commit", ["git", "commit", "-m", message], cwd=ctx.workspace, record_output=True)
     runner.run(
         "candidate-push",
@@ -1275,18 +1302,14 @@ def comment_and_unblock(ctx: Context, runner: CommandRunner, candidate_sha: str)
 
 
 def create_stale_candidate(ctx: Context, runner: CommandRunner, github_token: str) -> str:
-    test_file = ctx.workspace / "integrations" / "hermes" / "cleanroom-fixture" / "test_result.py"
+    require_fixture_paths(ctx, runner, set())
+    test_path = "integrations/hermes/cleanroom-fixture/test_result.py"
+    test_file = ctx.workspace / test_path
     original = test_file.read_text(encoding="utf-8")
     if "# clean-room candidate B\n" not in original:
         test_file.write_text(original + "\n# clean-room candidate B\n", encoding="utf-8")
-    runner.run(
-        "stale-fixture-test",
-        [sys.executable, "integrations/hermes/cleanroom-fixture/test_result.py"],
-        cwd=ctx.workspace,
-        timeout=120,
-        record_output=True,
-    )
-    runner.run("stale-add", ["git", "add", str(test_file.relative_to(ctx.workspace))], cwd=ctx.workspace)
+    validated_paths = assert_fixture_scope(ctx, runner, {test_path}, test_event="stale-fixture-test")
+    stage_fixture_delta(ctx, runner, validated_paths, expected_status="M ", event="stale-add")
     runner.run(
         "stale-commit",
         ["git", "commit", "-m", "test(cleanroom): advance synthetic candidate"],

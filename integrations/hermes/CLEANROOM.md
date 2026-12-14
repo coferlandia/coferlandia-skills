@@ -239,13 +239,17 @@ The synthetic delivery modifies only:
 
 The controller inventories the exact changed file paths with Git porcelain v1, NUL-delimited
 output, all untracked files and rename detection disabled. Both sides of a rename remain visible.
-It requires the exact two-file allowlist before and after the fixture test and stages only the
-validated paths. Unexpected or malformed status blocks acceptance without deleting agent files.
-The implementation writability probe must remove its own temporary file before handoff.
+It requires the exact two-file allowlist and both required working-tree files before and after
+the candidate A fixture test. It stages only the validated paths and verifies the actual staged
+delta consists of those two additions, without unstaged changes. Unexpected or malformed status
+blocks acceptance without deleting agent files. The implementation writability probe must remove
+its own temporary file before handoff.
 
 The stale-evidence probe advances candidate A to candidate B by adding a harmless comment to the
-already-authorized test file and rerunning the fixture test. It does not introduce a third file or
-widen the synthetic work scope.
+already-authorized test file and rerunning the fixture test. It starts from a clean worktree,
+requires both fixture files and the exact one-file delta before and after the test, and verifies
+the staged delta is only that modification. It does not introduce a third file or widen the
+synthetic work scope.
 
 The synthetic PR never targets main.
 

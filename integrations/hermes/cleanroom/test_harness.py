@@ -579,11 +579,35 @@ class CleanroomHarnessTests(unittest.TestCase):
                 self.assertTrue(extra.exists())
                 self.assertNotIn("stale-commit", [event.name for event in runner.report.events])
 
+    def test_staged_delta_requires_exact_additions_or_modification(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, runner, fixture = self.real_git_fixture(Path(td))
+            paths = harness.assert_fixture_scope(ctx, runner)
+            harness.stage_fixture_delta(ctx, runner, paths, expected_status="A ", event="test-stage-a")
+            self.assertEqual(harness.fixture_status(ctx, runner), {path: "A " for path in paths})
+            runner.run("test-commit-a", [
+                "git", "-c", "user.name=Cleanroom Test", "-c", "user.email=test@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "candidate A",
+            ], cwd=ctx.workspace)
+            test_path = "integrations/hermes/cleanroom-fixture/test_result.py"
+            with (fixture / "test_result.py").open("a", encoding="utf-8") as f:
+                f.write("# candidate B\n")
+            paths = harness.assert_fixture_scope(ctx, runner, {test_path})
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.stage_fixture_delta(ctx, runner, paths, expected_status="A ", event="test-wrong-kind")
+            harness.stage_fixture_delta(ctx, runner, paths, expected_status="M ", event="test-stage-b")
+            self.assertEqual(harness.fixture_status(ctx, runner), {test_path: "M "})
+            extra = ctx.workspace / "test_write.txt"
+            extra.write_text("unexpected", encoding="utf-8")
+            runner.run("test-stage-extra", ["git", "add", "--", extra.name], cwd=ctx.workspace)
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.stage_fixture_delta(ctx, runner, paths, expected_status="M ", event="test-extra-staged")
+
     def test_malformed_fixture_status_fails_closed(self):
         ctx = Namespace(workspace=Path("."))
         for raw in (
             b"?? missing-terminator", b"?? \0", b"R  target\0source\0",
-            b"XY path\0", b"   path\0",
+            b"XY path\0", b"   path\0", b"?? path\0A  path\0",
         ):
             with self.subTest(raw=raw):
                 runner = mock.Mock()
