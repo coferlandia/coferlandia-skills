@@ -642,14 +642,14 @@ class CleanroomHarnessTests(unittest.TestCase):
                                  dispatch_receipts=None, inventories=None):
         with tempfile.TemporaryDirectory() as td:
             ctx = Namespace(root=Path(td), workspace=Path(td), args=Namespace(run_id="123"),
-                            card_a="t_a", card_b="t_b")
+                            card_a="t_a", card_b="t_b", shadow_card="t_shadow")
             runner = mock.Mock()
             runner.report = harness.EvidenceReport(mode="controller-supervised")
             names = []
             spawn = {"spawned": [{"task_id": "t_recovery", "assignee": "implementation",
                                   "workspace": str(ctx.workspace)}]}
             receipts = iter(dispatch_receipts if dispatch_receipts is not None else [spawn, spawn])
-            initial = [{"id": "t_a"}, {"id": "t_b"}]
+            initial = [{"id": "t_a"}, {"id": "t_b"}, {"id": "t_shadow", "status": "archived"}]
             expected = initial + [{"id": "t_recovery"}]
             boards = iter(inventories if inventories is not None else [initial, expected, expected, expected])
             def command(name, args, **kwargs):
@@ -763,7 +763,7 @@ class CleanroomHarnessTests(unittest.TestCase):
 
     def test_recovery_rejects_unexpected_board_task(self):
         candidate = "a" * 40
-        initial = [{"id": "t_a"}, {"id": "t_b"}]
+        initial = [{"id": "t_a"}, {"id": "t_b"}, {"id": "t_shadow", "status": "archived"}]
         expected = initial + [{"id": "t_recovery"}]
         for phase in range(4):
             with self.subTest(phase=phase):
@@ -773,6 +773,24 @@ class CleanroomHarnessTests(unittest.TestCase):
                     self.recovery_snapshots(candidate), candidate, inventories=boards)
                 self.assertIsNotNone(error)
                 self.assertNotEqual(status, "PASS")
+
+    def test_recovery_requires_original_shadow_to_remain_archived(self):
+        candidate = "a" * 40
+        initial = [{"id": "t_a"}, {"id": "t_b"}, {"id": "t_shadow", "status": "archived"}]
+        expected = initial + [{"id": "t_recovery"}]
+        for phase in range(4):
+            for mutation in ("missing", "active", "replacement"):
+                with self.subTest(phase=phase, mutation=mutation):
+                    boards = [initial, expected, expected, expected]
+                    boards[phase] = [dict(task) for task in boards[phase] if task["id"] != "t_shadow"]
+                    if mutation == "active":
+                        boards[phase].append({"id": "t_shadow", "status": "ready"})
+                    elif mutation == "replacement":
+                        boards[phase].append({"id": "t_other_shadow", "status": "archived"})
+                    status, names, error = self.execute_recovery_fixture(
+                        self.recovery_snapshots(candidate), candidate, inventories=boards)
+                    self.assertIsNotNone(error)
+                    self.assertNotEqual(status, "PASS")
 
     def test_fixture_allowlist_has_only_cleanroom_paths(self):
         prefix = "integrations/hermes/cleanroom-fixture/"
