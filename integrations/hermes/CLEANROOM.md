@@ -237,6 +237,12 @@ The synthetic delivery modifies only:
 - integrations/hermes/cleanroom-fixture/result.txt;
 - integrations/hermes/cleanroom-fixture/test_result.py.
 
+The controller inventories the exact changed file paths with Git porcelain v1, NUL-delimited
+output, all untracked files and rename detection disabled. Both sides of a rename remain visible.
+It requires the exact two-file allowlist before and after the fixture test and stages only the
+validated paths. Unexpected or malformed status blocks acceptance without deleting agent files.
+The implementation writability probe must remove its own temporary file before handoff.
+
 The stale-evidence probe advances candidate A to candidate B by adding a harmless comment to the
 already-authorized test file and rerunning the fixture test. It does not introduce a third file or
 widen the synthetic work scope.
