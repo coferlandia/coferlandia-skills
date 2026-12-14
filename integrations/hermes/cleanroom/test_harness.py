@@ -536,6 +536,49 @@ class CleanroomHarnessTests(unittest.TestCase):
             self.assertTrue((workspace / "test_write.txt").exists())
             self.assertNotIn("candidate-add", [event.name for event in runner.report.events])
 
+    def test_staged_required_file_removed_by_test_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, runner, fixture = self.real_git_fixture(Path(td))
+            (fixture / "test_result.py").write_text(
+                "from pathlib import Path\nPath(__file__).with_name('result.txt').unlink()\n",
+                encoding="utf-8",
+            )
+            runner.run("test-stage", ["git", "add", "--", *sorted(harness.ALLOWED_FIXTURE_PATHS)], cwd=ctx.workspace)
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.assert_fixture_scope(ctx, runner)
+            self.assertFalse((fixture / "result.txt").exists())
+
+    def test_stale_candidate_rejects_extra_before_or_after_fixture_test(self):
+        for staged in (False, True):
+            with self.subTest(staged=staged), tempfile.TemporaryDirectory() as td:
+                ctx, runner, fixture = self.real_git_fixture(Path(td))
+                ctx.work_branch = "unused"
+                runner.run("test-config-name", ["git", "config", "user.name", "Cleanroom Test"], cwd=ctx.workspace)
+                runner.run("test-config-email", ["git", "config", "user.email", "test@example.invalid"], cwd=ctx.workspace)
+                runner.run("test-config-sign", ["git", "config", "commit.gpgsign", "false"], cwd=ctx.workspace)
+                extra = ctx.workspace / "test_write.txt"
+                if not staged:
+                    with (fixture / "test_result.py").open("a", encoding="utf-8") as f:
+                        f.write("Path('test_write.txt').write_text('unexpected')\n")
+                runner.run("test-stage-a", ["git", "add", "--", *sorted(harness.ALLOWED_FIXTURE_PATHS)], cwd=ctx.workspace)
+                runner.run("test-commit-a", ["git", "commit", "-qm", "candidate A"], cwd=ctx.workspace)
+                if staged:
+                    extra.write_text("unexpected", encoding="utf-8")
+                    runner.run("test-stage-extra", ["git", "add", "--", extra.name], cwd=ctx.workspace)
+                # Never contact a remote, even if the old buggy path reaches push.
+                real_run = runner.run
+
+                def local_only(name, args, **kwargs):
+                    if name == "stale-push":
+                        self.fail("unexpected attempt to deliver out-of-scope candidate B")
+                    return real_run(name, args, **kwargs)
+
+                with mock.patch.object(runner, "run", side_effect=local_only):
+                    with self.assertRaises(harness.CleanroomFailed):
+                        harness.create_stale_candidate(ctx, runner, "unused-token")
+                self.assertTrue(extra.exists())
+                self.assertNotIn("stale-commit", [event.name for event in runner.report.events])
+
     def test_malformed_fixture_status_fails_closed(self):
         ctx = Namespace(workspace=Path("."))
         for raw in (
