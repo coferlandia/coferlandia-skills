@@ -1587,6 +1587,38 @@ def publish_candidate_evidence(
     )
 
 
+def require_recovery_board(ctx: Context, runner: CommandRunner, expected: set[str], phase: str) -> None:
+    tasks = kanban_json(runner, ctx, f"recovery-board-{phase}", ["list", "--archived"])
+    if (
+        not isinstance(tasks, list)
+        or any(not isinstance(task, dict) or not isinstance(task.get("id"), str)
+               or not task["id"] for task in tasks)
+        or len(tasks) != len(expected)
+        or {task["id"] for task in tasks} != expected
+    ):
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", f"unexpected recovery board inventory: {phase}")
+
+
+def dispatch_recovery_attempt(ctx: Context, runner: CommandRunner, event: str) -> None:
+    proc = runner.run(
+        event,
+        [hermes_exe(ctx), "-p", "dispatcher", "kanban", "dispatch", "--max", "1", "--json"],
+        timeout=180, record_output=True,
+    )
+    try:
+        payload = json_output(proc)
+    except (ValueError, TypeError) as exc:
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "invalid recovery dispatch receipt") from exc
+    spawned = payload.get("spawned") if isinstance(payload, dict) else None
+    if (
+        not isinstance(spawned, list) or len(spawned) != 1
+        or not isinstance(spawned[0], dict)
+        or spawned[0].get("task_id") != ctx.recovery_card
+        or spawned[0].get("assignee") != "implementation"
+    ):
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", f"expected recovery worker not dispatched: {event}")
+
+
 def recovery_snapshot(ctx: Context, runner: CommandRunner) -> tuple[str, list[dict], list[dict]]:
     payload = task_state(ctx, runner, ctx.recovery_card)
     task = payload.get("task") if isinstance(payload, dict) else None
@@ -1646,6 +1678,10 @@ def require_recovery_workspace(ctx: Context, runner: CommandRunner, candidate_sh
 
 def run_recovery_probe(ctx: Context, runner: CommandRunner, candidate_sha: str) -> None:
     require_recovery_workspace(ctx, runner, candidate_sha)
+    original_tasks = {ctx.card_a, ctx.card_b}
+    if len(original_tasks) != 2 or not all(original_tasks):
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "invalid original board identities")
+    require_recovery_board(ctx, runner, original_tasks, "before")
     body = ctx.root / "recovery-card.txt"
     body.write_text(
         "Synthetic recovery probe. Do not modify repository files or create other cards. "
@@ -1681,14 +1717,22 @@ def run_recovery_probe(ctx: Context, runner: CommandRunner, candidate_sha: str) 
         ],
     )
     ctx.recovery_card = parse_task_id(payload)
-    dispatch = [hermes_exe(ctx), "-p", "dispatcher", "kanban", "dispatch", "--max", "1", "--json"]
-    runner.run("recovery-dispatch-first", dispatch, timeout=180, record_output=True)
+    if ctx.recovery_card in original_tasks:
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "recovery card reused existing work identity")
+    expected_tasks = original_tasks | {ctx.recovery_card}
+    require_recovery_board(ctx, runner, expected_tasks, "created")
+    dispatch_recovery_attempt(ctx, runner, "recovery-dispatch-first")
 
+    initial_id = None
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         status, runs, events = recovery_snapshot(ctx, runner)
         if status == "running" and len(runs) == 1:
             initial = runs[0]
+            if initial_id is None:
+                initial_id = initial["id"]
+            elif initial["id"] != initial_id:
+                raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "initial recovery run changed")
             if initial.get("status") != "running" or initial.get("ended_at") is not None or initial.get("outcome") is not None:
                 raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "initial recovery run not active")
             initial_pid = initial.get("worker_pid")
@@ -1696,9 +1740,8 @@ def run_recovery_probe(ctx: Context, runner: CommandRunner, candidate_sha: str) 
                 type(initial_pid) is int and initial_pid > 0
                 and recovery_event(events, "heartbeat", initial["id"], {"note": f"recovery_progress={candidate_sha}"})
             ):
-                initial_id = initial["id"]
                 break
-        elif status != "ready" or runs:
+        else:
             raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", f"unexpected initial recovery state: {status}")
         time.sleep(2)
     else:
@@ -1716,19 +1759,25 @@ def run_recovery_probe(ctx: Context, runner: CommandRunner, candidate_sha: str) 
     require_reclaimed_run(runs[0], events, initial_id, initial_pid)
     initial_ended_at = runs[0]["ended_at"]
     require_recovery_workspace(ctx, runner, candidate_sha)
+    require_recovery_board(ctx, runner, expected_tasks, "reclaimed")
 
     runner.run(
         "recovery-comment",
         [hermes_exe(ctx), "-p", "dispatcher", "kanban", "comment", ctx.recovery_card,
          "RECOVERY_RESUME use the same task; reconstruct the current candidate from the workspace and complete."],
     )
-    runner.run("recovery-dispatch-second", dispatch, timeout=180, record_output=True)
+    dispatch_recovery_attempt(ctx, runner, "recovery-dispatch-second")
 
+    resumed_id = None
     deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
         status, runs, events = recovery_snapshot(ctx, runner)
-        if not runs or len(runs) > 2:
-            raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "unexpected recovery attempt count")
+        if len(runs) != 2:
+            raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "expected resumed recovery run not present")
+        if resumed_id is None:
+            resumed_id = runs[1]["id"]
+        elif runs[1]["id"] != resumed_id:
+            raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "resumed recovery run changed")
         require_reclaimed_run(runs[0], events, initial_id, initial_pid)
         if runs[0]["ended_at"] != initial_ended_at or not recovery_event(
             events, "heartbeat", initial_id, {"note": f"recovery_progress={candidate_sha}"},
@@ -1749,13 +1798,14 @@ def run_recovery_probe(ctx: Context, runner: CommandRunner, candidate_sha: str) 
         if status == "running" and len(runs) == 2:
             if runs[1]["id"] <= initial_id or runs[1].get("status") != "running" or runs[1].get("ended_at") is not None:
                 raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "invalid active recovery retry")
-        elif status != "ready" or len(runs) != 1:
+        else:
             raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", f"unexpected resumed recovery state: {status}")
         time.sleep(2)
     else:
         raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "resumed recovery did not complete before deadline")
 
     require_recovery_workspace(ctx, runner, candidate_sha)
+    require_recovery_board(ctx, runner, expected_tasks, "completed")
     runner.report.events.append(Event(
         "recovery-evidence", "PASS",
         detail=f"task={ctx.recovery_card} interrupted_run={initial_id} resumed_run={resumed['id']} "

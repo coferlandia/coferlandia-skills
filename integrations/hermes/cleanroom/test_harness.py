@@ -737,6 +737,30 @@ class CleanroomHarnessTests(unittest.TestCase):
                     if attempt == 0:
                         self.assertNotIn("recovery-reclaim", names)
 
+    def test_recovery_rejects_dispatch_without_expected_run_or_changed_run(self):
+        candidate = "a" * 40
+        for case in ("initial-absent", "resumed-absent", "initial-changed", "resumed-changed"):
+            with self.subTest(case=case):
+                snapshots = self.recovery_snapshots(candidate)
+                if case == "initial-absent":
+                    snapshots.insert(0, dict(snapshots[0], task=dict(snapshots[0]["task"], status="ready"),
+                                             runs=[], events=[]))
+                elif case == "resumed-absent":
+                    snapshots.insert(2, snapshots[1])
+                elif case == "initial-changed":
+                    first = dict(snapshots[0], runs=[dict(snapshots[0]["runs"][0], id=1)], events=[])
+                    snapshots.insert(0, first)
+                else:
+                    first = dict(snapshots[2], task=dict(snapshots[2]["task"], status="running"),
+                                 runs=[snapshots[2]["runs"][0],
+                                       dict(snapshots[2]["runs"][1], id=4, status="running", ended_at=None)])
+                    snapshots.insert(2, first)
+                status, names, error = self.execute_recovery_fixture(snapshots, candidate)
+                self.assertIsNotNone(error)
+                self.assertNotEqual(status, "PASS")
+                if case.startswith("initial"):
+                    self.assertNotIn("recovery-reclaim", names)
+
     def test_recovery_rejects_unexpected_board_task(self):
         candidate = "a" * 40
         initial = [{"id": "t_a"}, {"id": "t_b"}]

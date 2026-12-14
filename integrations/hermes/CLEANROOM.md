@@ -404,11 +404,15 @@ on the same card and verifies the ended reclaimed run, confirmed host-local work
 and restored ready state before dispatching again.
 
 The controller comments RECOVERY_RESUME on the same card. Both attempts have a realistic bounded
-runtime; each is dispatched once. The resumed worker must reconstruct the candidate from the
-workspace and finish with exact candidate-bound summary evidence. Acceptance requires precisely
-the interrupted and distinct completed runs, preserved interruption/progress evidence and unchanged
-clean fixture workspace at the expected candidate. Missing or contradictory evidence, unexpected
-states, failed reclaim or timeout block P10; no replacement card is created.
+runtime; each is dispatched once and its native spawn receipt must identify exactly the expected
+implementation worker. Polling requires an already-opened run and retains that run ID. The
+resumed worker must reconstruct the candidate from the workspace and finish with exact
+candidate-bound summary evidence. Acceptance requires precisely the interrupted and distinct
+completed runs, preserved interruption/progress evidence and unchanged clean fixture workspace
+at the expected candidate. The native board inventory includes archived cards: before creation
+it must contain exactly A and B, and after creation, interruption and completion exactly A, B
+and the original recovery card. Missing or contradictory evidence, unexpected states, failed
+dispatch or reclaim, additional cards or timeout block P10.
 
 ## Provisioning repeatability and rollback
 
