@@ -269,6 +269,7 @@ class Context:
     work_branch: str = ""
     card_a: str = ""
     card_b: str = ""
+    shadow_card: str = ""
     recovery_card: str = ""
     github_scope_verified: bool = False
 
@@ -1078,10 +1079,11 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
         ],
     )
     shadow_id = parse_task_id(shadow)
-    if shadow_id == ctx.card_a:
+    if shadow_id in {ctx.card_a, ctx.card_b}:
         runner.report.set_property("P09", "FAIL")
         raise CleanroomFailed("CLEANROOM_CONFORMANCE_FAILED", "ambiguous probe did not create a distinct identity")
 
+    ctx.shadow_card = shadow_id
     primary_state = task_state(ctx, runner, ctx.card_a)
     shadow_state = task_state(ctx, runner, shadow_id)
     canonical_marker = f"work_identity = github:{ctx.args.repository}#{ctx.issue_number}".lower()
@@ -1595,6 +1597,7 @@ def require_recovery_board(ctx: Context, runner: CommandRunner, expected: set[st
                or not task["id"] for task in tasks)
         or len(tasks) != len(expected)
         or {task["id"] for task in tasks} != expected
+        or any(task.get("status") != "archived" for task in tasks if task["id"] == ctx.shadow_card)
     ):
         raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", f"unexpected recovery board inventory: {phase}")
 
@@ -1678,8 +1681,8 @@ def require_recovery_workspace(ctx: Context, runner: CommandRunner, candidate_sh
 
 def run_recovery_probe(ctx: Context, runner: CommandRunner, candidate_sha: str) -> None:
     require_recovery_workspace(ctx, runner, candidate_sha)
-    original_tasks = {ctx.card_a, ctx.card_b}
-    if len(original_tasks) != 2 or not all(original_tasks):
+    original_tasks = {ctx.card_a, ctx.card_b, ctx.shadow_card}
+    if len(original_tasks) != 3 or not all(original_tasks):
         raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "invalid original board identities")
     require_recovery_board(ctx, runner, original_tasks, "before")
     body = ctx.root / "recovery-card.txt"
