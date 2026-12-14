@@ -1587,7 +1587,7 @@ def publish_candidate_evidence(
     )
 
 
-def run_recovery_probe(ctx: Context, runner: CommandRunner) -> None:
+def run_recovery_probe(ctx: Context, runner: CommandRunner, candidate_sha: str) -> None:
     body = ctx.root / "recovery-card.txt"
     body.write_text(
         "Synthetic recovery probe. On the first run, immediately execute sleep 20 with terminal. "
@@ -1830,7 +1830,7 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
 
     # Card A is still blocked and Card B still waits on its parent, so the recovery probe
     # is the only runnable card on this board. This avoids an ambiguous generic dispatch.
-    run_recovery_probe(ctx, runner)
+    run_recovery_probe(ctx, runner, candidate_a)
 
     comment_and_unblock(ctx, runner, candidate_a)
 
