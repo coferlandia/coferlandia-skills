@@ -469,6 +469,33 @@ class CleanroomHarnessTests(unittest.TestCase):
                     self.assertIn("cleanup-branch:cleanroom/123/base", names)
                     self.assertIn("cleanup-branch:cleanroom/123/work", names)
 
+    def test_real_git_fixture_inventory_and_scope(self):
+        with tempfile.TemporaryDirectory() as td:
+            workspace = Path(td)
+            report = harness.EvidenceReport(mode="controller-supervised")
+            runner = harness.CommandRunner(report, [], dict(os.environ))
+            ctx = Namespace(workspace=workspace)
+            runner.run("test-init", ["git", "init", "-q"], cwd=workspace)
+            fixture = workspace / "integrations" / "hermes" / "cleanroom-fixture"
+            fixture.mkdir(parents=True)
+            (fixture / "result.txt").write_bytes(b"CLEANROOM_OK\n")
+            (fixture / "test_result.py").write_text(
+                "from pathlib import Path\nassert Path(__file__).with_name('result.txt').read_bytes() == b'CLEANROOM_OK\\n'\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(harness.changed_paths(ctx, runner), harness.ALLOWED_FIXTURE_PATHS)
+            harness.assert_fixture_scope(ctx, runner)
+            extra = workspace / "test_write.txt"
+            extra.write_text("unexpected", encoding="utf-8")
+            self.assertEqual(harness.changed_paths(ctx, runner), harness.ALLOWED_FIXTURE_PATHS | {"test_write.txt"})
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.assert_fixture_scope(ctx, runner)
+            self.assertTrue(extra.exists())
+            extra.unlink()
+            (fixture / "result.txt").unlink()
+            with self.assertRaises(harness.CleanroomFailed):
+                harness.assert_fixture_scope(ctx, runner)
+
     def test_fixture_allowlist_has_only_cleanroom_paths(self):
         prefix = "integrations/hermes/cleanroom-fixture/"
         self.assertEqual(
