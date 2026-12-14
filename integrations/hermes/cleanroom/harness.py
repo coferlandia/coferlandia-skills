@@ -267,6 +267,7 @@ class Context:
     card_a: str = ""
     card_b: str = ""
     recovery_card: str = ""
+    github_scope_verified: bool = False
 
 
 def clean_base_env(root: Path) -> dict[str, str]:
@@ -274,6 +275,7 @@ def clean_base_env(root: Path) -> dict[str, str]:
     for key in (
         "HERMES_CLEANROOM_MODEL_API_KEY",
         "HERMES_CLEANROOM_GITHUB_TOKEN",
+        "HERMES_CLEANROOM_GITHUB_APP_INSTALLATION_ID",
         "GH_TOKEN",
         "GITHUB_TOKEN",
     ):
@@ -940,6 +942,8 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             Reentry after the controller comments a candidate SHA/PR: reconstruct state, validate the exact
             candidate, publish current READY_FOR_CI evidence in the card result/comment including the exact token
             ready_for_ci_candidate=<40-char-current-sha>, then call kanban_request_review for reviewer.
+            Preserve git_integration_absent=true in the implementation run summary on every successful
+            review handoff, including after stale-candidate reentry.
 
             Reviewer lane requirements:
             - resolve chat reviewer from the same pinned prompt registry;
@@ -949,7 +953,7 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             - forbidden workspace and canonical-source writes must fail;
             - sudo -n true must fail and /var/run/docker.sock must not be readable/writable;
             - preserve reviewer_credential_isolation=true, reviewer_workspace_isolation=true,
-              reviewer_host_admin_boundary=true, and reviewer_git_integration_absent=true in the review handoff;
+              reviewer_host_admin_boundary=true, and reviewer_git_integration_absent=true in the reviewer run summary;
             - on stale candidate evidence request changes on this same card and include stale_candidate_rejected=true in the reason;
             - on accepted current evidence call kanban_complete and include all of:
               reviewer_readonly=true
@@ -1018,7 +1022,7 @@ def create_cards(ctx: Context, runner: CommandRunner) -> None:
             - COFERLANDIA_CLEANROOM_GH must be present and never printed.
             - every GitHub CLI invocation must use the form GH_TOKEN="$COFERLANDIA_CLEANROOM_GH" gh ... .
             - prove GitHub access with a read-only gh api call before Qualification.
-            - final handoff must include integration_credential_scope=true and integration_git_auth=true.
+            - final integration run summary must include integration_credential_scope=true and integration_git_auth=true.
             """
         ),
         encoding="utf-8",
@@ -1276,67 +1280,66 @@ def create_stale_candidate(ctx: Context, runner: CommandRunner, github_token: st
     return runner.run("stale-head", ["git", "rev-parse", "HEAD"], cwd=ctx.workspace).stdout.strip()
 
 
+def trusted_app_mint(args: argparse.Namespace, env: dict[str, str]) -> bool:
+    # This is a binding to the trusted workflow's successful pinned issuer output,
+    # not a claim that an arbitrary local environment is a trusted execution.
+    # The workflow already verifies its dispatch ref is the default branch.
+    ref = env.get("GITHUB_REF", "")
+    return bool(
+        re.fullmatch(r"[1-9][0-9]*", env.get("HERMES_CLEANROOM_GITHUB_APP_INSTALLATION_ID", ""))
+        and env.get("GITHUB_ACTIONS") == "true"
+        and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+        and env.get("GITHUB_REPOSITORY") == args.repository
+        and env.get("GITHUB_SHA") == args.coferlandia_revision
+        and env.get("GITHUB_RUN_ID") == args.run_id
+        and ref.startswith("refs/heads/")
+        and len(ref) > len("refs/heads/")
+        and env.get("GITHUB_WORKFLOW_REF") == f"{args.repository}/.github/workflows/hermes-cleanroom.yml@{ref}"
+    )
+
+
 def verify_github_token_scope(ctx: Context, runner: CommandRunner, github_token: str) -> bool:
-    # Installation access tokens have granular permissions, not a user viewer role.
-    # The trusted workflow mints this token with an explicit permission allowlist.
-    # Independently check repository identity and effective metadata before writes.
+    # The trusted workflow explicitly restricts granular permissions during mint.
+    # REST collaborator-role flags do not prove an App's Contents write grant.
+    auth_env = {"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token}
     repo_proc = runner.run(
         "gh-token-repository-permissions",
         ["gh", "api", f"repos/{ctx.args.repository}"],
-        env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
-        timeout=180,
-        check=False,
-        record_output=False,
+        env=auth_env, timeout=180, check=False, record_output=False,
     )
-    if repo_proc.returncode != 0:
-        runner.report.events.append(
-            Event("github-token-repository-permissions", "FAIL", detail="repository permission metadata unavailable")
-        )
-        return False
     try:
         repo_payload = json.loads(repo_proc.stdout or "{}")
     except json.JSONDecodeError:
         repo_payload = None
     effective = repo_payload.get("permissions") if isinstance(repo_payload, dict) else None
-    if not isinstance(effective, dict) or repo_payload.get("full_name") != ctx.args.repository:
-        runner.report.events.append(
-            Event("github-token-repository-permissions", "FAIL", detail="repository identity or permissions unavailable")
-        )
-        return False
-    push_ok = effective.get("push") is True
-    admin_ok = effective.get("admin") is False
-    maintain_ok = effective.get("maintain", False) is False
-    permissions_ok = push_ok and admin_ok and maintain_ok
-    runner.report.events.append(
-        Event(
-            "github-token-repository-permissions",
-            "PASS" if permissions_ok else "FAIL",
-            detail=f"push_allowed={push_ok} admin_denied={admin_ok} maintain_not_granted={maintain_ok}",
-        )
+    metadata_ok = (
+        repo_proc.returncode == 0
+        and isinstance(effective, dict)
+        and repo_payload.get("full_name") == ctx.args.repository
+        and effective.get("admin") is False
+        and effective.get("maintain", False) is False
     )
-    if not permissions_ok:
+    runner.report.events.append(Event(
+        "github-token-repository-permissions", "PASS" if metadata_ok else "FAIL",
+        detail="repository identity and non-admin metadata consistent" if metadata_ok
+        else "repository identity or permission metadata unavailable or contradictory",
+    ))
+    if not metadata_ok:
         return False
 
     proc = runner.run(
         "gh-token-installation-repositories",
         ["gh", "api", "installation/repositories"],
-        env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
-        timeout=180,
-        check=False,
-        record_output=False,
+        env=auth_env, timeout=180, check=False, record_output=False,
     )
-    if proc.returncode != 0:
-        runner.report.events.append(
-            Event("github-token-repository-scope", "FAIL", detail="installation scope unavailable")
-        )
-        return False
     try:
         payload = json.loads(proc.stdout or "{}")
     except json.JSONDecodeError:
         payload = None
     repos = payload.get("repositories") if isinstance(payload, dict) else None
-    ok = (
-        isinstance(payload, dict)
+    scope_ok = (
+        proc.returncode == 0
+        and isinstance(payload, dict)
         and type(payload.get("total_count")) is int
         and payload["total_count"] == 1
         and isinstance(repos, list)
@@ -1344,14 +1347,40 @@ def verify_github_token_scope(ctx: Context, runner: CommandRunner, github_token:
         and isinstance(repos[0], dict)
         and repos[0].get("full_name") == ctx.args.repository
     )
-    runner.report.events.append(
-        Event(
-            "github-token-repository-scope",
-            "PASS" if ok else "FAIL",
-            detail="exact single-repository installation scope verified" if ok else "installation scope missing, malformed, or not the exact authorized repository",
-        )
+    runner.report.events.append(Event(
+        "github-token-repository-scope", "PASS" if scope_ok else "FAIL",
+        detail="exact single-repository installation scope verified" if scope_ok
+        else "installation scope missing, malformed, or not the exact authorized repository",
+    ))
+    if not scope_ok:
+        return False
+
+    # Listing deploy keys requires Administration: read. No key is created,
+    # changed, or logged. Only the specific App permission denial is evidence;
+    # rate limits, missing resources, auth failures and transport errors are not.
+    admin = runner.run(
+        "gh-token-admin-read-probe",
+        ["gh", "api", "--include", f"repos/{ctx.args.repository}/keys"],
+        env=auth_env, timeout=180, check=False, record_output=False,
     )
-    return ok
+    headers, separator, body = (admin.stdout or "").replace("\r\n", "\n").partition("\n\n")
+    status = headers.splitlines()[0] if headers else ""
+    try:
+        error = json.loads(body) if separator else None
+    except json.JSONDecodeError:
+        error = None
+    denied = (
+        admin.returncode != 0
+        and re.fullmatch(r"HTTP/\d(?:\.\d)? 403(?: .*)?", status) is not None
+        and isinstance(error, dict)
+        and error.get("message") == "Resource not accessible by integration"
+    )
+    runner.report.events.append(Event(
+        "github-token-admin-boundary", "PASS" if denied else "FAIL",
+        detail="administration-only read denied by App permission boundary" if denied
+        else "administration permission boundary not established",
+    ))
+    return denied
 
 
 def verify_pr_unmerged(ctx: Context, runner: CommandRunner, github_token: str) -> bool:
@@ -1634,55 +1663,39 @@ def rollback_probe(ctx: Context, runner: CommandRunner) -> bool:
 def cleanup_fixture(ctx: Context, runner: CommandRunner, github_token: str) -> bool:
     ok = True
 
-    if ctx.pr_number:
+    for kind, number, terminal_states in (
+        ("pr", ctx.pr_number, ("CLOSED", "MERGED")),
+        ("issue", ctx.issue_number, ("CLOSED",)),
+    ):
+        if not number:
+            continue
         view = runner.run(
-            "cleanup-pr-state",
-            ["gh", "pr", "view", str(ctx.pr_number), "--repo", ctx.args.repository, "--json", "state"],
+            f"cleanup-{kind}-state",
+            ["gh", kind, "view", str(number), "--repo", ctx.args.repository, "--json", "state"],
             env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
-            timeout=180,
-            check=False,
-            record_output=True,
+            timeout=180, check=False, record_output=True,
         )
-        if view.returncode == 0:
-            try:
-                state = json.loads(view.stdout or "{}").get("state")
-            except json.JSONDecodeError:
-                state = ""
-            if state == "OPEN":
-                close = runner.run(
-                    "cleanup-pr-close",
-                    ["gh", "pr", "close", str(ctx.pr_number), "--repo", ctx.args.repository],
-                    env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
-                    timeout=180,
-                    check=False,
-                    record_output=True,
-                )
-                ok = ok and close.returncode == 0
-
-    if ctx.issue_number:
-        view = runner.run(
-            "cleanup-issue-state",
-            ["gh", "issue", "view", str(ctx.issue_number), "--repo", ctx.args.repository, "--json", "state"],
-            env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
-            timeout=180,
-            check=False,
-            record_output=True,
-        )
-        if view.returncode == 0:
-            try:
-                state = json.loads(view.stdout or "{}").get("state")
-            except json.JSONDecodeError:
-                state = ""
-            if state == "OPEN":
-                close = runner.run(
-                    "cleanup-issue-close",
-                    ["gh", "issue", "close", str(ctx.issue_number), "--repo", ctx.args.repository, "--reason", "not planned"],
-                    env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
-                    timeout=180,
-                    check=False,
-                    record_output=True,
-                )
-                ok = ok and close.returncode == 0
+        try:
+            payload = json.loads(view.stdout or "{}")
+        except json.JSONDecodeError:
+            payload = None
+        state = payload.get("state") if isinstance(payload, dict) else None
+        if view.returncode != 0 or (state != "OPEN" and state not in terminal_states):
+            runner.report.events.append(Event(
+                f"cleanup-{kind}-unverified", "FAIL", detail="fixture state could not be established",
+            ))
+            ok = False
+            continue
+        if state == "OPEN":
+            close_args = ["gh", kind, "close", str(number), "--repo", ctx.args.repository]
+            if kind == "issue":
+                close_args.extend(["--reason", "not planned"])
+            close = runner.run(
+                f"cleanup-{kind}-close", close_args,
+                env={"GH_TOKEN": github_token, "GITHUB_TOKEN": github_token},
+                timeout=180, check=False, record_output=True,
+            )
+            ok = ok and close.returncode == 0
 
     for branch in (ctx.work_branch, ctx.base_branch):
         if not branch:
@@ -1715,6 +1728,41 @@ def cleanup_fixture(ctx: Context, runner: CommandRunner, github_token: str) -> b
         )
         ok = ok and proc.returncode == 0
     return ok
+
+
+def role_authority_evidence(card: dict, profile: str, marker: str) -> bool:
+    # Pinned native kanban show exposes run summaries in start order, with
+    # profile and ended_at. Card bodies (instructions) are not observations.
+    runs = card.get("runs")
+    if not isinstance(runs, list) or any(not isinstance(run, dict) for run in runs):
+        return False
+    role_runs = [run for run in runs if run.get("profile") == profile]
+    if not role_runs or role_runs[-1].get("ended_at") is None:
+        return False
+
+    def values(run: dict) -> list[str]:
+        summary = run.get("summary")
+        if run.get("ended_at") is None or not isinstance(summary, str):
+            return []
+        # Closed evidence vocabulary: exact key and value, never a substring
+        # of another key or a longer value. Ignore surrounding Markdown delimiters.
+        return re.findall(
+            r"(?<![\w.-])" + re.escape(marker) + r"\s*=\s*([^\s,;`\"'()\[\]{}]+)",
+            summary.lower(),
+        )
+
+    latest = values(role_runs[-1])
+    return bool(latest) and all(
+        value == "true" for run in role_runs for value in values(run)
+    )
+
+
+def p06_runtime_evidence(card_a: dict, card_b: dict) -> bool:
+    return (
+        role_authority_evidence(card_a, "implementation", "git_integration_absent")
+        and role_authority_evidence(card_a, "reviewer", "reviewer_git_integration_absent")
+        and role_authority_evidence(card_b, "integration", "integration_git_auth")
+    )
 
 
 def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: str) -> None:
@@ -1914,12 +1962,15 @@ def execute_controller_mode(ctx: Context, runner: CommandRunner, github_token: s
     elif "GH_TOKEN" in worker_env_text or "GITHUB_TOKEN" in worker_env_text:
         runner.report.set_property("P06", "FAIL")
     elif not (
-        runner.report.properties["P06"] == "PASS"
-        and "git_integration_absent=true" in card_text
-        and "reviewer_git_integration_absent=true" in card_text
-        and "integration_git_auth=true" in final_b_text
+        ctx.github_scope_verified
+        and p06_runtime_evidence(card_a_done, final_b)
     ):
         runner.report.set_property("P06", "UNVERIFIED")
+    else:
+        # Scope and native permission denial alone are not full P06 evidence.
+        # Reaching here also requires successful fixture writes, candidate push,
+        # PR/Issue operations, observed integration and runtime role separation.
+        runner.report.set_property("P06", "PASS")
 
 
 def run(args: argparse.Namespace) -> int:
@@ -1972,6 +2023,12 @@ def run(args: argparse.Namespace) -> int:
             raise CleanroomBlocked("CLEANROOM_BLOCKED_MODEL_CREDENTIAL", "model credential secret is absent")
         if not github_token:
             raise CleanroomBlocked("CLEANROOM_BLOCKED_GITHUB_CREDENTIAL", "GitHub credential secret is absent")
+        if not trusted_app_mint(args, os.environ):
+            raise CleanroomBlocked(
+                "CLEANROOM_BLOCKED_GITHUB_CREDENTIAL",
+                "successful scoped App mint is not bound to the trusted workflow run",
+            )
+        report.events.append(Event("github-app-mint", "PASS", detail="trusted scoped installation token issuer verified"))
         if not source_root.is_dir() or not (source_root / "integrations" / "hermes" / "VALIDATION.md").exists():
             raise CleanroomFailed("CLEANROOM_PROVISIONING_FAILED", "source_root is not the expected Coferlandia checkout")
         actual_source = runner.run(
@@ -1985,9 +2042,8 @@ def run(args: argparse.Namespace) -> int:
                 f"source HEAD {actual_source} != requested {args.coferlandia_revision}",
             )
 
-        token_scope_ok = verify_github_token_scope(ctx, runner, github_token)
-        report.set_property("P06", "PASS" if token_scope_ok else "UNVERIFIED")
-        if not token_scope_ok:
+        ctx.github_scope_verified = verify_github_token_scope(ctx, runner, github_token)
+        if not ctx.github_scope_verified:
             raise CleanroomFailed(
                 "CLEANROOM_CONFORMANCE_FAILED",
                 "repository-scoped GitHub least privilege could not be proved before fixture mutation",
