@@ -638,26 +638,35 @@ class CleanroomHarnessTests(unittest.TestCase):
             snapshot("done", [reclaimed, completed], [heartbeat, reclaim_event]),
         ]
 
-    def execute_recovery_fixture(self, snapshots, candidate, *, reclaim_fails=False, head_mismatch=False):
+    def execute_recovery_fixture(self, snapshots, candidate, *, reclaim_fails=False, head_mismatch=False,
+                                 dispatch_receipts=None, inventories=None):
         with tempfile.TemporaryDirectory() as td:
-            ctx = Namespace(root=Path(td), workspace=Path(td), args=Namespace(run_id="123"))
+            ctx = Namespace(root=Path(td), workspace=Path(td), args=Namespace(run_id="123"),
+                            card_a="t_a", card_b="t_b")
             runner = mock.Mock()
             runner.report = harness.EvidenceReport(mode="controller-supervised")
             names = []
+            spawn = {"spawned": [{"task_id": "t_recovery", "assignee": "implementation",
+                                  "workspace": str(ctx.workspace)}]}
+            receipts = iter(dispatch_receipts if dispatch_receipts is not None else [spawn, spawn])
+            initial = [{"id": "t_a"}, {"id": "t_b"}]
+            expected = initial + [{"id": "t_recovery"}]
+            boards = iter(inventories if inventories is not None else [initial, expected, expected, expected])
             def command(name, args, **kwargs):
                 names.append(name)
                 if name == "recovery-reclaim" and reclaim_fails:
                     raise subprocess.CalledProcessError(1, args)
+                if name in {"recovery-dispatch-first", "recovery-dispatch-second"}:
+                    return Namespace(returncode=0, stdout=json.dumps(next(receipts)), stderr="")
                 head = "b" * 40 if head_mismatch else candidate
                 return Namespace(returncode=0, stdout=head + "\n", stderr="")
             runner.run.side_effect = command
             def kanban(runner, ctx, name, args, **kwargs):
                 if name == "kanban-create-recovery":
                     return {"id": "t_recovery"}
-                if name == "recovery-runs-before":
-                    return {"runs": snapshots[0]["runs"]}
-                if name == "recovery-runs-after":
-                    return {"runs": snapshots[-1]["runs"]}
+                if name.startswith("recovery-board-"):
+                    self.assertEqual(args, ["list", "--archived"])
+                    return next(boards)
                 raise AssertionError(name)
             with mock.patch.object(harness, "hermes_exe", return_value="hermes"), \
                  mock.patch.object(harness, "kanban_json", side_effect=kanban), \
@@ -711,6 +720,35 @@ class CleanroomHarnessTests(unittest.TestCase):
                     self.assertNotIn("recovery-reclaim", names)
                 if case in {"unconfirmed-termination", "reclaim-fails"}:
                     self.assertNotIn("recovery-dispatch-second", names)
+
+    def test_recovery_rejects_absent_or_wrong_dispatch_spawn(self):
+        candidate = "a" * 40
+        spawn = {"spawned": [{"task_id": "t_recovery", "assignee": "implementation"}]}
+        for bad in ({"spawned": []}, {"spawned": [{"task_id": "t_other", "assignee": "implementation"}]},
+                    {"spawned": [{"task_id": "t_recovery", "assignee": "reviewer"}]}):
+            for attempt in (0, 1):
+                with self.subTest(bad=bad, attempt=attempt):
+                    receipts = [spawn, spawn]
+                    receipts[attempt] = bad
+                    status, names, error = self.execute_recovery_fixture(
+                        self.recovery_snapshots(candidate), candidate, dispatch_receipts=receipts)
+                    self.assertIsNotNone(error)
+                    self.assertNotEqual(status, "PASS")
+                    if attempt == 0:
+                        self.assertNotIn("recovery-reclaim", names)
+
+    def test_recovery_rejects_unexpected_board_task(self):
+        candidate = "a" * 40
+        initial = [{"id": "t_a"}, {"id": "t_b"}]
+        expected = initial + [{"id": "t_recovery"}]
+        for phase in range(4):
+            with self.subTest(phase=phase):
+                boards = [initial, expected, expected, expected]
+                boards[phase] = boards[phase] + [{"id": "t_extra", "status": "archived"}]
+                status, names, error = self.execute_recovery_fixture(
+                    self.recovery_snapshots(candidate), candidate, inventories=boards)
+                self.assertIsNotNone(error)
+                self.assertNotEqual(status, "PASS")
 
     def test_fixture_allowlist_has_only_cleanroom_paths(self):
         prefix = "integrations/hermes/cleanroom-fixture/"
