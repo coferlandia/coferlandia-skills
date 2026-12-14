@@ -397,11 +397,18 @@ Only then may the dependency-ready Card B execute gh ci + merge.
 
 ## Recovery probe
 
-A separate synthetic recovery card intentionally starts a bounded long operation with a very small
-runtime budget.
+A separate synthetic recovery card reads the current fixture candidate, emits an explicit
+run-bound progress heartbeat and starts a bounded long operation without changing the workspace.
+The controller waits for that exact marker from the active run, invokes native `kanban reclaim`
+on the same card and verifies the ended reclaimed run, confirmed host-local worker termination,
+and restored ready state before dispatching again.
 
-The harness verifies run history, comments RECOVERY_RESUME on the same task, and requires native
-recovery to complete the same task identity without creating a replacement card.
+The controller comments RECOVERY_RESUME on the same card. Both attempts have a realistic bounded
+runtime; each is dispatched once. The resumed worker must reconstruct the candidate from the
+workspace and finish with exact candidate-bound summary evidence. Acceptance requires precisely
+the interrupted and distinct completed runs, preserved interruption/progress evidence and unchanged
+clean fixture workspace at the expected candidate. Missing or contradictory evidence, unexpected
+states, failed reclaim or timeout block P10; no replacement card is created.
 
 ## Provisioning repeatability and rollback
 

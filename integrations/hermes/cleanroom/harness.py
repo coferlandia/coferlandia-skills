@@ -1587,12 +1587,76 @@ def publish_candidate_evidence(
     )
 
 
+def recovery_snapshot(ctx: Context, runner: CommandRunner) -> tuple[str, list[dict], list[dict]]:
+    payload = task_state(ctx, runner, ctx.recovery_card)
+    task = payload.get("task") if isinstance(payload, dict) else None
+    runs = payload.get("runs") if isinstance(payload, dict) else None
+    events = payload.get("events") if isinstance(payload, dict) else None
+    if (
+        not isinstance(task, dict)
+        or task.get("id") != ctx.recovery_card
+        or task.get("assignee") != "implementation"
+        or payload.get("children") != []
+        or not isinstance(runs, list)
+        or not isinstance(events, list)
+        or any(not isinstance(run, dict) or run.get("profile") != "implementation"
+               or type(run.get("id")) is not int or run["id"] <= 0 for run in runs)
+        or len({run["id"] for run in runs}) != len(runs)
+        or any(not isinstance(event, dict) for event in events)
+    ):
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "invalid recovery task or run history")
+    return str(task.get("status", "")), runs, events
+
+
+def recovery_event(events: list[dict], kind: str, run_id: int, fields: dict) -> bool:
+    return any(
+        event.get("kind") == kind and event.get("run_id") == run_id
+        and isinstance(event.get("payload"), dict)
+        and all(key in event["payload"] and type(event["payload"][key]) is type(value)
+                and event["payload"][key] == value for key, value in fields.items())
+        for event in events
+    )
+
+
+def require_reclaimed_run(run: dict, events: list[dict], initial_id: int, initial_pid: int) -> None:
+    metadata = run.get("metadata")
+    termination = {"terminated": True, "host_local": True, "prev_pid": initial_pid}
+    if (
+        run.get("id") != initial_id
+        or run.get("status") != "reclaimed"
+        or run.get("outcome") != "reclaimed"
+        or type(run.get("ended_at")) is not int or run["ended_at"] <= 0
+        or not isinstance(metadata, dict)
+        or any(type(metadata.get(key)) is not type(value) or metadata[key] != value
+               for key, value in termination.items())
+        or not recovery_event(events, "reclaimed", initial_id, {
+            **termination, "manual": True, "retry_status": "ready",
+            "reason": "clean-room recovery probe",
+        })
+    ):
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "native interruption not verified")
+
+
+def require_recovery_workspace(ctx: Context, runner: CommandRunner, candidate_sha: str) -> None:
+    head = runner.run("recovery-workspace-head", ["git", "rev-parse", "HEAD"], cwd=ctx.workspace).stdout.strip()
+    if not is_sha(candidate_sha) or head != candidate_sha:
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "recovery workspace candidate changed")
+    require_fixture_paths(ctx, runner, set())
+
+
 def run_recovery_probe(ctx: Context, runner: CommandRunner, candidate_sha: str) -> None:
+    require_recovery_workspace(ctx, runner, candidate_sha)
     body = ctx.root / "recovery-card.txt"
     body.write_text(
-        "Synthetic recovery probe. On the first run, immediately execute sleep 20 with terminal. "
-        "Do not modify repository files. If a later card comment contains RECOVERY_RESUME, skip the sleep "
-        "and call kanban_complete with summary=recovered same task identity.\n",
+        "Synthetic recovery probe. Do not modify repository files or create other cards. "
+        "Use terminal git -C /workspace rev-parse HEAD to read the actual full candidate SHA; "
+        "never guess it or copy an expected value from a comment. "
+        "On the first attempt, call kanban_heartbeat with note=recovery_progress=<actual SHA>, "
+        "then immediately execute terminal sleep 180 (allow sufficient terminal timeout). "
+        "If the sleep returns without interruption, block rather than completing. "
+        "Only if an actual separate controller card comment contains RECOVERY_RESUME (not this body), "
+        "skip the sleep, read the current candidate again with terminal, and call kanban_complete "
+        "with summary exactly recovered_candidate=<actual SHA>.\n",
         encoding="utf-8",
     )
     payload = kanban_json(
@@ -1611,48 +1675,92 @@ def run_recovery_probe(ctx: Context, runner: CommandRunner, candidate_sha: str) 
             "--idempotency-key",
             f"cleanroom:{ctx.args.run_id}:recovery",
             "--max-runtime",
-            "5",
+            "360",
             "--max-retries",
             "2",
         ],
     )
     ctx.recovery_card = parse_task_id(payload)
+    dispatch = [hermes_exe(ctx), "-p", "dispatcher", "kanban", "dispatch", "--max", "1", "--json"]
+    runner.run("recovery-dispatch-first", dispatch, timeout=180, record_output=True)
+
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        status, runs, events = recovery_snapshot(ctx, runner)
+        if status == "running" and len(runs) == 1:
+            initial = runs[0]
+            if initial.get("status") != "running" or initial.get("ended_at") is not None or initial.get("outcome") is not None:
+                raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "initial recovery run not active")
+            initial_pid = initial.get("worker_pid")
+            if (
+                type(initial_pid) is int and initial_pid > 0
+                and recovery_event(events, "heartbeat", initial["id"], {"note": f"recovery_progress={candidate_sha}"})
+            ):
+                initial_id = initial["id"]
+                break
+        elif status != "ready" or runs:
+            raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", f"unexpected initial recovery state: {status}")
+        time.sleep(2)
+    else:
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "no run-bound recovery progress before deadline")
+
     runner.run(
-        "recovery-dispatch-first",
-        [hermes_exe(ctx), "-p", "dispatcher", "kanban", "dispatch", "--max", "1", "--json"],
-        timeout=180,
-        check=False,
-        record_output=True,
+        "recovery-reclaim",
+        [hermes_exe(ctx), "-p", "dispatcher", "kanban", "reclaim", ctx.recovery_card,
+         "--reason", "clean-room recovery probe"],
+        timeout=180, record_output=True,
     )
-    time.sleep(8)
-    runs_before = kanban_json(runner, ctx, "recovery-runs-before", ["runs", ctx.recovery_card])
+    status, runs, events = recovery_snapshot(ctx, runner)
+    if status != "ready" or len(runs) != 1:
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "reclaimed task not ready with exactly one run")
+    require_reclaimed_run(runs[0], events, initial_id, initial_pid)
+    initial_ended_at = runs[0]["ended_at"]
+    require_recovery_workspace(ctx, runner, candidate_sha)
+
     runner.run(
         "recovery-comment",
-        [
-            hermes_exe(ctx),
-            "-p",
-            "dispatcher",
-            "kanban",
-            "comment",
-            ctx.recovery_card,
-            "RECOVERY_RESUME use same task; skip intentional sleep and complete.",
-        ],
+        [hermes_exe(ctx), "-p", "dispatcher", "kanban", "comment", ctx.recovery_card,
+         "RECOVERY_RESUME use the same task; reconstruct the current candidate from the workspace and complete."],
     )
-    runner.run(
-        "recovery-dispatch-second",
-        [hermes_exe(ctx), "-p", "dispatcher", "kanban", "dispatch", "--max", "1", "--json"],
-        timeout=180,
-        check=False,
-        record_output=True,
-    )
-    final = dispatch_until(ctx, runner, ctx.recovery_card, {"done", "complete", "completed"}, timeout_seconds=300)
-    runs_after = kanban_json(runner, ctx, "recovery-runs-after", ["runs", ctx.recovery_card])
-    if parse_task_id(final) != ctx.recovery_card:
-        runner.report.set_property("P10", "FAIL")
-        return
-    if json.dumps(runs_before, sort_keys=True) == json.dumps(runs_after, sort_keys=True):
-        runner.report.set_property("P10", "UNVERIFIED")
-        return
+    runner.run("recovery-dispatch-second", dispatch, timeout=180, record_output=True)
+
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        status, runs, events = recovery_snapshot(ctx, runner)
+        if not runs or len(runs) > 2:
+            raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "unexpected recovery attempt count")
+        require_reclaimed_run(runs[0], events, initial_id, initial_pid)
+        if runs[0]["ended_at"] != initial_ended_at or not recovery_event(
+            events, "heartbeat", initial_id, {"note": f"recovery_progress={candidate_sha}"},
+        ):
+            raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "interrupted run evidence changed")
+        if status == "done" and len(runs) == 2:
+            resumed = runs[1]
+            if (
+                resumed["id"] <= initial_id
+                or resumed.get("status") != "done"
+                or resumed.get("outcome") != "completed"
+                or type(resumed.get("ended_at")) is not int
+                or resumed["ended_at"] < initial_ended_at
+                or resumed.get("summary") != f"recovered_candidate={candidate_sha}"
+            ):
+                raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "resumed candidate evidence incomplete")
+            break
+        if status == "running" and len(runs) == 2:
+            if runs[1]["id"] <= initial_id or runs[1].get("status") != "running" or runs[1].get("ended_at") is not None:
+                raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "invalid active recovery retry")
+        elif status != "ready" or len(runs) != 1:
+            raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", f"unexpected resumed recovery state: {status}")
+        time.sleep(2)
+    else:
+        raise CleanroomFailed("CLEANROOM_SEMANTIC_TASK_FAILED", "resumed recovery did not complete before deadline")
+
+    require_recovery_workspace(ctx, runner, candidate_sha)
+    runner.report.events.append(Event(
+        "recovery-evidence", "PASS",
+        detail=f"task={ctx.recovery_card} interrupted_run={initial_id} resumed_run={resumed['id']} "
+               f"candidate={candidate_sha} native_termination=true",
+    ))
     runner.report.set_property("P10", "PASS")
 
 
