@@ -615,6 +615,183 @@ class CleanroomHarnessTests(unittest.TestCase):
                 with self.assertRaises(harness.CleanroomFailed):
                     harness.changed_paths(ctx, runner)
 
+    def recovery_snapshots(self, candidate):
+        active = {"id": 2, "profile": "implementation", "status": "running",
+                  "outcome": None, "ended_at": None, "worker_pid": 42}
+        reclaimed = dict(active, status="reclaimed", outcome="reclaimed", ended_at=12,
+                         metadata={"terminated": True, "host_local": True, "prev_pid": 42})
+        completed = {"id": 3, "profile": "implementation", "status": "done",
+                     "outcome": "completed", "ended_at": 20,
+                     "summary": f"recovered_candidate={candidate}"}
+        heartbeat = {"kind": "heartbeat", "run_id": 2,
+                     "payload": {"note": f"recovery_progress={candidate}"}}
+        reclaim_event = {"kind": "reclaimed", "run_id": 2,
+                         "payload": {"manual": True, "terminated": True, "host_local": True,
+                                     "prev_pid": 42, "retry_status": "ready",
+                                     "reason": "clean-room recovery probe"}}
+        def snapshot(status, runs, events):
+            return {"task": {"id": "t_recovery", "status": status, "assignee": "implementation"},
+                    "runs": runs, "events": events, "children": []}
+        return [
+            snapshot("running", [active], [heartbeat]),
+            snapshot("ready", [reclaimed], [heartbeat, reclaim_event]),
+            snapshot("done", [reclaimed, completed], [heartbeat, reclaim_event]),
+        ]
+
+    def execute_recovery_fixture(self, snapshots, candidate, *, reclaim_fails=False, head_mismatch=False,
+                                 dispatch_receipts=None, inventories=None):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = Namespace(root=Path(td), workspace=Path(td), args=Namespace(run_id="123"),
+                            card_a="t_a", card_b="t_b", shadow_card="t_shadow")
+            runner = mock.Mock()
+            runner.report = harness.EvidenceReport(mode="controller-supervised")
+            names = []
+            spawn = {"spawned": [{"task_id": "t_recovery", "assignee": "implementation",
+                                  "workspace": str(ctx.workspace)}]}
+            receipts = iter(dispatch_receipts if dispatch_receipts is not None else [spawn, spawn])
+            initial = [{"id": "t_a"}, {"id": "t_b"}, {"id": "t_shadow", "status": "archived"}]
+            expected = initial + [{"id": "t_recovery"}]
+            boards = iter(inventories if inventories is not None else [initial, expected, expected, expected])
+            def command(name, args, **kwargs):
+                names.append(name)
+                if name == "recovery-reclaim" and reclaim_fails:
+                    raise subprocess.CalledProcessError(1, args)
+                if name in {"recovery-dispatch-first", "recovery-dispatch-second"}:
+                    return Namespace(returncode=0, stdout=json.dumps(next(receipts)), stderr="")
+                head = "b" * 40 if head_mismatch else candidate
+                return Namespace(returncode=0, stdout=head + "\n", stderr="")
+            runner.run.side_effect = command
+            def kanban(runner, ctx, name, args, **kwargs):
+                if name == "kanban-create-recovery":
+                    return {"id": "t_recovery"}
+                if name.startswith("recovery-board-"):
+                    self.assertEqual(args, ["list", "--archived"])
+                    return next(boards)
+                raise AssertionError(name)
+            with mock.patch.object(harness, "hermes_exe", return_value="hermes"), \
+                 mock.patch.object(harness, "kanban_json", side_effect=kanban), \
+                 mock.patch.object(harness, "task_state", side_effect=snapshots), \
+                 mock.patch.object(harness, "dispatch_until", return_value=snapshots[-1]), \
+                 mock.patch.object(harness, "require_fixture_paths", return_value=set()), \
+                 mock.patch.object(harness.time, "sleep"):
+                try:
+                    harness.run_recovery_probe(ctx, runner, candidate)
+                except (harness.CleanroomFailed, subprocess.CalledProcessError) as exc:
+                    return runner.report.properties["P10"], names, exc
+            return runner.report.properties["P10"], names, None
+
+    def test_recovery_requires_native_reclaim_and_same_candidate(self):
+        candidate = "a" * 40
+        status, names, error = self.execute_recovery_fixture(self.recovery_snapshots(candidate), candidate)
+        self.assertIsNone(error)
+        self.assertEqual(status, "PASS")
+        self.assertIn("recovery-reclaim", names)
+        self.assertLess(names.index("recovery-reclaim"), names.index("recovery-comment"))
+
+    def test_recovery_rejects_missing_or_inconsistent_evidence(self):
+        candidate = "a" * 40
+        for case in ("wrong-note", "wrong-run", "unconfirmed-termination", "wrong-task",
+                     "wrong-candidate", "missing-history", "blocked", "reclaim-fails", "head-mismatch"):
+            with self.subTest(case=case):
+                snapshots = self.recovery_snapshots(candidate)
+                if case in {"wrong-note", "wrong-run"}:
+                    if case == "wrong-note":
+                        snapshots[0]["events"][0]["payload"]["note"] = "automatic heartbeat"
+                    else:
+                        snapshots[0]["events"][0]["run_id"] = 99
+                    snapshots[1]["task"]["status"] = "blocked"
+                elif case == "unconfirmed-termination":
+                    snapshots[1]["runs"][0]["metadata"]["terminated"] = False
+                elif case == "wrong-task":
+                    snapshots[2]["task"]["id"] = "t_other"
+                elif case == "wrong-candidate":
+                    snapshots[2]["runs"][1]["summary"] = "recovered_candidate=" + "b" * 40
+                elif case == "missing-history":
+                    snapshots[2]["runs"] = snapshots[2]["runs"][1:]
+                elif case == "blocked":
+                    snapshots[2]["task"]["status"] = "blocked"
+                status, names, error = self.execute_recovery_fixture(
+                    snapshots, candidate, reclaim_fails=case == "reclaim-fails",
+                    head_mismatch=case == "head-mismatch",
+                )
+                self.assertIsNotNone(error)
+                self.assertNotEqual(status, "PASS")
+                if case in {"wrong-note", "wrong-run", "head-mismatch"}:
+                    self.assertNotIn("recovery-reclaim", names)
+                if case in {"unconfirmed-termination", "reclaim-fails"}:
+                    self.assertNotIn("recovery-dispatch-second", names)
+
+    def test_recovery_rejects_absent_or_wrong_dispatch_spawn(self):
+        candidate = "a" * 40
+        spawn = {"spawned": [{"task_id": "t_recovery", "assignee": "implementation"}]}
+        for bad in ({"spawned": []}, {"spawned": [{"task_id": "t_other", "assignee": "implementation"}]},
+                    {"spawned": [{"task_id": "t_recovery", "assignee": "reviewer"}]}):
+            for attempt in (0, 1):
+                with self.subTest(bad=bad, attempt=attempt):
+                    receipts = [spawn, spawn]
+                    receipts[attempt] = bad
+                    status, names, error = self.execute_recovery_fixture(
+                        self.recovery_snapshots(candidate), candidate, dispatch_receipts=receipts)
+                    self.assertIsNotNone(error)
+                    self.assertNotEqual(status, "PASS")
+                    if attempt == 0:
+                        self.assertNotIn("recovery-reclaim", names)
+
+    def test_recovery_rejects_dispatch_without_expected_run_or_changed_run(self):
+        candidate = "a" * 40
+        for case in ("initial-absent", "resumed-absent", "initial-changed", "resumed-changed"):
+            with self.subTest(case=case):
+                snapshots = self.recovery_snapshots(candidate)
+                if case == "initial-absent":
+                    snapshots.insert(0, dict(snapshots[0], task=dict(snapshots[0]["task"], status="ready"),
+                                             runs=[], events=[]))
+                elif case == "resumed-absent":
+                    snapshots.insert(2, snapshots[1])
+                elif case == "initial-changed":
+                    first = dict(snapshots[0], runs=[dict(snapshots[0]["runs"][0], id=1)], events=[])
+                    snapshots.insert(0, first)
+                else:
+                    first = dict(snapshots[2], task=dict(snapshots[2]["task"], status="running"),
+                                 runs=[snapshots[2]["runs"][0],
+                                       dict(snapshots[2]["runs"][1], id=4, status="running", ended_at=None)])
+                    snapshots.insert(2, first)
+                status, names, error = self.execute_recovery_fixture(snapshots, candidate)
+                self.assertIsNotNone(error)
+                self.assertNotEqual(status, "PASS")
+                if case.startswith("initial"):
+                    self.assertNotIn("recovery-reclaim", names)
+
+    def test_recovery_rejects_unexpected_board_task(self):
+        candidate = "a" * 40
+        initial = [{"id": "t_a"}, {"id": "t_b"}, {"id": "t_shadow", "status": "archived"}]
+        expected = initial + [{"id": "t_recovery"}]
+        for phase in range(4):
+            with self.subTest(phase=phase):
+                boards = [initial, expected, expected, expected]
+                boards[phase] = boards[phase] + [{"id": "t_extra", "status": "archived"}]
+                status, names, error = self.execute_recovery_fixture(
+                    self.recovery_snapshots(candidate), candidate, inventories=boards)
+                self.assertIsNotNone(error)
+                self.assertNotEqual(status, "PASS")
+
+    def test_recovery_requires_original_shadow_to_remain_archived(self):
+        candidate = "a" * 40
+        initial = [{"id": "t_a"}, {"id": "t_b"}, {"id": "t_shadow", "status": "archived"}]
+        expected = initial + [{"id": "t_recovery"}]
+        for phase in range(4):
+            for mutation in ("missing", "active", "replacement"):
+                with self.subTest(phase=phase, mutation=mutation):
+                    boards = [initial, expected, expected, expected]
+                    boards[phase] = [dict(task) for task in boards[phase] if task["id"] != "t_shadow"]
+                    if mutation == "active":
+                        boards[phase].append({"id": "t_shadow", "status": "ready"})
+                    elif mutation == "replacement":
+                        boards[phase].append({"id": "t_other_shadow", "status": "archived"})
+                    status, names, error = self.execute_recovery_fixture(
+                        self.recovery_snapshots(candidate), candidate, inventories=boards)
+                    self.assertIsNotNone(error)
+                    self.assertNotEqual(status, "PASS")
+
     def test_fixture_allowlist_has_only_cleanroom_paths(self):
         prefix = "integrations/hermes/cleanroom-fixture/"
         self.assertEqual(
