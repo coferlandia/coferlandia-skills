@@ -65,6 +65,23 @@ class ChatCoderRemoteDevelopmentTests(unittest.TestCase):
         self.assertIn("every applicable cheap deterministic development check", ready)
         self.assertIn("no applicable required development check is failing, skipped, unknown", ready)
 
+    def test_label_lifecycle_respects_repository_pre_submission_review(self):
+        prompt = " ".join(PROMPT.read_text(encoding="utf-8").split())
+        protocol = " ".join(PROTOCOL.read_text(encoding="utf-8").split())
+        for phrase in (
+            "repository-declared pre-submission review",
+            "freeze the exact candidate",
+            "current Development-controller review before submission",
+            "rerun_on_synchronize: false",
+            "remove the label before publishing a correction",
+            "rerun_on_synchronize: true",
+            "keep the label through bounded, atomically published correction candidates",
+            "remove the label before writing READY_FOR_CI",
+        ):
+            self.assertIn(phrase, protocol)
+        self.assertIn("follow the canonical label lifecycle", prompt)
+        self.assertNotIn("Keep the label through bounded, atomically published correction candidates", prompt)
+
     def test_remote_workflow_authority_is_fail_closed(self):
         protocol = PROTOCOL.read_text(encoding="utf-8")
         for token in (

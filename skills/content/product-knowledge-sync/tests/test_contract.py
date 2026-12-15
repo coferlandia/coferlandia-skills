@@ -53,6 +53,22 @@ class ProductKnowledgeContractTests(unittest.TestCase):
         self.assertIn("deterministic enforcement", text.lower())
         self.assertIn("continuous bidirectional synchronization", text.lower())
 
+    def test_current_report_contract_preserves_legacy_and_impact_only_consumers(self) -> None:
+        skill = self.skill_text()
+        impact = (SKILL_DIR / "references/impact-contract.md").read_text(encoding="utf-8")
+        audit = (SKILL_DIR / "references/audit-workflow.md").read_text(encoding="utf-8")
+        verify = (SKILL_DIR / "references/verification-gate.md").read_text(encoding="utf-8")
+        self.assertIn("schema_version: 2", skill)
+        self.assertIn("schema_version: 1", skill)
+        for field in ("change_kind", "area", "release_visibility", "help_slugs"):
+            self.assertIn(field, impact)
+        self.assertIn('"schema_version": 2', impact)
+        self.assertIn('"schema_version": 2', audit)
+        for field in ("changes", "source_prs", "source_issues"):
+            self.assertIn(field, audit)
+        self.assertIn("impact-only", verify)
+        self.assertIn("profile schema remains v1", verify)
+
     def test_optional_archivist_and_evangelist_boundaries(self) -> None:
         text = self.skill_text()
         self.assertIn("project-documentation-archivist", text)
