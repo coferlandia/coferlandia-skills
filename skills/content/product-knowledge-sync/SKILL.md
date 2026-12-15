@@ -13,7 +13,7 @@ compatibility: >
   uses only the Python standard library and never mutates Git, GitHub, or documentation.
 metadata:
   author: coferlandia
-  version: "1.0"
+  version: "1.1"
   category: content
   status: active
   tested: "2026-10-01 - activation, contract, profile/report validation, fingerprint, verification, stale-evidence, and boundary tests."

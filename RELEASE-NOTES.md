@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## v2.38.0 (2026-12-15)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| product-knowledge-sync | 1.0 | 1.1 | Adds compatible v2 impact and release-audit reports with change metadata and source identities, preserving v1 reports and verification semantics. |
+
+### Repository and protocol
+
+- Updates Chat Coder from 1.14.0 to 1.14.1 to respect repository-declared pre-submission Development review and label lifecycle.
+- Clarifies conditional Development review ordering in the shared protocol and Hermes workflow, preserving independent review, Qualification and Integration boundaries.
+
+### Migration or compatibility
+
+- Existing v1 profiles and reports remain supported; v2 impact-only consumers do not require release audit or manifest evidence unless repository policy requires it.
+
 ## v2.37.1 (2026-12-13)
 
 ### Repository and protocol

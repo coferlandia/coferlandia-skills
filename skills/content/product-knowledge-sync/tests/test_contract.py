@@ -40,7 +40,7 @@ class ProductKnowledgeContractTests(unittest.TestCase):
         text = self.skill_text()
         self.assertRegex(text, r"(?m)^name: product-knowledge-sync$")
         self.assertRegex(text, r"(?m)^  category: content$")
-        self.assertRegex(text, r'(?m)^  version: "1\.0"$')
+        self.assertRegex(text, r'(?m)^  version: "1\.1"$')
         self.assertRegex(text, r"(?m)^  status: active$")
         self.assertRegex(text, r'(?m)^  tested: ".+"$')
 
@@ -131,7 +131,7 @@ class ProductKnowledgeContractTests(unittest.TestCase):
 
     def test_changelog_matches_version(self) -> None:
         changelog = (SKILL_DIR / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertRegex(changelog, r"(?m)^## 1\.0 — 2026-10-01$")
+        self.assertRegex(changelog, r"(?m)^## 1\.1 — 2026-12-15$")
 
 
 if __name__ == "__main__":
