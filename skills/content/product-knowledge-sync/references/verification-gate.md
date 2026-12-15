@@ -2,6 +2,12 @@
 
 Read this reference when Product Knowledge evidence is used before release qualification/publication.
 
+Both impact and audit report schema versions 1 and 2 are accepted; the profile schema remains v1
+and the verification result/exit contract is unchanged. The caller supplies the exact evidence
+required by repository policy. An impact-only Development contract does not require an audit or
+release manifest merely because the report is v2. Blocking handoffs remain blocking for either
+report version.
+
 ## Identity
 
 Verification binds to all three identities:

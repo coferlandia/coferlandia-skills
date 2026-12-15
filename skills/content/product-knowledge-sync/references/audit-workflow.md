@@ -24,11 +24,11 @@ Read this reference for historical/current documentation drift discovery across 
 
 Presence is not coverage. A page containing the feature name can still be `partial`, `stale`, or `contradictory`.
 
-## Suggested report shape
+## Release audit report shape
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "mode": "audit",
   "subject": {"type": "range", "reference": "v1.4.0..v1.5.0"},
   "candidate": "optional-exact-candidate-binding",
@@ -40,8 +40,29 @@ Presence is not coverage. A page containing the feature name can still be `parti
       "reason": "Usage is current but recovery behavior is absent"
     }
   ],
-  "handoffs": []
+  "handoffs": [],
+  "changes": [
+    {
+      "id": "schedule-edit",
+      "summary": "Users can edit a scheduled appointment",
+      "evidence": ["#123"],
+      "change_kind": "added",
+      "area": "Scheduling",
+      "release_visibility": "public",
+      "help_slugs": ["edit-appointment"],
+      "source_prs": [42],
+      "source_issues": [123]
+    }
+  ]
 }
 ```
 
-`candidate` becomes mandatory when the report participates in `verify`.
+Create new release audits using schema v2. The `changes` list is required and may be empty;
+change IDs must be unique. Each change has the v2 behavior metadata defined in
+[the impact contract](impact-contract.md), plus required `source_prs` and `source_issues` lists
+of unique positive integer identifiers, normalized in ascending order; use empty lists when
+no corresponding source exists. Audit schema v1 remains accepted with its original fields.
+
+`candidate` and the current `profile_fingerprint` become mandatory when the report participates
+in `verify`. A release audit is not an additional requirement for an ordinary impact-only
+Development contract.

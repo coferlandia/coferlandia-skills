@@ -51,6 +51,11 @@ Semantic discovery is agentic. Deterministic enforcement is mechanical:
 
 ## Modes
 
+New impact reports and release audits use `schema_version: 2`; existing reports with
+`schema_version: 1` remain valid. The project profile and verification output remain v1.
+Report version does not add a new gate: use only the evidence required by the repository-owned
+contract. In particular, a bounded impact report does not implicitly require a release audit.
+
 ### 1. `impact` — one bounded change
 
 Use for one Issue, PR, feature, bug fix, refactor with user-visible consequences, or equivalent
@@ -58,7 +63,8 @@ bounded change.
 
 1. Identify authoritative current/change evidence.
 2. Decide `user_facing: true|false` and record a rationale.
-3. Enumerate affected behaviors/capabilities with evidence.
+3. Enumerate affected behaviors/capabilities with evidence and the v2 behavior metadata defined in
+   `references/impact-contract.md`.
 4. Evaluate every configured/run surface independently.
 5. Give each surface exactly one terminal disposition:
    `updated`, `verified-no-change`, `not-applicable`, `manual-review-required`, or `blocked`.
@@ -85,7 +91,9 @@ Use for a release range, milestone, product area, or whole repository.
    troubleshooting/recovery, material time/location/data semantics, and migration/deprecation notes.
 4. Classify each configured surface as `covered`, `partial`, `missing`, `stale`, `contradictory`,
    `not-applicable`, or `manual-review-required` with evidence/reason.
-5. Emit owner handoffs rather than rewriting surfaces outside this skill's authority.
+5. Record material changes with v2 metadata and source PR/Issue identities as defined in
+   `references/audit-workflow.md`. Emit owner handoffs rather than rewriting surfaces outside this
+   skill's authority.
 6. Validate the report with the CLI.
 
 Read `references/audit-workflow.md` and `references/surface-semantics.md` before a broad audit.

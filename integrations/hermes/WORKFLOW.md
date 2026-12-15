@@ -360,10 +360,14 @@ The complete canonical Development contract remains active.
 Development must reach a current exact candidate and durable `READY_FOR_CI` before requesting the
 runtime review.
 
-This ordering is deliberate:
+This ordering is deliberate. Resolve repository-declared submission and label lifecycle obligations
+through [the canonical Development validation protocol](../../_protocol/delivery/DEVELOPMENT_VALIDATION.md).
+A repository-required pre-submission Development review belongs to the Development controller,
+not the native independent Reviewer. Corrections refresh exact candidate evidence under the same contract.
 
 ```text
 candidate freeze
+-> repository-required pre-submission Development review (when declared)
 -> Development validation
 -> Development controller's required holistic review/evidence
 -> durable READY_FOR_CI
