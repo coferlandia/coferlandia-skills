@@ -40,7 +40,7 @@ class ProductKnowledgeContractTests(unittest.TestCase):
         text = self.skill_text()
         self.assertRegex(text, r"(?m)^name: product-knowledge-sync$")
         self.assertRegex(text, r"(?m)^  category: content$")
-        self.assertRegex(text, r'(?m)^  version: "1\.0"$')
+        self.assertRegex(text, r'(?m)^  version: "1\.1"$')
         self.assertRegex(text, r"(?m)^  status: active$")
         self.assertRegex(text, r'(?m)^  tested: ".+"$')
 
@@ -52,6 +52,22 @@ class ProductKnowledgeContractTests(unittest.TestCase):
         self.assertIn("semantic discovery is agentic", text.lower())
         self.assertIn("deterministic enforcement", text.lower())
         self.assertIn("continuous bidirectional synchronization", text.lower())
+
+    def test_current_report_contract_preserves_legacy_and_impact_only_consumers(self) -> None:
+        skill = self.skill_text()
+        impact = (SKILL_DIR / "references/impact-contract.md").read_text(encoding="utf-8")
+        audit = (SKILL_DIR / "references/audit-workflow.md").read_text(encoding="utf-8")
+        verify = (SKILL_DIR / "references/verification-gate.md").read_text(encoding="utf-8")
+        self.assertIn("schema_version: 2", skill)
+        self.assertIn("schema_version: 1", skill)
+        for field in ("change_kind", "area", "release_visibility", "help_slugs"):
+            self.assertIn(field, impact)
+        self.assertIn('"schema_version": 2', impact)
+        self.assertIn('"schema_version": 2', audit)
+        for field in ("changes", "source_prs", "source_issues"):
+            self.assertIn(field, audit)
+        self.assertIn("impact-only", verify)
+        self.assertIn("profile schema remains v1", verify)
 
     def test_optional_archivist_and_evangelist_boundaries(self) -> None:
         text = self.skill_text()
@@ -115,7 +131,7 @@ class ProductKnowledgeContractTests(unittest.TestCase):
 
     def test_changelog_matches_version(self) -> None:
         changelog = (SKILL_DIR / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertRegex(changelog, r"(?m)^## 1\.0 — 2026-10-01$")
+        self.assertRegex(changelog, r"(?m)^## 1\.1 — 2026-12-15$")
 
 
 if __name__ == "__main__":

@@ -96,6 +96,156 @@ class ProductKnowledgeCliTests(unittest.TestCase):
             "handoffs": [],
         }
 
+    def impact_v2(self, root: Path) -> dict:
+        report = self.impact_report(root)
+        report["schema_version"] = 2
+        report["behaviors"][0].update(
+            change_kind="changed", area="Scheduling", release_visibility="public",
+            help_slugs=["schedule-overview", "change-appointment"],
+        )
+        return report
+
+    def audit_report(self, root: Path, version: int = 2) -> dict:
+        report = {
+            "schema_version": version,
+            "mode": "audit",
+            "subject": {"type": "range", "reference": "v1..v2"},
+            "candidate": "sha-123",
+            "profile_fingerprint": self.fingerprint(root),
+            "surfaces": [
+                {"id": "end-user-help", "status": "covered", "references": ["docs/help/index.md"], "reason": "Current."},
+                {"id": "commercial", "status": "covered", "references": [], "reason": "Reviewed."},
+            ],
+            "handoffs": [],
+        }
+        if version == 2:
+            report["changes"] = [{
+                "id": "schedule-change", "summary": "Schedule can be edited.", "evidence": ["#123"],
+                "change_kind": "added", "area": "Scheduling", "release_visibility": "public",
+                "help_slugs": ["schedule-overview", "change-appointment"],
+                "source_prs": [12, 3], "source_issues": [123, 2],
+            }]
+        return report
+
+    def validate_report(self, root: Path, report: dict) -> subprocess.CompletedProcess[str]:
+        path = self.write_report(root, report)
+        return self.run_cli(report["mode"], "validate", "--input", str(path), "--project-root", str(root), "--json")
+
+    def verify_report(self, root: Path, report: dict, candidate: str = "sha-123") -> subprocess.CompletedProcess[str]:
+        path = self.write_report(root, report)
+        return self.run_cli("verify", "--project-root", str(root), "--candidate", candidate, "--input", str(path), "--json")
+
+    def test_v2_impact_accepts_and_normalizes_metadata(self) -> None:
+        root = self.make_project()
+        report = self.impact_v2(root)
+        first = self.validate_report(root, report)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        report["behaviors"][0]["help_slugs"].reverse()
+        second = self.validate_report(root, report)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(first.stdout, second.stdout)
+        report["behaviors"][0]["release_visibility"] = "internal"
+        changed = self.validate_report(root, report)
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        self.assertNotEqual(json.loads(first.stdout)["report_fingerprint"], json.loads(changed.stdout)["report_fingerprint"])
+
+    def test_report_schema_version_malformed_value_is_invalid(self) -> None:
+        root = self.make_project()
+        for report in (self.impact_report(root), self.audit_report(root, 1)):
+            with self.subTest(mode=report["mode"]):
+                report["schema_version"] = []
+                result = self.validate_report(root, report)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("schema_version", result.stderr)
+
+    def test_v2_non_user_facing_empty_impact_needs_no_audit(self) -> None:
+        root = self.make_project()
+        report = self.impact_v2(root)
+        report.update(user_facing=False, behaviors=[], surfaces=[])
+        result = self.verify_report(root, report)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["result"], "PASS")
+
+    def test_v2_impact_rejects_invalid_behavior_metadata(self) -> None:
+        root = self.make_project()
+        report = self.impact_v2(root)
+        original = report["behaviors"][0].copy()
+        for field, value in (
+            ("change_kind", "other"), ("change_kind", []), ("area", ""), ("area", "a" * 121),
+            ("release_visibility", "other"), ("release_visibility", {}),
+            ("help_slugs", "slug"), ("help_slugs", ["Bad_slug"]), ("help_slugs", ["same", "same"]),
+            ("help_slugs", [123]), ("unexpected", True),
+        ):
+            with self.subTest(field=field, value=value):
+                report["behaviors"][0] = {**original, field: value}
+                result = self.validate_report(root, report)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(field, result.stderr)
+        for field in ("change_kind", "area", "release_visibility", "help_slugs"):
+            with self.subTest(missing=field):
+                report["behaviors"][0] = {k: v for k, v in original.items() if k != field}
+                result = self.validate_report(root, report)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(field, result.stderr)
+
+    def test_v1_and_v2_audit_compatible_with_verify(self) -> None:
+        root = self.make_project()
+        for version in (1, 2):
+            with self.subTest(version=version):
+                report = self.audit_report(root, version)
+                result = self.verify_report(root, report)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["result"], "PASS")
+
+    def test_v2_audit_normalizes_source_ids_and_rejects_invalid_changes(self) -> None:
+        root = self.make_project()
+        report = self.audit_report(root)
+        first = self.validate_report(root, report)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        change = report["changes"][0]
+        for field in ("source_prs", "source_issues"):
+            change[field].reverse()
+        self.assertEqual(first.stdout, self.validate_report(root, report).stdout)
+        original = change.copy()
+        for field in ("source_prs", "source_issues"):
+            for value in ([1, 1], [0], [-1], [True], [1.5], ["1"], None):
+                with self.subTest(field=field, value=value):
+                    report["changes"] = [{**original, field: value}]
+                    result = self.validate_report(root, report)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(field, result.stderr)
+        report["changes"] = [original, original.copy()]
+        duplicate = self.validate_report(root, report)
+        self.assertEqual(duplicate.returncode, 2, duplicate.stderr)
+        self.assertIn("duplicate audit change id", duplicate.stderr)
+        del report["changes"]
+        missing = self.validate_report(root, report)
+        self.assertEqual(missing.returncode, 2, missing.stderr)
+        self.assertIn("changes", missing.stderr)
+
+    def test_v2_verification_retains_candidate_surface_and_handoff_gates(self) -> None:
+        root = self.make_project()
+        report = self.impact_v2(root)
+        result = self.verify_report(root, report)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.verify_report(root, report, "other-sha").returncode, 4)
+        report["profile_fingerprint"] = "0" * 64
+        self.assertEqual(self.verify_report(root, report).returncode, 4)
+        report["profile_fingerprint"] = self.fingerprint(root)
+        required = report["surfaces"].pop(0)
+        missing = self.verify_report(root, report)
+        self.assertEqual(missing.returncode, 2, missing.stderr)
+        self.assertIn("end-user-help", missing.stderr)
+        required.update(disposition="blocked", reason="Missing documentation.")
+        report["surfaces"].append(required)
+        report["handoffs"] = [{"owner": "docs", "type": "update", "summary": "Review help.", "blocking": True}]
+        blocked = self.verify_report(root, report)
+        self.assertEqual(blocked.returncode, 3, blocked.stderr)
+        payload = json.loads(blocked.stdout)
+        self.assertEqual(payload["unresolved_required_surfaces"], 1)
+        self.assertEqual(payload["blocking_handoffs"], 1)
+
+
     def test_help_is_available(self) -> None:
         result = self.run_cli("--help")
         self.assertEqual(result.returncode, 0)

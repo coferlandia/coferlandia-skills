@@ -127,6 +127,15 @@ Only open Draft PRs on a declared base execute. Matching `labeled`, `reopened`, 
 
 The generated run title is `Development Validation / PR #<number> candidate:<sha> fingerprint:<sha256>`. The consumer validates the current contract/fingerprint, then requires the exact title, workflow, branch/head, latest successful attempt and declared successful gate. Missing or stale evidence fails closed. The existing READY run/attempt reference is unchanged.
 
+Before submission, discover any repository-declared pre-submission review from the current repository policy. When declared, freeze the exact candidate and require a current Development-controller review before submission, bound to the exact PR/head/base and Development contract fingerprint. Reconstruct compatible runs before requesting new execution. A prior review on a different candidate does not authorize submission.
+
+The declared trigger controls correction publication:
+
+- With `rerun_on_synchronize: false` (one-shot submission), remove the label before publishing a correction. Freeze the new exact candidate, refresh any repository-required pre-submission review, and explicitly submit the new SHA only when compatible current execution is absent.
+- With `rerun_on_synchronize: true`, keep the label through bounded, atomically published correction candidates when permitted by repository policy; synchronization requests fresh validation. If a repository-required pre-submission review cannot be satisfied while armed, disarm before publishing and explicitly submit after the required review. Do not publish intermediate edits while armed.
+
+Plain PR events and primary/fallback exact-head dispatch retain their declared submission semantics and honor applicable repository-owned review obligations. A pre-submission review does not waive any remaining Development evidence or the final holistic Development review. After all applicable current GREEN Development evidence and final holistic review, remove the label before writing READY_FOR_CI where a label applies. Any separately required independent review remains a distinct downstream obligation; do not move it into Development or use it to replace the Development-controller review.
+
 Development owns adding/removing the label and READY_FOR_CI. Only previously resolved GITHUB_NATIVE Qualification may mark Ready. Terminal Development-only and LOCAL paths retain their Draft semantics. Reentry observes compatible existing work before submitting. Same-candidate transient failures/cancellations allow one bounded rerun per recovery pass after current Draft/head/base/fingerprint revalidation; repeated failures require environment recovery, not empty commits or label toggles.
 
 ### Primary exact-head dispatch

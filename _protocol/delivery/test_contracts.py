@@ -251,6 +251,10 @@ class DeliveryContractTests(unittest.TestCase):
         workflow = (ROOT / "integrations" / "hermes" / "WORKFLOW.md").read_text(encoding="utf-8")
         validation = (ROOT / "integrations" / "hermes" / "VALIDATION.md").read_text(encoding="utf-8")
         development = workflow.split("### Development execution", 1)[1].split("### Review execution", 1)[0]
+        self.assertIn("DEVELOPMENT_VALIDATION.md", development)
+        self.assertIn("-> repository-required pre-submission Development review (when declared)", development)
+        self.assertLess(development.index("-> repository-required pre-submission Development review"), development.index("-> Development validation"))
+        self.assertLess(development.index("-> Development controller's required holistic review/evidence"), development.index("-> durable READY_FOR_CI"))
         self.assertIn("A scheduled request is not readiness", development)
         self.assertIn("verified the actual durable", development)
         self.assertIn("-> durable READY_FOR_CI\n-> Hermes first-class independent review lane", development)
