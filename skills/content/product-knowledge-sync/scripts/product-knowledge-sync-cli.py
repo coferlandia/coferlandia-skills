@@ -19,6 +19,7 @@ EXIT_ENVIRONMENT = 5
 
 PROFILE_RELATIVE = Path(".coferlandia/product-knowledge/profile.json")
 SURFACE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+HELP_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 PROFILE_KEYS = {"schema_version", "surfaces", "evidence", "verification"}
@@ -49,6 +50,9 @@ AUDIT_STATUSES = {
 }
 REQUIRED_IMPACT_RESOLVED = {"updated", "verified-no-change", "not-applicable"}
 REQUIRED_AUDIT_RESOLVED = {"covered", "not-applicable"}
+IMPACT_CHANGE_KINDS = {"added", "changed", "fixed", "removed", "breaking", "operational"}
+RELEASE_VISIBILITIES = {"public", "internal", "none"}
+IMPACT_AREA_MAX_LENGTH = 120
 
 
 class ContractError(Exception):
@@ -284,6 +288,49 @@ def _profile_surface_map(profile: dict[str, Any] | None) -> dict[str, dict[str, 
     return {surface["id"]: surface for surface in profile["surfaces"]}
 
 
+def _validate_impact_v2_behavior(raw: dict[str, Any], where: str) -> dict[str, Any]:
+    _reject_unknown_keys(
+        raw,
+        {"id", "summary", "evidence", "change_kind", "area", "release_visibility", "help_slugs"},
+        where,
+    )
+    area = _require_nonempty_string(raw.get("area"), f"{where}.area")
+    if len(area) > IMPACT_AREA_MAX_LENGTH:
+        raise ContractError(f"{where}.area must be at most {IMPACT_AREA_MAX_LENGTH} characters")
+    change_kind = raw.get("change_kind")
+    if not isinstance(change_kind, str) or change_kind not in IMPACT_CHANGE_KINDS:
+        raise ContractError(
+            f"{where}.change_kind must be one of: {', '.join(sorted(IMPACT_CHANGE_KINDS))}"
+        )
+    release_visibility = raw.get("release_visibility")
+    if not isinstance(release_visibility, str) or release_visibility not in RELEASE_VISIBILITIES:
+        raise ContractError(
+            f"{where}.release_visibility must be one of: {', '.join(sorted(RELEASE_VISIBILITIES))}"
+        )
+    help_slugs = raw.get("help_slugs")
+    if not isinstance(help_slugs, list):
+        raise ContractError(f"{where}.help_slugs must be a list")
+    normalized_slugs: list[str] = []
+    seen_slugs: set[str] = set()
+    for index, value in enumerate(help_slugs):
+        slug = _require_nonempty_string(value, f"{where}.help_slugs[{index}]")
+        if not HELP_SLUG_RE.fullmatch(slug):
+            raise ContractError(f"{where}.help_slugs[{index}] must be a lowercase kebab-case Help slug")
+        if slug in seen_slugs:
+            raise ContractError(f"{where}.help_slugs contains duplicate slug: {slug}")
+        seen_slugs.add(slug)
+        normalized_slugs.append(slug)
+    return {
+        "id": _require_nonempty_string(raw.get("id"), f"{where}.id"),
+        "summary": _require_nonempty_string(raw.get("summary"), f"{where}.summary"),
+        "evidence": _validate_references(raw.get("evidence"), f"{where}.evidence"),
+        "change_kind": change_kind,
+        "area": area,
+        "release_visibility": release_visibility,
+        "help_slugs": sorted(normalized_slugs),
+    }
+
+
 def validate_impact(report: Any, profile: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(report, dict):
         raise ContractError("impact report must be an object")
@@ -303,8 +350,9 @@ def validate_impact(report: Any, profile: dict[str, Any] | None) -> dict[str, An
         },
         "impact",
     )
-    if report.get("schema_version") != 1 or report.get("mode") != "impact":
-        raise ContractError("impact report requires schema_version=1 and mode='impact'")
+    schema_version = report.get("schema_version")
+    if schema_version not in (1, 2) or report.get("mode") != "impact":
+        raise ContractError("impact report requires schema_version=1|2 and mode='impact'")
     _validate_candidate_fields(report, "impact")
 
     subject = _validate_subject(report.get("subject"), "impact.subject")
@@ -323,18 +371,20 @@ def validate_impact(report: Any, profile: dict[str, Any] | None) -> dict[str, An
         where = f"impact.behaviors[{index}]"
         if not isinstance(raw, dict):
             raise ContractError(f"{where} must be an object")
-        _reject_unknown_keys(raw, {"id", "summary", "evidence"}, where)
-        behavior_id = _require_nonempty_string(raw.get("id"), f"{where}.id")
-        if behavior_id in behavior_ids:
-            raise ContractError(f"duplicate impact behavior id: {behavior_id}")
-        behavior_ids.add(behavior_id)
-        normalized_behaviors.append(
-            {
-                "id": behavior_id,
+        if schema_version == 1:
+            _reject_unknown_keys(raw, {"id", "summary", "evidence"}, where)
+            normalized_behavior = {
+                "id": _require_nonempty_string(raw.get("id"), f"{where}.id"),
                 "summary": _require_nonempty_string(raw.get("summary"), f"{where}.summary"),
                 "evidence": _validate_references(raw.get("evidence"), f"{where}.evidence"),
             }
-        )
+        else:
+            normalized_behavior = _validate_impact_v2_behavior(raw, where)
+        behavior_id = normalized_behavior["id"]
+        if behavior_id in behavior_ids:
+            raise ContractError(f"duplicate impact behavior id: {behavior_id}")
+        behavior_ids.add(behavior_id)
+        normalized_behaviors.append(normalized_behavior)
 
     surfaces = report.get("surfaces")
     if not isinstance(surfaces, list):
@@ -383,7 +433,7 @@ def validate_impact(report: Any, profile: dict[str, Any] | None) -> dict[str, An
             raise ContractError("impact is missing configured surface(s): " + ", ".join(missing))
 
     normalized: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2 if schema_version == 2 else 1,
         "mode": "impact",
         "subject": subject,
         "user_facing": user_facing,
@@ -398,24 +448,71 @@ def validate_impact(report: Any, profile: dict[str, Any] | None) -> dict[str, An
     return normalized
 
 
+def _validate_positive_int_list(value: Any, where: str) -> list[int]:
+    if not isinstance(value, list):
+        raise ContractError(f"{where} must be a list")
+    normalized: list[int] = []
+    seen: set[int] = set()
+    for index, entry in enumerate(value):
+        if isinstance(entry, bool) or not isinstance(entry, int) or entry <= 0:
+            raise ContractError(f"{where}[{index}] must be a positive integer")
+        if entry in seen:
+            raise ContractError(f"{where} contains duplicate value: {entry}")
+        seen.add(entry)
+        normalized.append(entry)
+    return sorted(normalized)
+
+
+def _validate_audit_v2_change(raw: dict[str, Any], where: str) -> dict[str, Any]:
+    allowed = {
+        "id",
+        "summary",
+        "evidence",
+        "change_kind",
+        "area",
+        "release_visibility",
+        "help_slugs",
+        "source_prs",
+        "source_issues",
+    }
+    _reject_unknown_keys(raw, allowed, where)
+    shared = _validate_impact_v2_behavior(
+        {
+            "id": raw.get("id"),
+            "summary": raw.get("summary"),
+            "evidence": raw.get("evidence"),
+            "change_kind": raw.get("change_kind"),
+            "area": raw.get("area"),
+            "release_visibility": raw.get("release_visibility"),
+            "help_slugs": raw.get("help_slugs"),
+        },
+        where,
+    )
+    return {
+        **shared,
+        "source_prs": _validate_positive_int_list(raw.get("source_prs"), f"{where}.source_prs"),
+        "source_issues": _validate_positive_int_list(raw.get("source_issues"), f"{where}.source_issues"),
+    }
+
+
 def validate_audit(report: Any, profile: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(report, dict):
         raise ContractError("audit report must be an object")
-    _reject_unknown_keys(
-        report,
-        {
-            "schema_version",
-            "mode",
-            "subject",
-            "candidate",
-            "profile_fingerprint",
-            "surfaces",
-            "handoffs",
-        },
-        "audit",
-    )
-    if report.get("schema_version") != 1 or report.get("mode") != "audit":
-        raise ContractError("audit report requires schema_version=1 and mode='audit'")
+    schema_version = report.get("schema_version")
+    if schema_version not in (1, 2) or report.get("mode") != "audit":
+        raise ContractError("audit report requires schema_version=1|2 and mode='audit'")
+    allowed = {
+        "schema_version",
+        "mode",
+        "subject",
+        "candidate",
+        "profile_fingerprint",
+        "surfaces",
+        "handoffs",
+    }
+    if schema_version == 2:
+        allowed.add("changes")
+    _reject_unknown_keys(report, allowed, "audit")
     _validate_candidate_fields(report, "audit")
 
     subject = _validate_subject(report.get("subject"), "audit.subject")
@@ -455,12 +552,30 @@ def validate_audit(report: Any, profile: dict[str, Any] | None) -> dict[str, Any
             raise ContractError("audit is missing configured surface(s): " + ", ".join(missing))
 
     normalized: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2 if schema_version == 2 else 1,
         "mode": "audit",
         "subject": subject,
         "surfaces": normalized_surfaces,
         "handoffs": _validate_handoffs(report.get("handoffs"), "audit.handoffs"),
     }
+    if schema_version == 2:
+        changes = report.get("changes")
+        if not isinstance(changes, list):
+            raise ContractError("audit.changes must be a list")
+        normalized_changes: list[dict[str, Any]] = []
+        change_ids: set[str] = set()
+        for index, raw in enumerate(changes):
+            where = f"audit.changes[{index}]"
+            if not isinstance(raw, dict):
+                raise ContractError(f"{where} must be an object")
+            change = _validate_audit_v2_change(raw, where)
+            change_id = change["id"]
+            if change_id in change_ids:
+                raise ContractError(f"duplicate audit change id: {change_id}")
+            change_ids.add(change_id)
+            normalized_changes.append(change)
+        normalized["changes"] = normalized_changes
+
     for optional in ("candidate", "profile_fingerprint"):
         if optional in report:
             normalized[optional] = report[optional]
