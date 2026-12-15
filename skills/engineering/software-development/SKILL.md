@@ -151,6 +151,14 @@ match the assignment when those identities apply. On mismatch, stop; do not swit
 - Discover the required capabilities, versions, services, and commands from repository-owned sources; verify that the active execution surface provides them. Prefer compatible existing environments and runtime-provided tools. When authorized, prepare isolated project dependencies using repository-declared commands and pinned inputs where available. Keep shared runtimes, host configuration, credentials, and unrelated tracked files unchanged. A missing Coferlandia-specific manifest alone does not block preparation when repository-owned instructions are sufficient.
 - Execute applicable focused checks locally when their semantics and authority are preserved. When a required check cannot run on the assigned surface, report the concrete missing capability and the affected check to the authorized control authority using the existing handoff/dependency protocol. Use existing repository-approved delegated validation under DEVELOPMENT_VALIDATION.md where applicable; preserve pending, failed, stale, and unavailable evidence as distinct from passing evidence. Do not claim completion while a required obligation is unsatisfied. Escalate material conflicts, unsupported preparation, or changes to approved dependency/scope/security policy; do not broaden permissions or create a validation backend as a workaround.
 
+### Platform-independent development
+
+Prefer the same repository and development tooling on any host that meets the declared prerequisites, including Windows, macOS and Linux. Distinguish host portability from the target runtime contract; document intrinsic platform requirements.
+
+- Use versioned Git attributes (`* text=auto eol=lf` by default for owned source). Preserve exact-byte artifacts with path-specific `-text !eol` rules and retain required binary, encoding or filter exceptions.
+- Use portable language APIs, UTF-8, explicit line endings for deterministic output, correctly cased paths and capability-based tool resolution. Avoid host-specific paths, case-only filename collisions and assumptions about shell utilities or permissions. Preserve required Git modes and symlink contracts.
+- Validate affected behavior using existing infrastructure and available hosts; distinguish native execution from simulated configurations. Adopt incrementally, preserving existing artifact bytes and avoiding unrelated renormalization or new compatibility frameworks.
+
 ### Commit-message proposal at every handoff
 
 Every implementation/review role (`developer`, `debugger`, `coding-agent`, `fix-agent`,
