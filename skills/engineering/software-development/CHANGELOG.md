@@ -1,5 +1,11 @@
 # Changelog — software-development
 
+## 4.20 — 2026-12-15
+
+### Changed
+
+- Defines platform-independent development, exact-byte artifact preservation and proportional host validation using native tooling.
+
 ## 4.19 — 2026-12-12
 
 ### Changed

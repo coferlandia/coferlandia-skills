@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## v2.38.1 (2026-12-15)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| software-development | 4.19 | 4.20 | Defines platform-independent development, exact-byte artifact preservation and proportional host validation using native tooling. |
+
+### Repository and protocol
+
+- Sets LF as the default for owned repository text using Git attributes.
+
+### Migration or compatibility
+
+- Adopt repository attributes incrementally, preserving exact-byte artifacts and existing platform-specific runtime requirements.
+
 ## v2.38.0 (2026-12-15)
 
 ### Skills
