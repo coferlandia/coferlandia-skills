@@ -153,11 +153,7 @@ match the assignment when those identities apply. On mismatch, stop; do not swit
 
 ### Platform-independent development
 
-Prefer the same repository and development tooling on any host that meets the declared prerequisites, including Windows, macOS and Linux. Distinguish host portability from the target runtime contract; document intrinsic platform requirements.
-
-- Use versioned Git attributes (`* text=auto eol=lf` by default for owned source). Preserve exact-byte artifacts with path-specific `-text !eol` rules and retain required binary, encoding or filter exceptions.
-- Use portable language APIs, UTF-8, explicit line endings for deterministic output, correctly cased paths and capability-based tool resolution. Avoid host-specific paths, case-only filename collisions and assumptions about shell utilities or permissions. Preserve required Git modes and symlink contracts.
-- Validate affected behavior using existing infrastructure and available hosts; distinguish native execution from simulated configurations. Adopt incrementally, preserving existing artifact bytes and avoiding unrelated renormalization or new compatibility frameworks.
+Prefer one code path on hosts meeting declared prerequisites (Windows, macOS, Linux); distinguish host portability from intrinsic target runtime requirements. Use versioned Git attributes (`* text=auto eol=lf` for owned source by default); preserve exact-byte artifacts with path-specific `-text !eol` and existing binary, filter and encoding exceptions. Use portable APIs, UTF-8, explicit deterministic output line endings, correctly cased relative paths where appropriate, capability-based tool resolution and portable shell utilities. Avoid hardcoded host paths, OS-reserved names, case-only filename collisions and permission assumptions; preserve required Git modes and symlinks. Adopt incrementally without unrelated normalization or new compatibility frameworks. Validate using existing infrastructure and available hosts; distinguish native execution from simulated configurations and report untested hosts.
 
 ### Commit-message proposal at every handoff
 
