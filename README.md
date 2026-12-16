@@ -196,11 +196,11 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.38.0 — 2026-12-15**
+**v2.38.1 — 2026-12-15**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| product-knowledge-sync | 1.1 | Adds compatible v2 impact and release-audit reports with change metadata and source identities, preserving v1 reports and verification semantics. |
+| software-development | 4.20 | Defines platform-independent development, exact-byte artifact preservation and proportional host validation using native tooling. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
