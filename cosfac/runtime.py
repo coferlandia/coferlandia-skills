@@ -79,6 +79,7 @@ class GitHub:
         self.approved_body = None
         self.base_ref = None
         self.published = None
+        self.qualified_runs = []
 
     def api(self, path, *args):
         return json.loads(command(["gh", "api", path, *args], cwd=self.checkout))
@@ -244,7 +245,7 @@ class GitHub:
         steps = [
             f"{job['name'][:100]} / {step['name'][:100]}"
             for page in jobs for job in page["jobs"]
-            if job["run_id"] == run["id"] and job["run_attempt"] == run["run_attempt"]
+            if job["run_id"] == run["id"] and job.get("run_attempt", run["run_attempt"]) == run["run_attempt"]
             and job["head_sha"] == run["head_sha"] and job["conclusion"] == "failure"
             for step in job["steps"] if step["conclusion"] == "failure"
         ]
@@ -258,6 +259,27 @@ class GitHub:
             "Inspect the failed candidate-bound Qualification run before retrying.",
             evidence=identity,
         )
+
+    def workflow_run(self, gate, effective, number, expected):
+        workflow = Path(gate["workflow"]).name
+        response = self.api(f"{self.endpoint}/actions/workflows/{workflow}/runs"
+                            f"?event=pull_request&head_sha={effective}&per_page=100")
+        runs = [run for run in response["workflow_runs"] if run["head_sha"] == effective and any(
+            ref["number"] == number and ref["head"]["sha"] == expected[0]
+            and ref["base"]["sha"] == expected[1] for ref in run["pull_requests"]
+        )]
+        return max(runs, key=lambda run: (run["id"], run["run_attempt"]), default=None)
+
+    def confirm_qualification(self, pr, profile, expected, effective):
+        if (self.snapshot(pr) != expected
+                or self.effective(pr, expected, profile["identity"]["base_sensitive"]) != effective):
+            raise RuntimeError(f"Candidate or base changed after GitHub Qualification: {pr}")
+        number = int(pr.rsplit("/", 1)[1])
+        for gate, run_id, attempt in self.qualified_runs:
+            run = self.workflow_run(gate, effective, number, expected)
+            if (not run or (run["id"], run["run_attempt"]) != (run_id, attempt)
+                    or run["status"] != "completed" or run["conclusion"] not in gate["allowed_conclusions"]):
+                raise RuntimeError(f"GitHub Qualification evidence was superseded: {pr} / {gate['id']}")
 
     def qualify(self, pr, profile, expected):
         config = profile["github"]
@@ -273,25 +295,18 @@ class GitHub:
         activation = submission.get("activation")
         if activation:
             raise RuntimeError("Cannot prove which exact run the required ready-for-review activation would trigger")
+        self.qualified_runs = []
         deadline = time.monotonic() + 600
         pending = None
         while time.monotonic() < deadline:
             if self.snapshot(pr) != expected:
                 raise RuntimeError("Candidate or base changed during GitHub Qualification")
             evidence = []
+            observed = []
             for gate in gates:
-                workflow = Path(gate["workflow"]).name
-                response = self.api(
-                    f"{self.endpoint}/actions/workflows/{workflow}/runs"
-                    f"?event=pull_request&head_sha={effective}&per_page=100"
-                )
-                runs = [run for run in response["workflow_runs"] if run["head_sha"] == effective and any(
-                    ref["number"] == number and ref["head"]["sha"] == expected[0]
-                    and ref["base"]["sha"] == expected[1] for ref in run["pull_requests"]
-                )]
-                if not runs:
+                run = self.workflow_run(gate, effective, number, expected)
+                if not run:
                     break
-                run = runs[0]
                 if run["status"] != "completed":
                     pending = (gate["id"], run["html_url"], run["run_attempt"], run["status"])
                     break
@@ -300,10 +315,12 @@ class GitHub:
                 if run["conclusion"] not in gate["allowed_conclusions"]:
                     raise DeliveryBlocked(f"GitHub Qualification did not pass: {run['html_url']} ({run['conclusion']})",
                                           "Check the exact candidate's Qualification run and restore its execution.")
-                evidence.append(f"{gate['id']}: {run['html_url']} ({run['conclusion']})")
+                observed.append((gate, run["id"], run["run_attempt"]))
+                evidence.append(f"{gate['id']}: {run['html_url']} (run {run['id']}, attempt "
+                                f"{run['run_attempt']}, {run['conclusion']})")
             else:
-                if self.effective(pr, expected, profile["identity"]["base_sensitive"]) != effective:
-                    raise RuntimeError(f"Effective GitHub candidate changed during qualification: {pr}")
+                self.qualified_runs = observed
+                self.confirm_qualification(pr, profile, expected, effective)
                 return effective, evidence
             time.sleep(10)
         if pending:
@@ -445,7 +462,8 @@ class Codex:
                 "Check the repository's existing issue linkage policy. Return REFERENCE only when a standalone "
                 "'Refs #N' suffices, including when there is no stricter rule. Return UNSUPPORTED for a "
                 "different required linkage or uncertainty. Classify explicit repository source-sync "
-                "policy on base movement in base_sync. Use LOCAL (this local execution surface) unless the "
+                "policy on base movement in base_sync. List actual applicable tracked policy sources inspected "
+                "for source synchronization and effective candidates in base_policies. Use LOCAL unless the "
                 "repository or approved contract specifically calls for GITHUB_NATIVE. Return blocked if "
                 "authority, environment impact, or strategy is unresolved. For KEEP_OPEN require explicit "
                 "durable authority in this issue body for unfinished development and return the exact quote. "
@@ -463,7 +481,7 @@ class Codex:
             fields = {
                 **{key: {"type": "integer"} for key in ("critical", "important", "minor")},
                 **{key: {"type": "array", "items": {"type": "string"}}
-                   for key in ("unverified_checks", "equivalent_checks")},
+                   for key in ("unverified_checks", "equivalent_checks", "base_policies")},
             }
             schema["properties"].update(fields)
             schema["required"].extend(fields)

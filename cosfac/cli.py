@@ -194,13 +194,28 @@ def qualification_base(work, github, source, observed, basis, assessment, valida
         raise RuntimeError("DEVELOPMENT_RECONCILIATION_REQUIRED: repository source synchronization is required or unresolved")
     if not git(work, "cat-file", "-t", observed, allow_failure=True):
         github.fetch_base(work, observed)
+    try:
+        git(work, "merge-base", "--is-ancestor", basis, observed)
+    except ProcessFailed as error:
+        if error.code != 1:
+            raise
+        raise DeliveryBlocked("DEVELOPMENT_RECONCILIATION_REQUIRED: non-fast-forward change to the authoritative base",
+                              "Reconcile the rewritten base before reusing Development evidence.") from None
+    sources = assessment.get("base_policies")
+    if not isinstance(sources, list) or not sources or any(
+        not isinstance(path, str) or not path or Path(path).is_absolute() or ".." in Path(path).parts
+        or not git(work, "cat-file", "-t", f"{basis}:{path}", allow_failure=True) == "blob"
+        for path in sources
+    ):
+        raise RuntimeError("Cannot verify the policy sources used to resolve base synchronization")
     policies = {PROFILE, DEVELOPMENT, "AGENTS.md", *validation["documentation"], *config["documentation"]}
+    policies.update(sources)
     policies.add(validation["github"]["submission"]["workflow"])
     submission = config["github"]["submission"].get("workflow")
     if submission:
         policies.add(submission)
     policies.update(gate["workflow"] for gate in config["github"]["gates"] if gate.get("workflow"))
-    if git(work, "diff", "--name-only", basis, observed, "--", *sorted(policies)):
+    if git(work, "--literal-pathspecs", "diff", "--name-only", basis, observed, "--", *sorted(policies)):
         raise RuntimeError("Requalification blocked: authoritative base changed the repository validation policy")
     if not config["identity"]["base_sensitive"]:
         return source
@@ -327,6 +342,8 @@ def qualify(work, root, github, context, result, assessment, validation, config,
         result["stage"] = "Integration and issue closeout"
         if current_base != base:
             raise RuntimeError("Integration requires source synchronization with the qualified base")
+        if strategy == "GITHUB_NATIVE":
+            github.confirm_qualification(pr, config, expected, effective)
         github.integrate(pr, expected, closeout, method)
     result["status"] = "COMPLETE" if integrate else "PR_READY"
 

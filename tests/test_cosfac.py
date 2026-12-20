@@ -160,7 +160,7 @@ class DeliveryTest(unittest.TestCase):
                 "critical": 0, "important": int(rejected), "minor": 2,
                 "completeness": "COMPLETE", "development_coverage": "COMPLETE",
                 "unverified_checks": [], "equivalent_checks": ["check"],
-                "linkage": "REFERENCE", "base_sync": "NOT_REQUIRED",
+                "linkage": "REFERENCE", "base_sync": "NOT_REQUIRED", "base_policies": ["AGENTS.md"],
                 "detail": "Check exact candidate", "environment": "NO",
                 "closeout": self.closeout, "authority": "Keep open for phase two development.",
                 "strategy": "GITHUB_NATIVE" if self.change_strategy and len(self.reviews) == 1 else "LOCAL",
@@ -294,6 +294,13 @@ class DeliveryTest(unittest.TestCase):
         self.assertIn(f"Qualified base SHA: {advanced}", handoff)
         self.assertNotIn(f"Effective candidate: {self.reviews[0]}", handoff)
 
+    def test_base_rewrite_does_not_qualify_unreviewed_history(self):
+        self.github.advance_on_publish = git(self.repo, "commit-tree", "HEAD^{tree}", "-m", "Rewritten history")
+        result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("non-fast-forward", result["reason"])
+        self.assertNotIn("State: READY_FOR_MERGE", self.github.events)
+
     def test_missing_environment_is_checked_in_the_validation_runner(self):
         self.change_contract(".coferlandia/development/validation.json",
                              lambda config: config["environment"].append("COSFAC_FIXTURE_REQUIREMENT"))
@@ -382,7 +389,7 @@ class GitHubAdapterTest(unittest.TestCase):
         elif path == "/actions/runs/3/attempts/2/jobs?per_page=100":
             assert flags == ["--paginate", "--slurp"]
             steps = [{"number": 3, "name": "Run product tests", "conclusion": "failure"}] if self.failed_steps else []
-            result = [{"jobs": [{"run_id": 3, "run_attempt": 2, "head_sha": self.effective,
+            result = [{"jobs": [{"run_id": 3, "head_sha": self.effective,
                                  "name": "Test product", "conclusion": "failure", "steps": steps}]}]
         elif path == f"/git/commits/{self.effective}":
             result = {"parents": [{"sha": self.base}, {"sha": self.head}]}
@@ -432,7 +439,9 @@ class GitHubAdapterTest(unittest.TestCase):
         self.assertEqual(self.mutations, [])
 
     def test_candidate_bound_qualification_and_red_gate(self):
-        self.assertEqual(self.adapter.qualify(self.pr, self.profile, (self.head, self.base))[0], self.effective)
+        effective, evidence = self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
+        self.assertEqual(effective, self.effective)
+        self.assertIn("run 3, attempt 2", evidence[0])
         self.run["conclusion"] = "failure"
         with self.assertRaisesRegex(CandidateFailure, "Run product tests"):
             self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
@@ -444,6 +453,13 @@ class GitHubAdapterTest(unittest.TestCase):
         with self.assertRaises(DeliveryBlocked) as failure:
             self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
         self.assertNotIsInstance(failure.exception, CandidateFailure)
+
+    def test_superseded_successful_run_cannot_support_integration(self):
+        self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
+        self.run.update(run_attempt=3, status="in_progress", conclusion=None)
+        with self.assertRaisesRegex(RuntimeError, "superseded"):
+            self.adapter.confirm_qualification(self.pr, self.profile, (self.head, self.base), self.effective)
+        self.assertEqual(self.mutations, [])
 
     def test_stale_run_is_ignored_and_absent_current_run_times_out(self):
         self.run["head_sha"] = self.head
