@@ -4,20 +4,21 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-from .runtime import Codex, GitHub, SandboxUnavailable, command, git, progress
+from .runtime import (
+    CandidateFailure, Codex, DeliveryBlocked, GitHub, ProcessFailed, command, git, progress,
+)
 
 
 ISSUE_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/issues/([1-9][0-9]*)", re.ASCII)
 REMOTE_URL = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+)", re.ASCII)
 PROFILE = ".coferlandia/ci/profile.json"
 DEVELOPMENT = ".coferlandia/development/validation.json"
-MAX_CORRECTIONS = 3
+MAX_ROUNDS = 3
 
 
 def create_workspace(number, parent):
@@ -63,22 +64,33 @@ def contract_module(name):
     return module
 
 
-def validate(work, config, key, candidate, completed, runner):
+def validate(work, config, key, candidate, runner, reused=()):
     directory = (work / config["working_directory"]).resolve()
     if not directory.is_relative_to(work.resolve()) or not directory.is_dir():
         raise RuntimeError("Validation working directory must be inside the candidate checkout")
     if not config[key]:
         raise RuntimeError(f"Repository declares no {key}")
-    missing = [name for name in config.get("environment", []) if not os.environ.get(name)]
-    if missing:
-        raise RuntimeError(f"Missing required validation environment: {', '.join(missing)}")
+    if config["required_services"]:
+        raise DeliveryBlocked(f"Cannot verify required services in the validation sandbox: {', '.join(config['required_services'])}",
+                              "Verify the repository's required services in its authorized validation runtime.")
     bash = shutil.which("bash")
     if not bash:
         raise RuntimeError("Run COSFAC with Bash available on PATH")
+    for name in config["environment"]:
+        try:
+            runner([bash, "-c", 'name=$1; [[ -n "${!name}" ]]', "cosfac", name], cwd=directory, validation=True)
+        except ProcessFailed as error:
+            if error.code == 1:
+                raise DeliveryBlocked(f"Missing required validation environment in the sandbox: {name}",
+                                      "Restore the repository's declared environment in the validation runtime.") from None
+            raise DeliveryBlocked(f"Could not start the environment probe in the validation sandbox (exit {error.code})",
+                                  "Restore the validation sandbox and shell before retrying.") from None
+    completed = {}
     for check in config[key]:
         shell = check["command"]
-        signature = (directory.relative_to(work.resolve()), shell)
-        if signature in completed:
+        identity = check["id"]
+        if identity in reused:
+            completed[identity] = f"{identity}: accepted candidate-bound Development evidence"
             continue
         if git(work, "status", "--porcelain") or git(work, "rev-parse", "HEAD") != candidate:
             raise RuntimeError("Candidate changed before validation")
@@ -86,13 +98,27 @@ def validate(work, config, key, candidate, completed, runner):
         # These commands come from the repository's approved validation contract.
         try:
             runner([bash, "-c", shell], cwd=directory, validation=True)
-        except SandboxUnavailable:
-            raise
-        except RuntimeError:
-            raise RuntimeError(f"Validation {check['id']} failed: {shell}") from None
+        except ProcessFailed as error:
+            if error.code in {126, 127} or error.code >= 128 or error.code < 0:
+                raise DeliveryBlocked(f"Validation {identity} could not run (exit {error.code})",
+                                      "Restore the required validation tools or runtime before retrying.") from None
+            raise CandidateFailure(f"Validation {identity} failed on {candidate}: {shell}",
+                                   "Inspect the failed candidate check before retrying.",
+                                   evidence=f"{identity} (exit {error.code})") from None
         if git(work, "status", "--porcelain") or git(work, "rev-parse", "HEAD") != candidate:
             raise RuntimeError(f"Validation {check['id']} modified the candidate")
-        completed[signature] = f"{check['id']}: {shell} (exit 0)"
+        completed[identity] = f"{identity}: {shell} (exit 0)"
+    return completed
+
+
+def reusable_checks(development, qualification, approved):
+    keys = ("working_directory", "environment", "required_services")
+    if any(development[key] != qualification[key] for key in keys):
+        return set()
+    return {
+        check["id"] for check in qualification["qualification_commands"]
+        if check["id"] in approved and check in development["commands"]
+    }
 
 
 def worker_result(worker, role, work, context):
@@ -104,59 +130,155 @@ def worker_result(worker, role, work, context):
     return data
 
 
-def develop(work, root, worker, context, result, validation, runner):
+def develop(work, root, worker, context, result, validation, runner, round_number, parent, feedback):
     base = context["base"]
-    previous = base
-    feedback = ""
-    for round_number in range(MAX_CORRECTIONS + 1):
-        development = worker_result(worker, "development", work, {**context, "feedback": feedback})
-        if development["status"] != "pass":
-            raise RuntimeError(development["detail"])
-        if git(work, "rev-parse", "HEAD") != previous:
-            raise RuntimeError("Developer moved HEAD outside its authority")
-        git(work, "add", "-A")
-        if not git(work, "diff", "--cached", "--name-only", "HEAD"):
-            raise RuntimeError("Developer produced no new change")
-        git(work, "reset", "--soft", base)
-        git(work, "commit", "-m", f"Implement #{context['number']}")
-        candidate = git(work, "rev-parse", "HEAD")
-        result["candidate"] = candidate
-        result["validations"] = []
-        previous = candidate
-        completed = {}
-        if git(work, "diff", "--name-only", base, candidate, "--", PROFILE, DEVELOPMENT):
-            raise RuntimeError("Candidate changed the validation contracts. Reconcile with repository authority.")
-        check = root / f"validate-{round_number}"
-        git(work, "worktree", "add", "--detach", str(check), candidate)
-        try:
-            validate(check, validation, "commands", candidate, completed, runner)
-        except SandboxUnavailable:
-            raise
-        except RuntimeError as error:
-            feedback = str(error)
-            continue
+    previous = git(work, "rev-parse", "HEAD")
+    development = worker_result(worker, "development", work, {**context, "feedback": feedback})
+    if development["status"] != "pass":
+        raise RuntimeError(development["detail"])
+    if git(work, "rev-parse", "HEAD") != previous:
+        raise RuntimeError("Developer moved HEAD outside its authority")
+    git(work, "add", "-A")
+    if not git(work, "diff", "--cached", "--name-only", "HEAD"):
+        raise RuntimeError("Developer produced no new change")
+    git(work, "reset", "--soft", parent)
+    git(work, "commit", "-m", f"Implement #{context['number']}")
+    candidate = git(work, "rev-parse", "HEAD")
+    result["candidate"] = candidate
+    result["validations"] = []
+    if git(work, "diff", "--name-only", base, candidate, "--", PROFILE, DEVELOPMENT):
+        raise RuntimeError("Candidate changed the validation contracts. Reconcile with repository authority.")
+    check = root / f"validate-{round_number}"
+    git(work, "worktree", "add", "--detach", str(check), candidate)
+    completed = validate(check, validation, "commands", candidate, runner)
 
-        review = root / f"review-{round_number}"
-        git(work, "worktree", "add", "--detach", str(review), candidate)
-        assessment = worker_result(worker, "review", review, {
-            **context, "candidate": candidate, "validation": list(completed.values()),
-        })
-        if git(review, "status", "--porcelain") or git(review, "rev-parse", "HEAD") != candidate:
-            raise RuntimeError("Reviewer modified the frozen candidate")
-        git(work, "worktree", "remove", str(review))
-        result["validations"] = list(completed.values())
-        if assessment["status"] == "blocked":
-            raise RuntimeError(assessment["detail"])
-        if assessment["status"] == "pass":
-            return assessment, completed
-        feedback = assessment["detail"]
-    raise RuntimeError(f"Correction limit exhausted: {feedback}")
+    review = root / f"review-{round_number}"
+    git(work, "worktree", "add", "--detach", str(review), candidate)
+    assessment = worker_result(worker, "review", review, {
+        **context, "candidate": candidate, "validation": list(completed.values()),
+    })
+    if git(review, "status", "--porcelain") or git(review, "rev-parse", "HEAD") != candidate:
+        raise RuntimeError("Reviewer modified the frozen candidate")
+    git(work, "worktree", "remove", str(review))
+    result["validations"] = list(completed.values())
+    counts = [assessment.get(key) for key in ("critical", "important", "minor")]
+    completeness = assessment.get("completeness")
+    status = assessment["status"]
+    if (any(type(count) is not int or count < 0 for count in counts)
+            or completeness not in {"COMPLETE", "INCOMPLETE"}
+            or (status == "pass" and (any(counts[:2]) or completeness != "COMPLETE"))
+            or (status == "fix" and not any(counts[:2]))):
+        raise RuntimeError("Invalid independent review verdict")
+    if status == "blocked":
+        raise DeliveryBlocked(assessment["detail"], "Resolve the independent review blocker before retrying.")
+    if status == "fix":
+        raise CandidateFailure(assessment["detail"], "Address the blocking independent review findings.")
+    missing = assessment.get("unverified_checks")
+    equivalent = assessment.get("equivalent_checks")
+    if any(not isinstance(values, list) or any(not isinstance(item, str) for item in values)
+           for values in (missing, equivalent)):
+        raise RuntimeError("Invalid Development evidence disposition")
+    if assessment.get("development_coverage") != "COMPLETE" or missing:
+        raise DeliveryBlocked(f"Unverified Development obligations: {', '.join(missing) or 'coverage incomplete'}",
+                              "Collect the repository's missing Development validation evidence.")
+    return assessment
+
+
+def qualify(work, root, github, context, result, assessment, validation, config, fingerprint, runner, round_number):
+    url, number, base, integrate = (context[key] for key in ("url", "number", "base", "integrate"))
+    candidate = result["candidate"]
+    if assessment.get("linkage") != "REFERENCE":
+        raise DeliveryBlocked("Unsupported or unverified repository work-item linkage",
+                              "Resolve the repository's rule for linking the PR to its issue.")
+    strategy = assessment.get("strategy")
+    environment = assessment.get("environment")
+    if environment != "NO":
+        raise RuntimeError("Qualification requires verified evidence for environment/configuration changes")
+    closeout = assessment.get("closeout")
+    authority = assessment.get("authority", "")
+    # The issue body is the frozen product contract. Comments are never integration authority.
+    if closeout != "CLOSE" and (closeout != "KEEP_OPEN" or not authority or authority not in context["body"]):
+        raise RuntimeError("Closeout policy conflict: KEEP_OPEN requires current issue-body authority")
+    if strategy not in {"LOCAL", "GITHUB_NATIVE"}:
+        raise RuntimeError("Unable to resolve the repository's Qualification strategy")
+    if assessment.get("integration_target") != context["branch"]:
+        raise RuntimeError("Repository policy does not confirm the proposed base as the delivery target")
+    method = assessment.get("merge_method")
+    if integrate:
+        policy = assessment.get("integration_policy", "")
+        excerpt = assessment.get("integration_evidence", "")
+        declaration = git(work, "show", f"{base}:{policy}", allow_failure=True) if policy else ""
+        if method not in {"merge", "squash", "rebase"} or not excerpt or excerpt not in declaration:
+            raise RuntimeError("Cannot verify direct Integration method and target in repository policy")
+    branch = f"cosfac/issue-{number}"
+    result["stage"] = "PR publication"
+    pr = result["pr"]
+    if pr:
+        github.update(work, pr, (result["published_candidate"], base), candidate)
+    else:
+        pr = github.publish(work, branch, candidate, base, context["title"])
+        result["pr"] = pr
+    expected = (candidate, base)
+
+    def require_current():
+        if github.snapshot(pr) != expected:
+            raise RuntimeError("Candidate or base changed. Reconcile and requalify the observed PR before integration.")
+
+    require_current()
+    result.update(published_branch=branch, published_candidate=candidate, last_state="PR_PUBLISHED")
+    github.require_link(pr)
+    pr_number = pr.rsplit("/", 1)[1]
+    disposition = f"\nWork-item closeout: {closeout}"
+    if closeout == "KEEP_OPEN":
+        disposition += f"\nCloseout authority: {url}"
+    findings = "\n".join(f"> {line.replace('<', '&lt;')}" for line in assessment["detail"].splitlines())
+    github.evidence(pr, (
+        f"<!-- independent-review:v1 -->\nTarget: PR #{pr_number}\nHead reviewed: {candidate}\n"
+        f"Base reviewed: {context['branch']}@{base}\nCritical: {assessment['critical']}\n"
+        f"Important: {assessment['important']}\nMinor: {assessment['minor']}\n"
+        f"Completeness: {assessment['completeness']}\nReady: YES\n\n"
+        f"Findings:\n{findings}"
+    ))
+    github.evidence(pr, (
+        "<!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI\nSchema: 1\n"
+        f"Issue: {url}\nPR: {pr_number}\nBranch: {branch}\nCandidate SHA: {candidate}\nBase ref: {context['branch']}\n"
+        f"Base SHA studied: {base}\nBase SHA observed: {base}\nImplementation: COMPLETE\n"
+        f"Development validation: {json.dumps(result['validations'])}\n"
+        f"Development evidence: fresh read-only Codex review, candidate:{candidate}\n"
+        f"Review Critical: 0\nReview Important: 0\nEnvironment change: {environment}\nEnvironment evidence: NONE\n"
+        f"Next stage: Qualification{disposition}"
+    ))
+    result.update(stage=f"{strategy} Qualification", last_state="READY_FOR_CI")
+    effective = candidate
+    if strategy == "LOCAL":
+        check = root / f"qualify-{round_number}"
+        git(work, "worktree", "add", "--detach", str(check), candidate)
+        local = config["local"]
+        reused = reusable_checks(validation, local, assessment["equivalent_checks"])
+        qualification = list(validate(check, local, "qualification_commands", candidate, runner, reused).values())
+    else:
+        effective, qualification = github.qualify(pr, config, expected)
+    require_current()
+    result["validations"] = qualification
+    github.evidence(pr, (
+        "<!-- coferlandia-ready-for-merge:v1 -->\nState: READY_FOR_MERGE\nSchema: 1\n"
+        f"Issue: {url}\nPR: {pr_number}\nCandidate SHA: {candidate}\nQualified base SHA: {base}\n"
+        f"Effective candidate: {effective}\nQualification strategy: {strategy}\n"
+        f"CI profile fingerprint: {fingerprint}\nQualification evidence: {json.dumps(qualification)}\n"
+        f"Review Critical: 0\nReview Important: 0\nNext stage: Merge{disposition}"
+    ))
+    require_current()
+    result["last_state"] = "READY_FOR_MERGE"
+    if integrate:
+        result["stage"] = "Integration and issue closeout"
+        github.integrate(pr, expected, closeout, method)
+    result["status"] = "COMPLETE" if integrate else "PR_READY"
 
 
 def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=None):
     result = {"status": "BLOCKED", "issue": url, "pr": None, "candidate": None, "validations": []}
     claim = None
-    stage = "repository preflight"
+    result.update(stage="repository preflight", last_state="NOT_STARTED")
     try:
         checkout = Path(git(checkout, "rev-parse", "--show-toplevel"))
         repository, number = checked_repo(url, checkout)
@@ -191,92 +313,46 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         if github.inspect() != issue:
             raise RuntimeError("Issue or base changed during checkout preparation")
         claim = github.start()
-        stage = "Development and independent review"
-        assessment, completed = develop(work, root, worker, {
-            **issue, "url": url, "number": number, "integrate": integrate,
-        }, result, validation, runner)
-        candidate = result["candidate"]
-        strategy = assessment.get("strategy")
-        environment = assessment.get("environment")
-        if environment != "NO":
-            raise RuntimeError("Qualification requires verified evidence for environment/configuration changes")
-        closeout = assessment.get("closeout")
-        authority = assessment.get("authority", "")
-        # The issue body is the frozen product contract. Comments are never integration authority.
-        if closeout != "CLOSE" and (closeout != "KEEP_OPEN" or not authority or authority not in issue["body"]):
-            raise RuntimeError("Closeout policy conflict: KEEP_OPEN requires current issue-body authority")
-        if strategy not in {"LOCAL", "GITHUB_NATIVE"}:
-            raise RuntimeError("Unable to resolve the repository's Qualification strategy")
-        if assessment.get("integration_target") != issue["branch"]:
-            raise RuntimeError("Repository policy does not confirm the proposed base as the delivery target")
-        method = assessment.get("merge_method")
-        if integrate:
-            policy = assessment.get("integration_policy", "")
-            excerpt = assessment.get("integration_evidence", "")
-            declaration = git(work, "show", f"{base}:{policy}", allow_failure=True) if policy else ""
-            if method not in {"merge", "squash", "rebase"} or not excerpt or excerpt not in declaration:
-                raise RuntimeError("Cannot verify direct Integration method and target in repository policy")
-        branch = f"cosfac/issue-{number}"
-        stage = "PR publication"
-        pr = github.publish(work, branch, candidate, base, issue["title"])
-        result["pr"] = pr
-        expected = (candidate, base)
-
-        def require_current():
-            if github.snapshot(pr) != expected:
-                raise RuntimeError("Candidate or base changed. Reconcile and requalify the observed PR before integration.")
-
-        require_current()
-        pr_number = pr.rsplit("/", 1)[1]
-        disposition = f"\nWork-item closeout: {closeout}"
-        if closeout == "KEEP_OPEN":
-            disposition += f"\nCloseout authority: {url}"
-        findings = "\n".join(f"> {line.replace('<', '&lt;')}" for line in assessment["detail"].splitlines())
-        github.evidence(pr, (
-            f"<!-- independent-review:v1 -->\nTarget: PR #{pr_number}\nHead reviewed: {candidate}\n"
-            f"Base reviewed: {issue['branch']}@{base}\nCritical: 0\nImportant: 0\nMinor: "
-            f"{assessment.get('minor', '0')}\nCompleteness: COMPLETE\nReady: YES\n\n"
-            f"Findings:\n{findings}"
-        ))
-        github.evidence(pr, (
-            "<!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI\nSchema: 1\n"
-            f"Issue: {url}\nPR: {pr_number}\nBranch: {branch}\nCandidate SHA: {candidate}\nBase ref: {issue['branch']}\n"
-            f"Base SHA studied: {base}\nBase SHA observed: {base}\nImplementation: COMPLETE\n"
-            f"Development validation: {json.dumps(list(completed.values()))}\n"
-            f"Development evidence: fresh read-only Codex review, candidate:{candidate}\n"
-            f"Review Critical: 0\nReview Important: 0\nEnvironment change: {environment}\nEnvironment evidence: NONE\n"
-            f"Next stage: Qualification{disposition}"
-        ))
-        stage = f"{strategy} Qualification"
-        effective = candidate
-        if strategy == "LOCAL":
-            qualify = root / "qualify"
-            git(work, "worktree", "add", "--detach", str(qualify), candidate)
-            validate(qualify, config["local"], "qualification_commands", candidate, completed, runner)
-            qualification = list(completed.values())
-        else:
-            effective, qualification = github.qualify(pr, config, expected)
-        require_current()
-        result["validations"] = qualification
-        github.evidence(pr, (
-            "<!-- coferlandia-ready-for-merge:v1 -->\nState: READY_FOR_MERGE\nSchema: 1\n"
-            f"Issue: {url}\nPR: {pr_number}\nCandidate SHA: {candidate}\nQualified base SHA: {base}\n"
-            f"Effective candidate: {effective}\nQualification strategy: {strategy}\n"
-            f"CI profile fingerprint: {fingerprint}\nQualification evidence: {json.dumps(qualification)}\n"
-            f"Review Critical: 0\nReview Important: 0\nNext stage: Merge{disposition}"
-        ))
-        require_current()
-        if integrate:
-            stage = "Integration and issue closeout"
-            github.integrate(pr, expected, closeout, method)
-        result["status"] = "COMPLETE" if integrate else "PR_READY"
+        result["last_state"] = "IN_PROGRESS"
+        context = {**issue, "url": url, "number": number, "integrate": integrate}
+        feedback = ""
+        for round_number in range(MAX_ROUNDS):
+            result["stage"] = "Development and independent review"
+            try:
+                parent = result.get("published_candidate", base)
+                assessment = develop(work, root, worker, context, result, validation, runner,
+                                     round_number, parent, feedback)
+                qualify(work, root, github, context, result, assessment, validation, config,
+                        fingerprint, runner, round_number)
+                break
+            except CandidateFailure as error:
+                feedback = str(error)
+                if result["stage"].endswith(" Qualification"):
+                    if github.snapshot(result["pr"]) != (result["candidate"], base):
+                        raise RuntimeError("Candidate or base changed while Qualification was running") from None
+                    evidence = json.dumps(error.evidence).replace("<", "&lt;")
+                    github.evidence(result["pr"], f"Qualification failed\nCandidate SHA: {result['candidate']}\n"
+                                                  f"Evidence: {evidence}")
+                if round_number + 1 == MAX_ROUNDS:
+                    raise DeliveryBlocked(f"Correction limit exhausted: {feedback}",
+                                          "Review the last failed check or review before starting another run.") from None
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, KeyboardInterrupt) as error:
         result["reason"] = str(error) or "Interrupted. Reconcile the issue, PR and preserved checkout before retrying."
-        result["blocked_stage"] = stage
+        result["blocked_stage"] = result["stage"]
+        result["public_reason"] = getattr(error, "public_reason",
+            f"Reconcile the last observed state before retrying {result['stage']}.")
+        result["last_state"] = getattr(error, "last_state", result["last_state"])
+        if hasattr(error, "published_branch"):
+            result.update(published_branch=error.published_branch,
+                          published_candidate=error.published_candidate, last_state="BRANCH_PUBLISHED")
+    if result["status"] != "BLOCKED":
+        result["last_state"] = result["status"]
+    result.pop("stage")
     if claim is not None:
         try:
             github.finish(claim, result)
         except (RuntimeError, OSError, KeyboardInterrupt) as error:
+            result["coordination"] = "UPDATE_FAILED"
             result["status"] = "BLOCKED"
             result["reason"] = f"{result.get('reason', 'Delivery reached its goal')}; cannot update issue marker: {error}"
     return result

@@ -12,7 +12,27 @@ from pathlib import Path
 from urllib.parse import quote
 
 
-class SandboxUnavailable(RuntimeError):
+class DeliveryBlocked(RuntimeError):
+    def __init__(self, detail, public_reason):
+        super().__init__(detail)
+        self.public_reason = public_reason
+
+
+class CandidateFailure(DeliveryBlocked):
+    """A check ran and rejected the exact candidate."""
+
+    def __init__(self, detail, public_reason, evidence=""):
+        super().__init__(detail, public_reason)
+        self.evidence = evidence
+
+
+class ProcessFailed(RuntimeError):
+    def __init__(self, executable, code, detail):
+        super().__init__(f"{executable} exited {code}: {detail}")
+        self.code = code
+
+
+class SandboxUnavailable(DeliveryBlocked):
     """A validation shell could not start, so no candidate check ran."""
 
 
@@ -38,7 +58,7 @@ def command(args, *, cwd=None, stdin=None, allow_failure=False, validation=False
         if allow_failure:
             return ""
         detail = (output.stderr or output.stdout).strip()[-1200:]
-        raise RuntimeError(f"{args[0]} exited {output.returncode}: {detail}")
+        raise ProcessFailed(args[0], output.returncode, detail)
     return output.stdout.strip()
 
 
@@ -127,30 +147,51 @@ class GitHub:
         if previous["user"]["login"] != self.login or not previous["body"].startswith("<!-- cosfac:v1 -->"):
             raise RuntimeError("Cannot update an issue comment without verified ownership")
         # Internal paths and raw tool diagnostics stay on the operator's machine.
-        public = {key: result[key] for key in ("status", "issue", "pr", "candidate") if result.get(key)}
+        public = {key: result[key] for key in (
+            "status", "issue", "pr", "published_candidate", "published_branch", "last_state",
+        ) if result.get(key)}
         if result["status"] == "BLOCKED":
-            public["reason"] = f"Stopped during {result['blocked_stage']}. Operator has local diagnostics."
+            public["reason"] = result["public_reason"]
         started = previous["body"].splitlines()[2]
         body = f"<!-- cosfac:v1 -->\nCOSFAC: {result['status']}\n{started}\n\n" + "\n".join(
             f"{key}: {value}" for key, value in public.items()
         )
         self.api(path, "--method", "PATCH", "-f", f"body={body}")
 
-    def publish(self, work, branch, candidate, base, title):
+    def require_issue(self, base):
         item = self.current_issue()
         if (self.ref(self.base_ref) != base or item["state"] != "open"
                 or (item.get("body") or "") != self.approved_body):
             raise RuntimeError("Issue or base changed before publication")
+
+    def publish(self, work, branch, candidate, base, title):
+        self.require_issue(base)
         self.branch = branch
         target = git(self.checkout, "remote", "get-url", "--push", "origin")
         ref = f"refs/heads/{branch}"
         # A creation-only lease prevents overwriting a branch that appeared concurrently.
         git(work, "push", f"--force-with-lease={ref}:", "--", target, f"{candidate}:{ref}")
-        pr = self.api(f"{self.endpoint}/pulls", "-f", f"title={title}", "-f", f"head={branch}",
-                      "-f", f"base={self.base_ref}", "-F", "draft=true",
-                      "-f", f"body=Work item: {self.url}")
+        try:
+            pr = self.api(f"{self.endpoint}/pulls", "-f", f"title={title}", "-f", f"head={branch}",
+                          "-f", f"base={self.base_ref}", "-F", "draft=true", "-f", f"body=Refs #{self.number}")
+        except (RuntimeError, OSError, KeyboardInterrupt) as error:
+            failure = DeliveryBlocked(f"Branch {branch} pushed but Draft PR creation is unverified: {error}",
+                                      "Check GitHub for the Draft PR on the published branch before retrying.")
+            failure.published_branch = branch
+            failure.published_candidate = candidate
+            raise failure from error
         self.published = pr["number"]
         return pr["html_url"]
+
+    def update(self, work, pr, expected, candidate):
+        self.require_issue(expected[1])
+        pull = self.pull(pr)
+        if not pull["draft"] or self.snapshot(pr) != expected:
+            raise RuntimeError("PR is no longer a Draft at the previously published candidate and base")
+        if git(work, "rev-parse", f"{candidate}^") != expected[0]:
+            raise RuntimeError("Correction must extend the previously published candidate")
+        target = git(self.checkout, "remote", "get-url", "--push", "origin")
+        git(work, "push", "--", target, f"{candidate}:refs/heads/{self.branch}")
 
     def pull(self, pr):
         number = int(pr.rsplit("/", 1)[1])
@@ -160,7 +201,7 @@ class GitHub:
         if (pull["head"]["ref"] != self.branch or pull["base"]["ref"] != self.base_ref
                 or pull["head"]["repo"]["full_name"].lower() != self.repo.lower()
                 or pull["base"]["repo"]["full_name"].lower() != self.repo.lower()
-                or (pull.get("body") or "").strip() != f"Work item: {self.url}"):
+                or (pull.get("body") or "").strip() != f"Refs #{self.number}"):
             raise RuntimeError(f"PR identity changed: {pr}")
         return pull
 
@@ -172,6 +213,14 @@ class GitHub:
 
     def evidence(self, pr, body):
         self.api(f"{self.endpoint}/issues/{int(pr.rsplit('/', 1)[1])}/comments", "-f", f"body={body}")
+
+    def require_link(self, pr):
+        for event in self.pages(f"{self.issue}/timeline"):
+            source = event.get("source", {}).get("issue", {})
+            if event.get("event") == "cross-referenced" and source.get("html_url") == pr:
+                return
+        raise DeliveryBlocked(f"GitHub does not show the PR linked from the issue timeline: {pr}",
+                              "Reconcile the issue's GitHub timeline with the published PR.")
 
     def effective(self, pr, expected, base_sensitive):
         if not base_sensitive:
@@ -216,8 +265,17 @@ class GitHub:
                 if not runs or runs[0]["status"] != "completed":
                     break
                 run = runs[0]
+                if run["conclusion"] == "failure" and "failure" not in gate["allowed_conclusions"]:
+                    raise CandidateFailure(
+                        f"GitHub Qualification failed on {expected[0]}: {run['html_url']}. "
+                        "Determine whether an in-scope candidate change can fix the failure; "
+                        "stop if execution was unavailable or the evidence does not justify a source correction.",
+                        "Inspect the failed candidate-bound Qualification run before retrying.",
+                        evidence=run["html_url"],
+                    )
                 if run["conclusion"] not in gate["allowed_conclusions"]:
-                    raise RuntimeError(f"GitHub Qualification failed: {run['html_url']}")
+                    raise DeliveryBlocked(f"GitHub Qualification did not pass: {run['html_url']} ({run['conclusion']})",
+                                          "Check the exact candidate's Qualification run and restore its execution.")
                 evidence.append(f"{gate['id']}: {run['html_url']} ({run['conclusion']})")
             else:
                 if self.effective(pr, expected, profile["identity"]["base_sensitive"]) != effective:
@@ -230,9 +288,12 @@ class GitHub:
         issue = self.current_issue()
         if issue["state"] != "open" or (issue.get("body") or "") != self.approved_body:
             raise RuntimeError("Issue or closeout authority changed before integration")
+        self.require_link(pr)
         repo = self.repository()
         if not repo.get(f"allow_{method}_merge"):
             raise RuntimeError("The repository-approved merge method is disabled in GitHub")
+        if method == "rebase" and self.api(f"{self.endpoint}/git/commits/{expected[0]}")["parents"][0]["sha"] != expected[1]:
+            raise RuntimeError("Direct rebase verification is unavailable for a multi-commit correction")
         # GitHub's merge API can pin the head only. Strict up-to-date checks applied
         # to this actor reject a candidate if its base moves after our last read.
         protected = quote(self.base_ref, safe="")
@@ -263,10 +324,19 @@ class GitHub:
         if self.api(f"{self.endpoint}/compare/{commit}...{target}")["status"] not in {"identical", "ahead"}:
             raise RuntimeError(f"Cannot verify merge commit on target: {pr}")
         if closeout == "CLOSE" and self.current_issue()["state"] == "open":
-            self.api(self.issue, "--method", "PATCH", "-f", "state=closed", "-f", "state_reason=completed")
+            try:
+                self.api(self.issue, "--method", "PATCH", "-f", "state=closed", "-f", "state_reason=completed")
+            except (RuntimeError, OSError) as error:
+                failure = DeliveryBlocked(f"Merge verified, but GitHub closeout failed: {error}",
+                                          "The merge is verified. Reconcile the issue disposition before retrying.")
+                failure.last_state = "MERGED"
+                raise failure from error
         expected = "closed" if closeout == "CLOSE" else "open"
         if self.current_issue()["state"] != expected:
-            raise RuntimeError(f"Issue closeout is not {expected}: {self.url}")
+            failure = DeliveryBlocked(f"Issue closeout is not {expected}: {self.url}",
+                                      "The merge is verified. Reconcile the issue disposition before retrying.")
+            failure.last_state = "MERGED"
+            raise failure
 
 
 class Codex:
@@ -293,7 +363,8 @@ class Codex:
                      "--", *args], cwd=cwd, validation=validation)
         except RuntimeError as error:
             if "MXC launcher: backend_error:" in str(error):
-                raise SandboxUnavailable("Codex could not launch the Windows validation sandbox") from None
+                raise SandboxUnavailable("Codex could not launch the Windows validation sandbox",
+                                         "Restore Codex's Windows validation sandbox before retrying.") from None
             raise
 
     def __call__(self, role, work, context):
@@ -323,12 +394,24 @@ class Codex:
         else:
             keys.update(environment=["YES", "NO"], closeout=["CLOSE", "KEEP_OPEN"],
                         authority=None, strategy=["LOCAL", "GITHUB_NATIVE"],
+                        completeness=["COMPLETE", "INCOMPLETE"],
+                        development_coverage=["COMPLETE", "INCOMPLETE"],
+                        linkage=["REFERENCE", "UNSUPPORTED"],
                         integration_policy=None, integration_evidence=None, integration_target=None,
                         merge_method=["merge", "squash", "rebase", ""])
             instructions = (
                 "Independently review the frozen candidate with git diff BASE CANDIDATE and inspect the full "
-                "work contract against it. Do not modify files. Return fix for any Critical or Important "
-                "finding with concrete evidence. Use LOCAL (this local execution surface) unless the "
+                "work contract against it. Do not modify files. Report actual integer severity counts and "
+                "completeness. Return pass only if complete with zero Critical and Important findings. "
+                "Inspect repository instructions, Development contract documentation and the approved issue "
+                "for additional applicable Development checks. Compare those obligations against the "
+                "candidate-bound commands provided. List missing or ambiguous checks by path/name in "
+                "unverified_checks and mark development_coverage INCOMPLETE. Do not attest missing evidence. "
+                "In equivalent_checks list only Qualification check IDs for which the repository allows "
+                "reusing the matching Development command, prerequisites and execution surface. "
+                "Check the repository's existing issue linkage policy. Return REFERENCE only when a standalone "
+                "'Refs #N' suffices, including when there is no stricter rule. Return UNSUPPORTED for a "
+                "different required linkage or uncertainty. Use LOCAL (this local execution surface) unless the "
                 "repository or approved contract specifically calls for GITHUB_NATIVE. Return blocked if "
                 "authority, environment impact, or strategy is unresolved. For KEEP_OPEN require explicit "
                 "durable authority in this issue body for unfinished development and return the exact quote. "
@@ -342,6 +425,14 @@ class Codex:
         schema = {"type": "object", "additionalProperties": False, "required": list(keys), "properties": {
             key: {"type": "string", **({"enum": values} if values else {})} for key, values in keys.items()
         }}
+        if role == "review":
+            fields = {
+                **{key: {"type": "integer"} for key in ("critical", "important", "minor")},
+                **{key: {"type": "array", "items": {"type": "string"}}
+                   for key in ("unverified_checks", "equivalent_checks")},
+            }
+            schema["properties"].update(fields)
+            schema["required"].extend(fields)
         with tempfile.TemporaryDirectory(prefix="cosfac-codex-") as folder:
             output = Path(folder) / "result.json"
             shape = Path(folder) / "schema.json"

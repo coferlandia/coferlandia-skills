@@ -3,6 +3,9 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from cosfac.runtime import CandidateFailure, DeliveryBlocked, GitHub as GitHubAdapter, ProcessFailed
 
 
 ISSUE = "https://github.com/example/product/issues/12"
@@ -23,6 +26,8 @@ class GitHub:
         self.events = []
         self.candidate = None
         self.base = git(repo, "rev-parse", "HEAD")
+        self.notes = []
+        self.finish_error = False
 
     def inspect(self):
         if not self.write:
@@ -38,6 +43,8 @@ class GitHub:
 
     def finish(self, comment, result):
         assert comment == 77
+        if self.finish_error:
+            raise RuntimeError("test marker update failure")
         self.events.append(result["status"])
 
     def publish(self, work, branch, candidate, base, title):
@@ -46,11 +53,21 @@ class GitHub:
         self.events.append("draft")
         return "https://github.com/example/product/pull/15"
 
+    def update(self, work, pr, expected, candidate):
+        assert pr.endswith("/15") and self.snapshot(pr) == expected
+        assert git(work, "rev-parse", "HEAD^") == expected[0]
+        self.candidate = candidate
+        self.events.append("updated")
+
     def snapshot(self, pr):
         return self.candidate, self.base
 
+    def require_link(self, pr):
+        assert pr.endswith("/15")
+
     def evidence(self, pr, body):
         self.events.append(body.splitlines()[1])
+        self.notes.append(body)
 
     def integrate(self, pr, expected, closeout, method):
         assert self.snapshot(pr) == expected
@@ -109,10 +126,13 @@ class DeliveryTest(unittest.TestCase):
         self.invalid = False
         self.drift = ""
         self.closeout = "CLOSE"
+        self.review_fields = {}
+        self.feedback = []
 
     def worker(self, role, cwd, context):
         if role == "development":
             self.developments += 1
+            self.feedback.append(context["feedback"])
             if self.invalid:
                 return {"status": "made-up"}
             (cwd / "value").write_text("0" if self.bad_value else "2", encoding="utf-8")
@@ -124,11 +144,26 @@ class DeliveryTest(unittest.TestCase):
             self.github.base = "changed"
         if self.drift == "candidate":
             (cwd / "value").write_text("reviewer edit", encoding="utf-8")
-        return {"status": "fix" if len(self.reviews) <= self.reject else "pass",
+        rejected = len(self.reviews) <= self.reject
+        return {"status": "fix" if rejected else "pass",
+                "critical": 0, "important": int(rejected), "minor": 2,
+                "completeness": "COMPLETE", "development_coverage": "COMPLETE",
+                "unverified_checks": [], "equivalent_checks": ["check"],
+                "linkage": "REFERENCE",
                 "detail": "Check exact candidate", "environment": "NO",
                 "closeout": self.closeout, "authority": "Keep open for phase two development.",
                 "strategy": "LOCAL", "merge_method": "squash", "integration_policy": "AGENTS.md",
-                "integration_target": "main", "integration_evidence": "Use direct squash integration into main."}
+                "integration_target": "main", "integration_evidence": "Use direct squash integration into main.",
+                **self.review_fields}
+
+    def change_contract(self, path, change):
+        target = self.repo / path
+        data = json.loads(target.read_text(encoding="utf-8"))
+        change(data)
+        target.write_text(json.dumps(data), encoding="utf-8")
+        git(self.repo, "add", path)
+        git(self.repo, "commit", "-m", "fixture policy")
+        self.github.base = git(self.repo, "rev-parse", "HEAD")
 
     def delivery(self, integrate=False):
         from cosfac.cli import deliver
@@ -142,6 +177,7 @@ class DeliveryTest(unittest.TestCase):
         result = self.delivery()
         self.assertEqual(result["status"], "PR_READY")
         self.assertEqual(result["candidate"], self.reviews[0])
+        self.assertIn("Minor: 2", self.github.notes[0])
         self.assertEqual(self.github.events, ["IN_PROGRESS", "draft", "Target: PR #15", "State: READY_FOR_CI",
                                               "State: READY_FOR_MERGE", "PR_READY"])
         self.assertEqual(self.github.state, "open")
@@ -155,7 +191,9 @@ class DeliveryTest(unittest.TestCase):
 
     def test_failed_validation_is_not_published(self):
         self.bad_value = True
-        self.assertEqual(self.delivery()["status"], "BLOCKED")
+        result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("Validation check failed", result["reason"])
         self.assertEqual(self.reviews, [])
         self.assertNotIn("draft", self.github.events)
 
@@ -167,7 +205,7 @@ class DeliveryTest(unittest.TestCase):
     def test_corrections_end_after_three_rounds(self):
         self.reject = 10
         self.assertEqual(self.delivery()["status"], "BLOCKED")
-        self.assertEqual(self.developments, 4)
+        self.assertEqual(self.developments, 3)
 
     def test_prior_work_stops_before_claim(self):
         self.github.previous = "Existing PR https://github.com/example/product/pull/7"
@@ -181,7 +219,9 @@ class DeliveryTest(unittest.TestCase):
 
     def test_base_drift_blocks_unqualified_integration(self):
         self.drift = "base"
-        self.assertEqual(self.delivery(integrate=True)["status"], "BLOCKED")
+        result = self.delivery(integrate=True)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("Candidate or base changed", result["reason"])
         self.assertNotIn("merge", self.github.events)
 
     def test_mutating_reviewer_cannot_publish(self):
@@ -194,3 +234,203 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(self.delivery(integrate=True)["status"], "COMPLETE")
         self.assertEqual(self.github.state, "open")
         self.assertIn("merge", self.github.events)
+
+    def test_qualification_correction_updates_same_pr_and_repeats_review(self):
+        def qualification(config):
+            config["local"]["qualification_commands"].append({
+                "id": "qualification", "purpose": "Verify correction",
+                "command": "python -c \"from pathlib import Path; assert Path('round').read_text() == '2'\"",
+            })
+
+        self.change_contract(".coferlandia/ci/profile.json", qualification)
+        result = self.delivery()
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(self.github.events.count("draft"), 1)
+        self.assertEqual(self.github.events.count("updated"), 1)
+        self.assertEqual(len(set(self.reviews)), 2)
+        self.assertIn("Validation qualification failed", self.feedback[1])
+        self.assertIn(self.reviews[0], self.feedback[1])
+        self.assertTrue(any(note.startswith("Qualification failed") and self.reviews[0] in note
+                            for note in self.github.notes))
+        self.assertIn(self.reviews[1], self.github.notes[-1])
+
+    def test_unverified_service_blocks_without_correction_or_publication(self):
+        self.change_contract(".coferlandia/development/validation.json",
+                             lambda config: config["required_services"].append("postgres"))
+        result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("postgres", result["reason"])
+        self.assertNotIn("draft", self.github.events)
+        self.assertLessEqual(self.developments, 1)
+
+    def test_missing_environment_is_checked_in_the_validation_runner(self):
+        self.change_contract(".coferlandia/development/validation.json",
+                             lambda config: config["environment"].append("COSFAC_FIXTURE_REQUIREMENT"))
+
+        def run_probe(args, **kwargs):
+            self.assertEqual(args[-1], "COSFAC_FIXTURE_REQUIREMENT")
+            raise ProcessFailed("bash", 1, "probe")
+
+        with patch("cosfac.cli.command", side_effect=run_probe):
+            result = self.delivery()
+        self.assertIn("Missing required validation environment in the sandbox", result["reason"])
+        self.assertEqual(self.developments, 1)
+        self.assertNotIn("draft", self.github.events)
+
+    def test_inconsistent_review_cannot_publish(self):
+        self.review_fields["completeness"] = "INCOMPLETE"
+        self.assertIn("review verdict", self.delivery()["reason"])
+        self.assertNotIn("draft", self.github.events)
+
+    def test_missing_development_evidence_prevents_readiness(self):
+        self.review_fields.update(development_coverage="INCOMPLETE", unverified_checks=["contract audit"])
+        self.assertIn("contract audit", self.delivery()["reason"])
+        self.assertNotIn("State: READY_FOR_CI", self.github.events)
+
+    def test_unsupported_linkage_prevents_publication(self):
+        self.review_fields["linkage"] = "UNSUPPORTED"
+        self.assertIn("linkage", self.delivery()["reason"])
+        self.assertNotIn("draft", self.github.events)
+
+    def test_marker_failure_reports_already_reached_objective(self):
+        self.github.finish_error = True
+        result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["last_state"], "PR_READY")
+
+
+class GitHubAdapterTest(unittest.TestCase):
+    def setUp(self):
+        self.adapter = GitHubAdapter("example/product", 12, Path.cwd())
+        self.endpoint = "repos/example/product"
+        self.adapter.base_ref = "main"
+        self.adapter.branch = "cosfac/issue-12"
+        self.adapter.approved_body = "Approved work."
+        self.adapter.published = 15
+        self.pr = "https://github.com/example/product/pull/15"
+        self.head, self.base, self.effective = ("a" * 40, "b" * 40, "c" * 40)
+        self.merge = "d" * 40
+        repo = {"full_name": "example/product"}
+        self.pull = {"number": 15, "body": "Refs #12", "draft": False, "state": "open", "merged": False,
+                     "merge_commit_sha": self.effective,
+                     "head": {"repo": repo, "ref": self.adapter.branch, "sha": self.head},
+                     "base": {"repo": repo, "ref": "main", "sha": self.base}}
+        self.issue = {"html_url": ISSUE, "body": self.adapter.approved_body, "state": "open"}
+        self.run = {"head_sha": self.effective, "status": "completed", "conclusion": "success",
+                    "html_url": "https://github.com/example/product/actions/runs/3",
+                    "pull_requests": [{"number": 15, "head": {"sha": self.head}, "base": {"sha": self.base}}]}
+        self.mutations = []
+        self.creation_fails = False
+        self.close_fails = False
+        self.link = True
+        self.profile = {"identity": {"base_sensitive": True}, "github": {
+            "submission": {"mode": "existing-pr-events"}, "merge_group": {"authoritative_when_present": False},
+            "gates": [{"kind": "workflow", "workflow": "ci.yml", "id": "ci", "allowed_conclusions": ["success"]}],
+        }}
+        transport = patch("cosfac.runtime.command", side_effect=self.transport)
+        transport.start()
+        self.addCleanup(transport.stop)
+
+    def transport(self, args, **kwargs):
+        if args[:4] == ["git", "remote", "get-url", "--push"]:
+            return "https://github.com/example/product.git"
+        if args[:2] == ["git", "push"]:
+            self.mutations.append("push")
+            return ""
+        assert args[:2] == ["gh", "api"], args
+        endpoint, *flags = args[2:]
+        path = endpoint.removeprefix(self.endpoint)
+        if path == "/git/ref/heads/main":
+            result = {"object": {"sha": self.merge if self.pull["merged"] else self.base}}
+        elif path == "/pulls/15":
+            result = self.pull
+        elif path.startswith("/actions/workflows/ci.yml/runs?"):
+            assert f"head_sha={self.effective}" in path
+            result = {"workflow_runs": [self.run]}
+        elif path == f"/git/commits/{self.effective}":
+            result = {"parents": [{"sha": self.base}, {"sha": self.head}]}
+        elif path == f"/git/commits/{self.merge}":
+            result = {"parents": [{"sha": self.base}], "tree": {"sha": "tree"}}
+        elif path == f"/git/commits/{self.head}":
+            result = {"tree": {"sha": "tree"}}
+        elif path == "/issues/12":
+            if "PATCH" in flags:
+                if self.close_fails:
+                    raise RuntimeError("private failure output")
+                self.mutations.append("close")
+                self.issue["state"] = "closed"
+            result = self.issue
+        elif path == "/issues/12/timeline":
+            result = [[{"event": "cross-referenced", "source": {"issue": {"html_url": self.pr}}}]] if self.link else [[]]
+        elif path == "/pulls":
+            assert "body=Refs #12" in flags
+            if self.creation_fails:
+                raise RuntimeError("transport ended during create")
+            result = {"number": 15, "html_url": self.pr}
+        elif path == "/branches/main/protection":
+            result = {"required_status_checks": {"strict": True}, "enforce_admins": {"enabled": True}}
+        elif path == "/pulls/15/merge":
+            assert "PUT" in flags and f"sha={self.head}" in flags
+            self.mutations.append("merge")
+            self.pull.update(merged=True, state="closed", merge_commit_sha=self.merge)
+            result = {"merged": True}
+        elif path == f"/compare/{self.merge}...{self.merge}":
+            result = {"status": "identical"}
+        elif not path:
+            result = {"allow_squash_merge": True}
+        else:
+            raise AssertionError(args)
+        return json.dumps(result)
+
+    def test_stale_pr_body_prevents_integration(self):
+        self.pull["body"] = "Refs #99"
+        with self.assertRaisesRegex(RuntimeError, "PR identity changed"):
+            self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
+        self.assertEqual(self.mutations, [])
+
+    def test_missing_link_prevents_integration(self):
+        self.link = False
+        with self.assertRaisesRegex(DeliveryBlocked, "issue timeline"):
+            self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
+        self.assertEqual(self.mutations, [])
+
+    def test_candidate_bound_qualification_and_red_gate(self):
+        self.assertEqual(self.adapter.qualify(self.pr, self.profile, (self.head, self.base))[0], self.effective)
+        self.run["conclusion"] = "failure"
+        with self.assertRaisesRegex(CandidateFailure, "/actions/runs/3"):
+            self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
+        self.run["conclusion"] = "timed_out"
+        with self.assertRaises(DeliveryBlocked) as failure:
+            self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
+        self.assertNotIsInstance(failure.exception, CandidateFailure)
+
+    def test_stale_run_is_ignored_and_absent_current_run_times_out(self):
+        self.run["head_sha"] = self.head
+        with patch("cosfac.runtime.time.monotonic", side_effect=[0, 1, 601]), patch("cosfac.runtime.time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, "Timed out"):
+                self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
+
+    def test_partial_publication_reports_the_verified_branch(self):
+        self.creation_fails = True
+        with self.assertRaises(DeliveryBlocked) as failure:
+            self.adapter.publish(Path.cwd(), self.adapter.branch, self.head, self.base, "Title")
+        self.assertEqual(failure.exception.published_branch, self.adapter.branch)
+        self.assertEqual(failure.exception.published_candidate, self.head)
+        self.assertEqual(self.mutations, ["push"])
+
+    def test_keep_open_does_not_mutate_the_issue(self):
+        self.adapter.integrate(self.pr, (self.head, self.base), "KEEP_OPEN", "squash")
+        self.assertEqual(self.mutations, ["merge"])
+        self.assertEqual(self.issue["state"], "open")
+
+    def test_close_follows_verified_merge(self):
+        self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
+        self.assertEqual(self.mutations, ["merge", "close"])
+        self.assertEqual(self.issue["state"], "closed")
+
+    def test_failed_closeout_retains_verified_merge_state(self):
+        self.close_fails = True
+        with self.assertRaises(DeliveryBlocked) as failure:
+            self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
+        self.assertEqual(failure.exception.last_state, "MERGED")
+        self.assertNotIn("private failure output", failure.exception.public_reason)

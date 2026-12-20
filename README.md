@@ -224,14 +224,17 @@ COSFAC uses a disposable checkout and a fresh read-only Codex review. Progress g
 stderr. Stdout contains JSON with the state, issue, PR, exact candidate and validation
 evidence. Exit 0 means `PR_READY` or, with `--integrate`, verified `COMPLETE`. On
 `BLOCKED`, inspect the reason, issue comment and preserved checkout before retrying.
+The run allows three total Development attempts, including corrections after
+Qualification failure. A published correction advances the same Draft PR and
+requires new Development validation, review and Qualification.
 Existing coordination markers require reconciliation. They coordinate a single operator
 and offer no distributed locking.
 
 V0 runs same-base local contracts through the Codex sandbox or observes
 repository-required GitHub PR-event workflow gates with exact candidate evidence.
 It stops when the base changes, Qualification requires a different mechanism, or the
-required evidence cannot be verified. Integration additionally requires an unambiguous
-repository-approved merge method and current issue-closeout authority.
+required services, checks or PR-to-issue linkage cannot be verified. Integration also
+requires an unambiguous repository-approved merge method and current issue-closeout authority.
 
 ### Claude Code
 
