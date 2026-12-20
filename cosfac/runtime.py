@@ -11,6 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+class SandboxUnavailable(RuntimeError):
+    """A validation shell could not start, so no candidate check ran."""
+
+
 def progress(message):
     print(message, file=sys.stderr, flush=True)
 
@@ -205,9 +209,9 @@ class GitHub:
                 workflow = Path(gate["workflow"]).name
                 response = self.api(
                     f"{self.endpoint}/actions/workflows/{workflow}/runs"
-                    f"?event=pull_request&head_sha={expected[0]}&per_page=100"
+                    f"?event=pull_request&head_sha={effective}&per_page=100"
                 )
-                runs = [run for run in response["workflow_runs"] if (
+                runs = [run for run in response["workflow_runs"] if run["head_sha"] == effective and (
                     not activated_at or datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) >= activated_at
                 ) and any(
                     ref["number"] == number and ref["head"]["sha"] == expected[0]
@@ -226,14 +230,13 @@ class GitHub:
             time.sleep(10)
         raise RuntimeError(f"Timed out waiting for candidate-bound GitHub Qualification: {pr}")
 
-    def integrate(self, pr, expected, closeout):
+    def integrate(self, pr, expected, closeout, method):
         issue = self.current_issue()
         if issue["state"] != "open" or (issue.get("body") or "") != self.approved_body:
             raise RuntimeError("Issue or closeout authority changed before integration")
         repo = self.repository()
-        methods = [method for method in ("merge", "squash", "rebase") if repo.get(f"allow_{method}_merge")]
-        if len(methods) != 1:
-            raise RuntimeError("GitHub settings do not resolve one permitted merge method")
+        if not repo.get(f"allow_{method}_merge"):
+            raise RuntimeError("The repository-approved merge method is disabled in GitHub")
         pull = self.pull(pr)
         if pull["draft"]:
             command(["gh", "pr", "ready", pr], cwd=self.checkout)
@@ -241,13 +244,18 @@ class GitHub:
             raise RuntimeError(f"PR changed after Qualification: {pr}")
         # The GitHub merge API applies repository protections and rejects a moved head.
         response = self.api(f"{self.endpoint}/pulls/{pull['number']}/merge", "--method", "PUT",
-                            "-f", f"merge_method={methods[0]}", "-f", f"sha={expected[0]}")
+                            "-f", f"merge_method={method}", "-f", f"sha={expected[0]}")
         if not response.get("merged"):
             raise RuntimeError(f"GitHub did not merge the qualified PR: {pr}")
         merged = self.pull(pr)
         if not merged["merged"] or merged["head"]["sha"] != expected[0] or not merged["merge_commit_sha"]:
             raise RuntimeError(f"Integration was not observed at the requested target: {pr}")
         commit = merged["merge_commit_sha"]
+        verified = self.api(f"{self.endpoint}/git/commits/{commit}")
+        reviewed = self.api(f"{self.endpoint}/git/commits/{expected[0]}")
+        if (verified["parents"][0]["sha"] != expected[1]
+                or verified["tree"]["sha"] != reviewed["tree"]["sha"]):
+            raise RuntimeError(f"Merged tree or first parent differs from Qualification evidence: {pr}")
         target = self.ref(self.base_ref)
         if self.api(f"{self.endpoint}/compare/{commit}...{target}")["status"] not in {"identical", "ahead"}:
             raise RuntimeError(f"Cannot verify merge commit on target: {pr}")
@@ -275,6 +283,16 @@ class Codex:
                 if sandbox in {"elevated", "unelevated"}:
                     self.windows_config = ["-c", f'windows.sandbox="{sandbox}"']
 
+    def validate(self, args, *, cwd, validation):
+        try:
+            command([self.executable, "sandbox", "-P", ":workspace", "-C", str(cwd),
+                     *self.windows_config, "-c", "sandbox_workspace_write.network_access=false",
+                     "--", *args], cwd=cwd, validation=validation)
+        except RuntimeError as error:
+            if "MXC launcher: backend_error:" in str(error):
+                raise SandboxUnavailable("Codex could not launch the Windows validation sandbox") from None
+            raise
+
     def __call__(self, role, work, context):
         files = [
             "skills/meta/using-project-skills/SKILL.md",
@@ -301,15 +319,21 @@ class Codex:
             )
         else:
             keys.update(environment=["YES", "NO"], closeout=["CLOSE", "KEEP_OPEN"],
-                        authority=None, strategy=["LOCAL", "GITHUB_NATIVE"])
+                        authority=None, strategy=["LOCAL", "GITHUB_NATIVE"],
+                        integration_policy=None, integration_evidence=None, integration_target=None,
+                        merge_method=["merge", "squash", "rebase", ""])
             instructions = (
                 "Independently review the frozen candidate with git diff BASE CANDIDATE and inspect the full "
                 "work contract against it. Do not modify files. Return fix for any Critical or Important "
                 "finding with concrete evidence. Use LOCAL (this local execution surface) unless the "
                 "repository or approved contract specifically calls for GITHUB_NATIVE. Return blocked if "
                 "authority, environment impact, or strategy is unresolved. For KEEP_OPEN require explicit "
-                "durable authority in this issue body for unfinished development and return its URL. "
-                "Never use comments or operational acceptance as closeout authority."
+                "durable authority in this issue body for unfinished development and return the exact quote. "
+                "Never use comments or operational acceptance as closeout authority. With integration requested, "
+                "verify the proposed base is the repository-authorized target. Return the exact path and quote from "
+                "base-commit policy for direct Integration, its target and method. If policy calls for Merge Queue, "
+                "mandatory post-merge checks, requires a different ref, or is ambiguous, return blocked. When "
+                "integration isn't requested use empty strings for Integration fields."
             )
         schema = {"type": "object", "additionalProperties": False, "required": list(keys), "properties": {
             key: {"type": "string", **({"enum": values} if values else {})} for key, values in keys.items()

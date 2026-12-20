@@ -8,8 +8,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from uuid import uuid4
 
-from .runtime import Codex, GitHub, command, git, progress
+from .runtime import Codex, GitHub, SandboxUnavailable, command, git, progress
 
 
 ISSUE_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/issues/([1-9][0-9]*)", re.ASCII)
@@ -17,6 +18,15 @@ REMOTE_URL = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@git
 PROFILE = ".coferlandia/ci/profile.json"
 DEVELOPMENT = ".coferlandia/development/validation.json"
 MAX_CORRECTIONS = 3
+
+
+def create_workspace(number, parent):
+    if os.name != "nt":
+        return Path(tempfile.mkdtemp(prefix=f"cosfac-{number}-", dir=parent)).resolve()
+    # Python 3.13's mkdtemp ACL excludes Codex's restricted Windows process.
+    root = Path(parent or tempfile.gettempdir()) / f"cosfac-{number}-{uuid4().hex}"
+    root.mkdir()
+    return root.resolve()
 
 
 def checked_repo(url, checkout):
@@ -53,7 +63,7 @@ def contract_module(name):
     return module
 
 
-def validate(work, config, key, candidate, completed):
+def validate(work, config, key, candidate, completed, runner):
     directory = (work / config["working_directory"]).resolve()
     if not directory.is_relative_to(work.resolve()) or not directory.is_dir():
         raise RuntimeError("Validation working directory must be inside the candidate checkout")
@@ -67,14 +77,19 @@ def validate(work, config, key, candidate, completed):
         raise RuntimeError("Run COSFAC with Bash available on PATH")
     for check in config[key]:
         shell = check["command"]
-        signature = (directory, shell)
+        signature = (directory.relative_to(work.resolve()), shell)
         if signature in completed:
             continue
         if git(work, "status", "--porcelain") or git(work, "rev-parse", "HEAD") != candidate:
             raise RuntimeError("Candidate changed before validation")
         progress(f"Validating {check['id']} at {candidate[:12]}")
         # These commands come from the repository's approved validation contract.
-        command([bash, "-c", shell], cwd=directory, validation=True)
+        try:
+            runner([bash, "-c", shell], cwd=directory, validation=True)
+        except SandboxUnavailable:
+            raise
+        except RuntimeError:
+            raise RuntimeError(f"Validation {check['id']} failed: {shell}") from None
         if git(work, "status", "--porcelain") or git(work, "rev-parse", "HEAD") != candidate:
             raise RuntimeError(f"Validation {check['id']} modified the candidate")
         completed[signature] = f"{check['id']}: {shell} (exit 0)"
@@ -89,7 +104,7 @@ def worker_result(worker, role, work, context):
     return data
 
 
-def develop(work, root, worker, context, result, validation):
+def develop(work, root, worker, context, result, validation, runner):
     base = context["base"]
     previous = base
     feedback = ""
@@ -111,8 +126,12 @@ def develop(work, root, worker, context, result, validation):
         completed = {}
         if git(work, "diff", "--name-only", base, candidate, "--", PROFILE, DEVELOPMENT):
             raise RuntimeError("Candidate changed the validation contracts. Reconcile with repository authority.")
+        check = root / f"validate-{round_number}"
+        git(work, "worktree", "add", "--detach", str(check), candidate)
         try:
-            validate(work, validation, "commands", candidate, completed)
+            validate(check, validation, "commands", candidate, completed, runner)
+        except SandboxUnavailable:
+            raise
         except RuntimeError as error:
             feedback = str(error)
             continue
@@ -144,9 +163,10 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         github = github or GitHub(repository, number, checkout)
         issue = github.inspect()
         worker = worker or Codex()
+        runner = getattr(worker, "validate", command)
         base = issue["base"]
         result["base"] = base
-        root = Path(tempfile.mkdtemp(prefix=f"cosfac-{number}-", dir=workspace_root)).resolve()
+        root = create_workspace(number, workspace_root)
         work = root / "work"
         progress(f"Preparing isolated checkout at {work}")
         git(checkout, "clone", "--no-hardlinks", "--no-checkout", "--", str(checkout), str(work))
@@ -174,19 +194,27 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         stage = "Development and independent review"
         assessment, completed = develop(work, root, worker, {
             **issue, "url": url, "number": number, "integrate": integrate,
-        }, result, validation)
+        }, result, validation, runner)
         candidate = result["candidate"]
-        strategy = assessment.get("strategy", "LOCAL")
+        strategy = assessment.get("strategy")
         environment = assessment.get("environment")
         if environment != "NO":
             raise RuntimeError("Qualification requires verified evidence for environment/configuration changes")
         closeout = assessment.get("closeout")
-        authority = assessment.get("authority")
+        authority = assessment.get("authority", "")
         # The issue body is the frozen product contract. Comments are never integration authority.
-        if closeout != "CLOSE" and (closeout != "KEEP_OPEN" or authority != url):
+        if closeout != "CLOSE" and (closeout != "KEEP_OPEN" or not authority or authority not in issue["body"]):
             raise RuntimeError("Closeout policy conflict: KEEP_OPEN requires current issue-body authority")
         if strategy not in {"LOCAL", "GITHUB_NATIVE"}:
             raise RuntimeError("Unable to resolve the repository's Qualification strategy")
+        method = assessment.get("merge_method")
+        if integrate:
+            policy = assessment.get("integration_policy", "")
+            excerpt = assessment.get("integration_evidence", "")
+            declaration = git(work, "show", f"{base}:{policy}", allow_failure=True) if policy else ""
+            if (method not in {"merge", "squash", "rebase"} or assessment.get("integration_target") != issue["branch"]
+                    or not excerpt or excerpt not in declaration):
+                raise RuntimeError("Cannot verify direct Integration method and target in repository policy")
         branch = f"cosfac/issue-{number}"
         stage = "PR publication"
         pr = github.publish(work, branch, candidate, base, issue["title"])
@@ -201,7 +229,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         pr_number = pr.rsplit("/", 1)[1]
         disposition = f"\nWork-item closeout: {closeout}"
         if closeout == "KEEP_OPEN":
-            disposition += f"\nCloseout authority: {authority}"
+            disposition += f"\nCloseout authority: {url}"
         findings = "\n".join(f"> {line.replace('<', '&lt;')}" for line in assessment["detail"].splitlines())
         github.evidence(pr, (
             f"<!-- independent-review:v1 -->\nTarget: PR #{pr_number}\nHead reviewed: {candidate}\n"
@@ -221,7 +249,9 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         stage = f"{strategy} Qualification"
         effective = candidate
         if strategy == "LOCAL":
-            validate(work, config["local"], "qualification_commands", candidate, completed)
+            qualify = root / "qualify"
+            git(work, "worktree", "add", "--detach", str(qualify), candidate)
+            validate(qualify, config["local"], "qualification_commands", candidate, completed, runner)
             qualification = list(completed.values())
         else:
             effective, qualification = github.qualify(pr, config, expected)
@@ -237,7 +267,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         require_current()
         if integrate:
             stage = "Integration and issue closeout"
-            github.integrate(pr, expected, closeout)
+            github.integrate(pr, expected, closeout, method)
         result["status"] = "COMPLETE" if integrate else "PR_READY"
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, KeyboardInterrupt) as error:
         result["reason"] = str(error) or "Interrupted. Reconcile the issue, PR and preserved checkout before retrying."

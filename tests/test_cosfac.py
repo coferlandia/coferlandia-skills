@@ -29,7 +29,7 @@ class GitHub:
             raise RuntimeError("GitHub write permission required")
         if self.previous:
             raise RuntimeError(self.previous)
-        return {"title": "Correct the value", "body": "Approved: set value to 2.",
+        return {"title": "Correct the value", "body": "Approved: set value to 2. Keep open for phase two development.",
                 "comments": [], "branch": "main", "base": self.base}
 
     def start(self):
@@ -52,8 +52,9 @@ class GitHub:
     def evidence(self, pr, body):
         self.events.append(body.splitlines()[1])
 
-    def integrate(self, pr, expected, closeout):
+    def integrate(self, pr, expected, closeout, method):
         assert self.snapshot(pr) == expected
+        assert method == "squash"
         self.events.append("merge")
         if closeout == "CLOSE":
             self.state = "closed"
@@ -71,6 +72,7 @@ class DeliveryTest(unittest.TestCase):
         git(self.repo, "config", "user.email", "fixture@example.invalid")
         git(self.repo, "remote", "add", "origin", "https://github.com/example/product.git")
         (self.repo / "value").write_text("1", encoding="utf-8")
+        (self.repo / "AGENTS.md").write_text("Use direct squash integration into main.", encoding="utf-8")
         command = {"id": "check", "command":
                    "python -c \"from pathlib import Path; assert Path('value').read_text() == '2'\"",
                    "purpose": "Verify the approved value"}
@@ -124,7 +126,9 @@ class DeliveryTest(unittest.TestCase):
             (cwd / "value").write_text("reviewer edit", encoding="utf-8")
         return {"status": "fix" if len(self.reviews) <= self.reject else "pass",
                 "detail": "Check exact candidate", "environment": "NO",
-                "closeout": self.closeout, "authority": ISSUE}
+                "closeout": self.closeout, "authority": "Keep open for phase two development.",
+                "strategy": "LOCAL", "merge_method": "squash", "integration_policy": "AGENTS.md",
+                "integration_target": "main", "integration_evidence": "Use direct squash integration into main."}
 
     def delivery(self, integrate=False):
         from cosfac.cli import deliver

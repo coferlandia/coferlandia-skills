@@ -227,7 +227,8 @@ evidence. Exit 0 means `PR_READY` or, with `--integrate`, verified `COMPLETE`. O
 Existing coordination markers require reconciliation. They coordinate a single operator
 and offer no distributed locking.
 
-V0 runs same-base local contracts or repository-required GitHub PR-event workflow gates.
+V0 runs same-base local contracts through the Codex sandbox or observes
+repository-required GitHub PR-event workflow gates with exact candidate evidence.
 It stops when the base changes, Qualification requires a different mechanism, or the
 required evidence cannot be verified. Integration additionally requires an unambiguous
 repository-approved merge method and current issue-closeout authority.
