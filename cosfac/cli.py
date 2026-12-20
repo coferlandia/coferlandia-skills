@@ -207,13 +207,14 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             raise RuntimeError("Closeout policy conflict: KEEP_OPEN requires current issue-body authority")
         if strategy not in {"LOCAL", "GITHUB_NATIVE"}:
             raise RuntimeError("Unable to resolve the repository's Qualification strategy")
+        if assessment.get("integration_target") != issue["branch"]:
+            raise RuntimeError("Repository policy does not confirm the proposed base as the delivery target")
         method = assessment.get("merge_method")
         if integrate:
             policy = assessment.get("integration_policy", "")
             excerpt = assessment.get("integration_evidence", "")
             declaration = git(work, "show", f"{base}:{policy}", allow_failure=True) if policy else ""
-            if (method not in {"merge", "squash", "rebase"} or assessment.get("integration_target") != issue["branch"]
-                    or not excerpt or excerpt not in declaration):
+            if method not in {"merge", "squash", "rebase"} or not excerpt or excerpt not in declaration:
                 raise RuntimeError("Cannot verify direct Integration method and target in repository policy")
         branch = f"cosfac/issue-{number}"
         stage = "PR publication"

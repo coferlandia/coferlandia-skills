@@ -9,6 +9,7 @@ import time
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 
 class SandboxUnavailable(RuntimeError):
@@ -158,7 +159,8 @@ class GitHub:
         pull = self.api(f"{self.endpoint}/pulls/{number}")
         if (pull["head"]["ref"] != self.branch or pull["base"]["ref"] != self.base_ref
                 or pull["head"]["repo"]["full_name"].lower() != self.repo.lower()
-                or pull["base"]["repo"]["full_name"].lower() != self.repo.lower()):
+                or pull["base"]["repo"]["full_name"].lower() != self.repo.lower()
+                or (pull.get("body") or "").strip() != f"Work item: {self.url}"):
             raise RuntimeError(f"PR identity changed: {pr}")
         return pull
 
@@ -194,12 +196,8 @@ class GitHub:
         number = pull["number"]
         effective = self.effective(pr, expected, profile["identity"]["base_sensitive"])
         activation = submission.get("activation")
-        activated_at = None
         if activation:
-            if activation != {"kind": "ready-for-review"} or not pull["draft"]:
-                raise RuntimeError("GitHub Qualification activation cannot be verified")
-            activated_at = datetime.now(timezone.utc).replace(microsecond=0)
-            command(["gh", "pr", "ready", pr], cwd=self.checkout)
+            raise RuntimeError("Cannot prove which exact run the required ready-for-review activation would trigger")
         deadline = time.monotonic() + 600
         while time.monotonic() < deadline:
             if self.snapshot(pr) != expected:
@@ -211,9 +209,7 @@ class GitHub:
                     f"{self.endpoint}/actions/workflows/{workflow}/runs"
                     f"?event=pull_request&head_sha={effective}&per_page=100"
                 )
-                runs = [run for run in response["workflow_runs"] if run["head_sha"] == effective and (
-                    not activated_at or datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) >= activated_at
-                ) and any(
+                runs = [run for run in response["workflow_runs"] if run["head_sha"] == effective and any(
                     ref["number"] == number and ref["head"]["sha"] == expected[0]
                     and ref["base"]["sha"] == expected[1] for ref in run["pull_requests"]
                 )]
@@ -237,6 +233,13 @@ class GitHub:
         repo = self.repository()
         if not repo.get(f"allow_{method}_merge"):
             raise RuntimeError("The repository-approved merge method is disabled in GitHub")
+        # GitHub's merge API can pin the head only. Strict up-to-date checks applied
+        # to this actor reject a candidate if its base moves after our last read.
+        protected = quote(self.base_ref, safe="")
+        settings = self.api(f"{self.endpoint}/branches/{protected}/protection")
+        checks = settings.get("required_status_checks") or {}
+        if not checks.get("strict") or not (settings.get("enforce_admins") or {}).get("enabled"):
+            raise RuntimeError("Cannot verify a server-enforced up-to-date base for direct Integration")
         pull = self.pull(pr)
         if pull["draft"]:
             command(["gh", "pr", "ready", pr], cwd=self.checkout)
@@ -329,11 +332,12 @@ class Codex:
                 "repository or approved contract specifically calls for GITHUB_NATIVE. Return blocked if "
                 "authority, environment impact, or strategy is unresolved. For KEEP_OPEN require explicit "
                 "durable authority in this issue body for unfinished development and return the exact quote. "
-                "Never use comments or operational acceptance as closeout authority. With integration requested, "
-                "verify the proposed base is the repository-authorized target. Return the exact path and quote from "
+                "Never use comments or operational acceptance as closeout authority. Always verify the proposed "
+                "base is the repository-authorized delivery target and return it as integration_target. With "
+                "integration requested, return the exact path and quote from "
                 "base-commit policy for direct Integration, its target and method. If policy calls for Merge Queue, "
                 "mandatory post-merge checks, requires a different ref, or is ambiguous, return blocked. When "
-                "integration isn't requested use empty strings for Integration fields."
+                "integration isn't requested use empty strings for the other Integration fields."
             )
         schema = {"type": "object", "additionalProperties": False, "required": list(keys), "properties": {
             key: {"type": "string", **({"enum": values} if values else {})} for key, values in keys.items()
