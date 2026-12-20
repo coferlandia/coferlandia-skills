@@ -230,11 +230,12 @@ requires new Development validation, review and Qualification.
 Existing coordination markers require reconciliation. They coordinate a single operator
 and offer no distributed locking.
 
-V0 runs same-base local contracts through the Codex sandbox or observes
+V0 runs local contracts through the Codex sandbox or observes
 repository-required GitHub PR-event workflow gates with exact candidate evidence.
-It stops when the base changes, Qualification requires a different mechanism, or the
-required services, checks or PR-to-issue linkage cannot be verified. Integration also
-requires an unambiguous repository-approved merge method and current issue-closeout authority.
+When the base advances during Qualification, V0 re-resolves the effective candidate if
+the repository allows it and its validation policy is unchanged. It stops on unresolved
+prerequisites, linkage or evidence. Integration also requires current source synchronization,
+an unambiguous repository-approved merge method and current issue-closeout authority.
 
 ### Claude Code
 

@@ -28,6 +28,7 @@ class GitHub:
         self.base = git(repo, "rev-parse", "HEAD")
         self.notes = []
         self.finish_error = False
+        self.advance_on_publish = None
 
     def inspect(self):
         if not self.write:
@@ -47,9 +48,11 @@ class GitHub:
             raise RuntimeError("test marker update failure")
         self.events.append(result["status"])
 
-    def publish(self, work, branch, candidate, base, title):
+    def publish(self, work, branch, candidate, title):
         assert git(work, "rev-parse", "HEAD") == candidate
         self.candidate = candidate
+        if self.advance_on_publish:
+            self.base = self.advance_on_publish
         self.events.append("draft")
         return "https://github.com/example/product/pull/15"
 
@@ -65,9 +68,16 @@ class GitHub:
     def require_link(self, pr):
         assert pr.endswith("/15")
 
+    def fetch_base(self, work, sha):
+        git(work, "fetch", "--no-tags", str(self.repo), sha)
+
     def evidence(self, pr, body):
         self.events.append(body.splitlines()[1])
         self.notes.append(body)
+
+    def qualify(self, pr, config, expected):
+        assert self.snapshot(pr) == expected
+        raise CandidateFailure("GitHub check failed", "Inspect the failed check.", evidence="run 3")
 
     def integrate(self, pr, expected, closeout, method):
         assert self.snapshot(pr) == expected
@@ -127,6 +137,7 @@ class DeliveryTest(unittest.TestCase):
         self.drift = ""
         self.closeout = "CLOSE"
         self.review_fields = {}
+        self.change_strategy = False
         self.feedback = []
 
     def worker(self, role, cwd, context):
@@ -149,10 +160,11 @@ class DeliveryTest(unittest.TestCase):
                 "critical": 0, "important": int(rejected), "minor": 2,
                 "completeness": "COMPLETE", "development_coverage": "COMPLETE",
                 "unverified_checks": [], "equivalent_checks": ["check"],
-                "linkage": "REFERENCE",
+                "linkage": "REFERENCE", "base_sync": "NOT_REQUIRED",
                 "detail": "Check exact candidate", "environment": "NO",
                 "closeout": self.closeout, "authority": "Keep open for phase two development.",
-                "strategy": "LOCAL", "merge_method": "squash", "integration_policy": "AGENTS.md",
+                "strategy": "GITHUB_NATIVE" if self.change_strategy and len(self.reviews) == 1 else "LOCAL",
+                "merge_method": "squash", "integration_policy": "AGENTS.md",
                 "integration_target": "main", "integration_evidence": "Use direct squash integration into main.",
                 **self.review_fields}
 
@@ -263,6 +275,25 @@ class DeliveryTest(unittest.TestCase):
         self.assertNotIn("draft", self.github.events)
         self.assertLessEqual(self.developments, 1)
 
+    def test_qualification_failure_cannot_change_the_resolved_strategy(self):
+        self.change_strategy = True
+        result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("Qualification strategy changed", result["reason"])
+        self.assertNotIn("updated", self.github.events)
+
+    def test_base_advance_qualifies_synthetic_candidate_without_source_changes(self):
+        advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Separate base change")
+        self.github.advance_on_publish = advanced
+        result = self.delivery()
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(self.developments, 1)
+        self.assertEqual(self.github.candidate, self.reviews[0])
+        self.assertEqual(result["qualified_against"], advanced)
+        handoff = self.github.notes[-1]
+        self.assertIn(f"Qualified base SHA: {advanced}", handoff)
+        self.assertNotIn(f"Effective candidate: {self.reviews[0]}", handoff)
+
     def test_missing_environment_is_checked_in_the_validation_runner(self):
         self.change_contract(".coferlandia/development/validation.json",
                              lambda config: config["environment"].append("COSFAC_FIXTURE_REQUIREMENT"))
@@ -316,13 +347,14 @@ class GitHubAdapterTest(unittest.TestCase):
                      "head": {"repo": repo, "ref": self.adapter.branch, "sha": self.head},
                      "base": {"repo": repo, "ref": "main", "sha": self.base}}
         self.issue = {"html_url": ISSUE, "body": self.adapter.approved_body, "state": "open"}
-        self.run = {"head_sha": self.effective, "status": "completed", "conclusion": "success",
+        self.run = {"id": 3, "run_attempt": 2, "head_sha": self.effective, "status": "completed", "conclusion": "success",
                     "html_url": "https://github.com/example/product/actions/runs/3",
                     "pull_requests": [{"number": 15, "head": {"sha": self.head}, "base": {"sha": self.base}}]}
         self.mutations = []
         self.creation_fails = False
         self.close_fails = False
         self.link = True
+        self.failed_steps = True
         self.profile = {"identity": {"base_sensitive": True}, "github": {
             "submission": {"mode": "existing-pr-events"}, "merge_group": {"authoritative_when_present": False},
             "gates": [{"kind": "workflow", "workflow": "ci.yml", "id": "ci", "allowed_conclusions": ["success"]}],
@@ -347,6 +379,11 @@ class GitHubAdapterTest(unittest.TestCase):
         elif path.startswith("/actions/workflows/ci.yml/runs?"):
             assert f"head_sha={self.effective}" in path
             result = {"workflow_runs": [self.run]}
+        elif path == "/actions/runs/3/attempts/2/jobs?per_page=100":
+            assert flags == ["--paginate", "--slurp"]
+            steps = [{"number": 3, "name": "Run product tests", "conclusion": "failure"}] if self.failed_steps else []
+            result = [{"jobs": [{"run_id": 3, "run_attempt": 2, "head_sha": self.effective,
+                                 "name": "Test product", "conclusion": "failure", "steps": steps}]}]
         elif path == f"/git/commits/{self.effective}":
             result = {"parents": [{"sha": self.base}, {"sha": self.head}]}
         elif path == f"/git/commits/{self.merge}":
@@ -397,8 +434,12 @@ class GitHubAdapterTest(unittest.TestCase):
     def test_candidate_bound_qualification_and_red_gate(self):
         self.assertEqual(self.adapter.qualify(self.pr, self.profile, (self.head, self.base))[0], self.effective)
         self.run["conclusion"] = "failure"
-        with self.assertRaisesRegex(CandidateFailure, "/actions/runs/3"):
+        with self.assertRaisesRegex(CandidateFailure, "Run product tests"):
             self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
+        self.failed_steps = False
+        with self.assertRaisesRegex(DeliveryBlocked, "failed step") as failure:
+            self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
+        self.assertNotIsInstance(failure.exception, CandidateFailure)
         self.run["conclusion"] = "timed_out"
         with self.assertRaises(DeliveryBlocked) as failure:
             self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
@@ -410,10 +451,16 @@ class GitHubAdapterTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Timed out"):
                 self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
 
+    def test_pending_run_timeout_reports_gate_attempt_and_last_status(self):
+        self.run["status"] = "queued"
+        with patch("cosfac.runtime.time.monotonic", side_effect=[0, 1, 601]), patch("cosfac.runtime.time.sleep"):
+            with self.assertRaisesRegex(DeliveryBlocked, r"ci.*actions/runs/3.*attempt 2.*queued"):
+                self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
+
     def test_partial_publication_reports_the_verified_branch(self):
         self.creation_fails = True
         with self.assertRaises(DeliveryBlocked) as failure:
-            self.adapter.publish(Path.cwd(), self.adapter.branch, self.head, self.base, "Title")
+            self.adapter.publish(Path.cwd(), self.adapter.branch, self.head, "Title")
         self.assertEqual(failure.exception.published_branch, self.adapter.branch)
         self.assertEqual(failure.exception.published_candidate, self.head)
         self.assertEqual(self.mutations, ["push"])

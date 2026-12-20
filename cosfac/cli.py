@@ -102,7 +102,8 @@ def validate(work, config, key, candidate, runner, reused=()):
             if error.code in {126, 127} or error.code >= 128 or error.code < 0:
                 raise DeliveryBlocked(f"Validation {identity} could not run (exit {error.code})",
                                       "Restore the required validation tools or runtime before retrying.") from None
-            raise CandidateFailure(f"Validation {identity} failed on {candidate}: {shell}",
+            raise CandidateFailure(f"Validation {identity} failed on {candidate}: {shell} (exit {error.code}). "
+                                   "Reproduce the check and stop if the failure is environmental.",
                                    "Inspect the failed candidate check before retrying.",
                                    evidence=f"{identity} (exit {error.code})") from None
         if git(work, "status", "--porcelain") or git(work, "rev-parse", "HEAD") != candidate:
@@ -184,6 +185,36 @@ def develop(work, root, worker, context, result, validation, runner, round_numbe
     return assessment
 
 
+def qualification_base(work, github, source, observed, basis, assessment, validation, config):
+    if observed == basis:
+        return source
+    if not re.fullmatch(r"[0-9a-f]{40}", observed):
+        raise RuntimeError("Candidate or base changed and the authoritative base cannot be verified")
+    if assessment.get("base_sync") != "NOT_REQUIRED":
+        raise RuntimeError("DEVELOPMENT_RECONCILIATION_REQUIRED: repository source synchronization is required or unresolved")
+    if not git(work, "cat-file", "-t", observed, allow_failure=True):
+        github.fetch_base(work, observed)
+    policies = {PROFILE, DEVELOPMENT, "AGENTS.md", *validation["documentation"], *config["documentation"]}
+    policies.add(validation["github"]["submission"]["workflow"])
+    submission = config["github"]["submission"].get("workflow")
+    if submission:
+        policies.add(submission)
+    policies.update(gate["workflow"] for gate in config["github"]["gates"] if gate.get("workflow"))
+    if git(work, "diff", "--name-only", basis, observed, "--", *sorted(policies)):
+        raise RuntimeError("Requalification blocked: authoritative base changed the repository validation policy")
+    if not config["identity"]["base_sensitive"]:
+        return source
+    if assessment["strategy"] == "GITHUB_NATIVE":
+        # GitHub must supply its own effective candidate for a GitHub-native gate.
+        return source
+    try:
+        tree = git(work, "merge-tree", "--write-tree", observed, source)
+        return git(work, "commit-tree", tree, "-p", observed, "-p", source, "-m", "COSFAC local Qualification")
+    except ProcessFailed as error:
+        raise DeliveryBlocked("DEVELOPMENT_RECONCILIATION_REQUIRED: cannot construct the effective candidate",
+                              "Reconcile the candidate with the authoritative base before Qualification.") from error
+
+
 def qualify(work, root, github, context, result, assessment, validation, config, fingerprint, runner, round_number):
     url, number, base, integrate = (context[key] for key in ("url", "number", "base", "integrate"))
     candidate = result["candidate"]
@@ -201,6 +232,9 @@ def qualify(work, root, github, context, result, assessment, validation, config,
         raise RuntimeError("Closeout policy conflict: KEEP_OPEN requires current issue-body authority")
     if strategy not in {"LOCAL", "GITHUB_NATIVE"}:
         raise RuntimeError("Unable to resolve the repository's Qualification strategy")
+    if result.setdefault("qualification_strategy", strategy) != strategy:
+        raise DeliveryBlocked("Qualification strategy changed during correction",
+                              "Reconcile the correction with the Qualification strategy selected for this run.")
     if assessment.get("integration_target") != context["branch"]:
         raise RuntimeError("Repository policy does not confirm the proposed base as the delivery target")
     method = assessment.get("merge_method")
@@ -216,9 +250,12 @@ def qualify(work, root, github, context, result, assessment, validation, config,
     if pr:
         github.update(work, pr, (result["published_candidate"], base), candidate)
     else:
-        pr = github.publish(work, branch, candidate, base, context["title"])
+        pr = github.publish(work, branch, candidate, context["title"])
         result["pr"] = pr
-    expected = (candidate, base)
+    head, current_base = github.snapshot(pr)
+    if head != candidate:
+        raise RuntimeError("Candidate changed before Qualification")
+    expected = (candidate, current_base)
 
     def require_current():
         if github.snapshot(pr) != expected:
@@ -249,20 +286,37 @@ def qualify(work, root, github, context, result, assessment, validation, config,
         f"Next stage: Qualification{disposition}"
     ))
     result.update(stage=f"{strategy} Qualification", last_state="READY_FOR_CI")
-    effective = candidate
-    if strategy == "LOCAL":
-        check = root / f"qualify-{round_number}"
-        git(work, "worktree", "add", "--detach", str(check), candidate)
-        local = config["local"]
-        reused = reusable_checks(validation, local, assessment["equivalent_checks"])
-        qualification = list(validate(check, local, "qualification_commands", candidate, runner, reused).values())
+    for attempt in range(2):
+        head, current_base = github.snapshot(pr)
+        if head != candidate:
+            raise RuntimeError("Candidate changed before Qualification")
+        expected = (candidate, current_base)
+        effective = qualification_base(work, github, candidate, current_base, base, assessment, validation, config)
+        result["qualification_base"] = current_base
+        try:
+            if strategy == "LOCAL":
+                check = root / f"qualify-{round_number}-{attempt}"
+                git(work, "worktree", "add", "--detach", str(check), effective)
+                local = config["local"]
+                reused = reusable_checks(validation, local, assessment["equivalent_checks"]) if effective == candidate else ()
+                qualification = list(validate(check, local, "qualification_commands", effective, runner, reused).values())
+            else:
+                effective, qualification = github.qualify(pr, config, expected)
+        except RuntimeError:
+            refreshed = github.snapshot(pr)
+            if refreshed[0] != candidate or refreshed[1] == current_base:
+                raise
+        else:
+            if github.snapshot(pr) == expected:
+                break
     else:
-        effective, qualification = github.qualify(pr, config, expected)
+        raise RuntimeError("Candidate or base changed repeatedly during Qualification. Reconcile before retrying.")
     require_current()
     result["validations"] = qualification
+    result["qualified_against"] = current_base
     github.evidence(pr, (
         "<!-- coferlandia-ready-for-merge:v1 -->\nState: READY_FOR_MERGE\nSchema: 1\n"
-        f"Issue: {url}\nPR: {pr_number}\nCandidate SHA: {candidate}\nQualified base SHA: {base}\n"
+        f"Issue: {url}\nPR: {pr_number}\nCandidate SHA: {candidate}\nQualified base SHA: {current_base}\n"
         f"Effective candidate: {effective}\nQualification strategy: {strategy}\n"
         f"CI profile fingerprint: {fingerprint}\nQualification evidence: {json.dumps(qualification)}\n"
         f"Review Critical: 0\nReview Important: 0\nNext stage: Merge{disposition}"
@@ -271,6 +325,8 @@ def qualify(work, root, github, context, result, assessment, validation, config,
     result["last_state"] = "READY_FOR_MERGE"
     if integrate:
         result["stage"] = "Integration and issue closeout"
+        if current_base != base:
+            raise RuntimeError("Integration requires source synchronization with the qualified base")
         github.integrate(pr, expected, closeout, method)
     result["status"] = "COMPLETE" if integrate else "PR_READY"
 
@@ -328,11 +384,13 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             except CandidateFailure as error:
                 feedback = str(error)
                 if result["stage"].endswith(" Qualification"):
-                    if github.snapshot(result["pr"]) != (result["candidate"], base):
+                    if github.snapshot(result["pr"]) != (result["candidate"], result["qualification_base"]):
                         raise RuntimeError("Candidate or base changed while Qualification was running") from None
                     evidence = json.dumps(error.evidence).replace("<", "&lt;")
                     github.evidence(result["pr"], f"Qualification failed\nCandidate SHA: {result['candidate']}\n"
                                                   f"Evidence: {evidence}")
+                    if result["qualification_base"] != base:
+                        raise RuntimeError("DEVELOPMENT_RECONCILIATION_REQUIRED: correction needs the current base") from None
                 if round_number + 1 == MAX_ROUNDS:
                     raise DeliveryBlocked(f"Correction limit exhausted: {feedback}",
                                           "Review the last failed check or review before starting another run.") from None
