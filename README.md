@@ -196,16 +196,41 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.38.1 — 2026-12-15**
-
-| Changed skill | Version | Main change |
-|---|---:|---|
-| software-development | 4.20 | Defines platform-independent development, exact-byte artifact preservation and proportional host validation using native tooling. |
+**v2.39.0 — 2026-12-20**
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
 
 ## Install
+
+### COSFAC local CLI
+
+Install COSFAC from a persistent Coferlandia Skills checkout with Python 3.11+ and uv.
+The editable install lets it use that checkout's delivery contracts.
+
+```bash
+uv tool install --editable /path/to/coferlandia-skills
+cosfac --help
+cd /path/to/your-project
+cosfac https://github.com/OWNER/REPO/issues/123
+```
+
+Run from Git Bash with Git, authenticated `gh` and authenticated Codex CLI available.
+Use an existing, approved issue with executable acceptance criteria. The target must
+declare its Development Validation and Qualification contracts under `.coferlandia/`.
+Use `--integrate` only when starting an issue whose integration is authorized.
+
+COSFAC uses a disposable checkout and a fresh read-only Codex review. Progress goes to
+stderr. Stdout contains JSON with the state, issue, PR, exact candidate and validation
+evidence. Exit 0 means `PR_READY` or, with `--integrate`, verified `COMPLETE`. On
+`BLOCKED`, inspect the reason, issue comment and preserved checkout before retrying.
+Existing coordination markers require reconciliation. They coordinate a single operator
+and offer no distributed locking.
+
+V0 runs same-base local contracts or repository-required GitHub PR-event workflow gates.
+It stops when the base changes, Qualification requires a different mechanism, or the
+required evidence cannot be verified. Integration additionally requires an unambiguous
+repository-approved merge method and current issue-closeout authority.
 
 ### Claude Code
 

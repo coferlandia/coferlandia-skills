@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coferlandia-cosfac"
+version = "0.1.0"
+description = "Local delivery controller for one approved GitHub issue"
+requires-python = ">=3.11"
+
+[project.scripts]
+cosfac = "cosfac.cli:main"
+
+[tool.setuptools]
+packages = ["cosfac"]

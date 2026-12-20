@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v2.39.0 (2026-12-20)
+
+### Repository and protocol
+
+- Adds COSFAC V0, a locally installed Codex CLI controller for delivering one approved GitHub issue with independent review and repository Qualification. Integration is explicitly opt-in.
+
+### Migration or compatibility
+
+- Install COSFAC separately from a persistent Skills checkout with uv. The plugin remains a catalog of Agent Skills and Chat delivery controllers.
+
 ## v2.38.1 (2026-12-15)
 
 ### Skills
