@@ -32,10 +32,6 @@ class ProcessFailed(RuntimeError):
         self.code = code
 
 
-class SandboxUnavailable(DeliveryBlocked):
-    """A validation shell could not start, so no candidate check ran."""
-
-
 def progress(message):
     print(message, file=sys.stderr, flush=True)
 
@@ -404,17 +400,6 @@ class Codex:
                     sandbox = tomllib.load(stream).get("windows", {}).get("sandbox")
                 if sandbox in {"elevated", "unelevated"}:
                     self.windows_config = ["-c", f'windows.sandbox="{sandbox}"']
-
-    def validate(self, args, *, cwd, validation):
-        try:
-            command([self.executable, "sandbox", "-P", ":workspace", "-C", str(cwd),
-                     *self.windows_config, "-c", "sandbox_workspace_write.network_access=false",
-                     "--", *args], cwd=cwd, validation=validation)
-        except RuntimeError as error:
-            if "MXC launcher: backend_error:" in str(error):
-                raise SandboxUnavailable("Codex could not launch the Windows validation sandbox",
-                                         "Restore Codex's Windows validation sandbox before retrying.") from None
-            raise
 
     def __call__(self, role, work, context):
         files = [

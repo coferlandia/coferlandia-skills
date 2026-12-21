@@ -53,6 +53,22 @@ def configuration(work, file):
     return value
 
 
+def validation_shell(runner, directory):
+    bash = shutil.which("bash")
+    if not bash:
+        raise DeliveryBlocked("Bash is unavailable on PATH",
+                              "Start COSFAC from Git Bash or another environment with Bash available.")
+    try:
+        output = runner([bash, "-c", "printf COSFAC_BASH_OK"], cwd=directory, validation=True)
+    except ProcessFailed as error:
+        raise DeliveryBlocked(f"Could not start the local Bash validation runtime (exit {error.code})",
+                              "Restore the Git Bash runtime on PATH before retrying.") from None
+    if output != "COSFAC_BASH_OK":
+        raise DeliveryBlocked("The Bash validation probe returned an unexpected result",
+                              "Restore a working Git Bash runtime on PATH before retrying.")
+    return bash
+
+
 def contract_module(name):
     catalog = Path(__file__).resolve().parents[1]
     path = catalog / "skills/meta/coferlandia-ci-adapter/scripts/coferlandia_ci_adapter_cli" / f"{name}.py"
@@ -71,20 +87,18 @@ def validate(work, config, key, candidate, runner, reused=()):
     if not config[key]:
         raise RuntimeError(f"Repository declares no {key}")
     if config["required_services"]:
-        raise DeliveryBlocked(f"Cannot verify required services in the validation sandbox: {', '.join(config['required_services'])}",
+        raise DeliveryBlocked(f"Cannot verify required services in the local validation runtime: {', '.join(config['required_services'])}",
                               "Verify the repository's required services in its authorized validation runtime.")
-    bash = shutil.which("bash")
-    if not bash:
-        raise RuntimeError("Run COSFAC with Bash available on PATH")
+    bash = validation_shell(runner, directory)
     for name in config["environment"]:
         try:
             runner([bash, "-c", 'name=$1; [[ -n "${!name}" ]]', "cosfac", name], cwd=directory, validation=True)
         except ProcessFailed as error:
             if error.code == 1:
-                raise DeliveryBlocked(f"Missing required validation environment in the sandbox: {name}",
+                raise DeliveryBlocked(f"Missing required validation environment in the local runtime: {name}",
                                       "Restore the repository's declared environment in the validation runtime.") from None
-            raise DeliveryBlocked(f"Could not start the environment probe in the validation sandbox (exit {error.code})",
-                                  "Restore the validation sandbox and shell before retrying.") from None
+            raise DeliveryBlocked(f"Could not start the local validation environment probe (exit {error.code})",
+                                  "Restore the local validation runtime and shell before retrying.") from None
     completed = {}
     for check in config[key]:
         shell = check["command"]
@@ -358,7 +372,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         github = github or GitHub(repository, number, checkout)
         issue = github.inspect()
         worker = worker or Codex()
-        runner = getattr(worker, "validate", command)
+        runner = command
         base = issue["base"]
         result["base"] = base
         root = create_workspace(number, workspace_root)

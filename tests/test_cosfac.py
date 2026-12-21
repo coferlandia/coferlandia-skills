@@ -194,6 +194,28 @@ class DeliveryTest(unittest.TestCase):
                                               "State: READY_FOR_MERGE", "PR_READY"])
         self.assertEqual(self.github.state, "open")
 
+    def test_controller_owns_validation_not_worker(self):
+        def worker(role, cwd, context):
+            return self.worker(role, cwd, context)
+
+        def unexpected_validation(*args, **kwargs):
+            self.fail("Validation must not be delegated to Codex")
+
+        worker.validate = unexpected_validation
+
+        def add_qualification(config):
+            check = dict(config["local"]["qualification_commands"][0])
+            check["id"] = "qualification-only"
+            config["local"]["qualification_commands"].append(check)
+
+        self.change_contract(".coferlandia/ci/profile.json", add_qualification)
+        from cosfac.cli import deliver
+        result = deliver(ISSUE, False, self.repo, self.github, worker, self.root)
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertTrue(any("qualification-only" in item for item in result["validations"]))
+        self.assertNotIn("merge", self.github.events)
+        self.assertEqual((self.repo / "value").read_text(encoding="utf-8"), "user edit")
+
     def test_review_correction_gets_a_fresh_candidate(self):
         self.reject = 1
         result = self.delivery()
@@ -306,12 +328,14 @@ class DeliveryTest(unittest.TestCase):
                              lambda config: config["environment"].append("COSFAC_FIXTURE_REQUIREMENT"))
 
         def run_probe(args, **kwargs):
+            if args[2] == "printf COSFAC_BASH_OK":
+                return "COSFAC_BASH_OK"
             self.assertEqual(args[-1], "COSFAC_FIXTURE_REQUIREMENT")
             raise ProcessFailed("bash", 1, "probe")
 
         with patch("cosfac.cli.command", side_effect=run_probe):
             result = self.delivery()
-        self.assertIn("Missing required validation environment in the sandbox", result["reason"])
+        self.assertIn("Missing required validation environment in the local runtime", result["reason"])
         self.assertEqual(self.developments, 1)
         self.assertNotIn("draft", self.github.events)
 
@@ -335,6 +359,30 @@ class DeliveryTest(unittest.TestCase):
         result = self.delivery()
         self.assertEqual(result["status"], "BLOCKED")
         self.assertEqual(result["last_state"], "PR_READY")
+
+
+class ValidationShellTest(unittest.TestCase):
+    def test_shell_must_pass_the_local_runtime_probe(self):
+        from cosfac.cli import validation_shell
+
+        runner = unittest.mock.Mock(return_value="COSFAC_BASH_OK")
+        with patch("cosfac.cli.shutil.which", return_value="C:/Git/usr/bin/bash.exe"):
+            bash = validation_shell(runner, Path("/candidate"))
+
+        self.assertEqual(bash, "C:/Git/usr/bin/bash.exe")
+        runner.assert_called_once_with(
+            [bash, "-c", "printf COSFAC_BASH_OK"], cwd=Path("/candidate"), validation=True
+        )
+
+    def test_broken_shell_probe_blocks_without_fallback(self):
+        from cosfac.cli import validation_shell
+
+        runner = unittest.mock.Mock(side_effect=ProcessFailed("bash", 127, "not available"))
+        with patch("cosfac.cli.shutil.which", return_value="C:/Windows/System32/bash.exe"):
+            with self.assertRaisesRegex(DeliveryBlocked, "local Bash validation runtime"):
+                validation_shell(runner, Path("/candidate"))
+
+        runner.assert_called_once()
 
 
 class GitHubAdapterTest(unittest.TestCase):

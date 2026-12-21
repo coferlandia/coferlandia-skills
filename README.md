@@ -220,6 +220,12 @@ Use an existing, approved issue with executable acceptance criteria. The target 
 declare its Development Validation and Qualification contracts under `.coferlandia/`.
 Use `--integrate` only when starting an issue whose integration is authorized.
 
+COSFAC runs those repository-declared local validation commands directly as the current user.
+The disposable checkout protects the caller's working tree; it is not a security sandbox.
+Commands and candidate code can access the user's local files, persisted credentials and network.
+Use COSFAC only with repositories and code you control and trust. The Developer and Reviewer
+remain separate Codex sessions with `workspace-write` and `read-only` role sandboxes.
+
 COSFAC uses a disposable checkout and a fresh read-only Codex review. Progress goes to
 stderr. Stdout contains JSON with the state, issue, PR, exact candidate and validation
 evidence. Exit 0 means `PR_READY` or, with `--integrate`, verified `COMPLETE`. On
@@ -230,8 +236,9 @@ requires new Development validation, review and Qualification.
 Existing coordination markers require reconciliation. They coordinate a single operator
 and offer no distributed locking.
 
-V0 runs local contracts through the Codex sandbox or observes
-repository-required GitHub PR-event workflow gates with exact candidate evidence.
+V0 runs local contracts through the verified Bash runtime or observes repository-required
+GitHub PR-event workflow gates with exact candidate evidence. A missing or broken Bash runtime
+blocks validation; COSFAC does not switch to WSL or another shell.
 When the base advances during Qualification, V0 re-resolves the effective candidate if
 the repository allows it and its validation policy is unchanged. It stops on unresolved
 prerequisites, linkage or evidence. Integration also requires current source synchronization,
