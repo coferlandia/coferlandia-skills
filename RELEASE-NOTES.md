@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v2.39.1 (2026-12-20)
+
+### Repository and protocol
+
+- Runs Development and LOCAL Qualification commands directly under the local operator after a verified Bash probe, independent of Codex sandbox launch.
+
+### Migration or compatibility
+
+- Local validation commands run with the invoking user's file, credential, and network access; use COSFAC only with trusted repositories and code.
+
 ## v2.39.0 (2026-12-20)
 
 ### Repository and protocol
