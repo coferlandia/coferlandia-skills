@@ -62,6 +62,88 @@ def git(path, *args, **kwargs):
     return command(["git", *args], cwd=path, **kwargs)
 
 
+def resolve_integration_target(default_branch, development_base, issue_body, comments, authorized_login):
+    directive = re.compile(r"^\s*Integration target:\s*(.*?)\s*$", re.IGNORECASE)
+    valid_target = re.compile(r"[A-Za-z0-9._/-]+\Z")
+    declarations = []
+    sources = [issue_body, *(comment.get("body") or "" for comment in comments
+                             if comment.get("user", {}).get("login") == authorized_login)]
+    for source in sources:
+        for line in source.splitlines():
+            match = directive.fullmatch(line)
+            if match:
+                target = match.group(1)
+                if not valid_target.fullmatch(target):
+                    raise RuntimeError("Malformed integration target authority")
+                declarations.append(target)
+    targets = set(declarations)
+    if len(targets) > 1:
+        raise RuntimeError(f"Contradictory integration target authority: {', '.join(sorted(targets))}")
+    target = next(iter(targets), default_branch)
+    if not development_base:
+        raise RuntimeError("The caller checkout has no attached development base branch")
+    if development_base != target:
+        if not declarations:
+            raise RuntimeError(
+                "The caller development base differs from the default branch; explicit integration target authority is required"
+            )
+        raise RuntimeError(
+            f"Integration target authority ({target}) conflicts with caller development base ({development_base})"
+        )
+    return target
+
+
+def validate_marker_reconciliation(comments, login):
+    markers = [item for item in comments if "<!-- cosfac:v1 -->" in (item.get("body") or "")]
+    reconciliations = [item for item in comments
+                       if (item.get("body") or "").startswith("<!-- cosfac-reconciliation:v1 -->")]
+    required = {
+        "Last observed state": "IN_PROGRESS",
+        "Workspace reviewed": "NO_CANDIDATE_CHANGES",
+        "Remote branch verified absent": "YES",
+        "PR verified absent": "YES",
+        "Retry authorized": "YES",
+    }
+    for marker in markers:
+        body = marker.get("body") or ""
+        lines = set(body.splitlines())
+        statuses = [line for line in body.splitlines() if line.startswith("COSFAC: ")]
+        status_fields = [line for line in body.splitlines() if line.startswith("status:")]
+        issue_fields = [line for line in body.splitlines() if line.startswith("issue:")]
+        states = [line for line in body.splitlines() if line.startswith("last_state:")]
+        marker_issue = marker.get("html_url", "").split("#", 1)[0]
+        if (marker.get("user", {}).get("login") != login
+                or statuses != ["COSFAC: BLOCKED"]
+                or status_fields != ["status: BLOCKED"]
+                or issue_fields != [f"issue: {marker_issue}"]
+                or states != ["last_state: IN_PROGRESS"]
+                or any(re.match(r"^(?:candidate|pr|published_branch|published_candidate):\s*\S+", line)
+                       for line in lines)):
+            raise RuntimeError(f"Existing COSFAC marker requires reconciliation: {marker.get('html_url', '')}")
+        reference_line = f"Reconciles: {marker.get('html_url', '')}"
+        referencing = [item for item in reconciliations
+                       if item.get("user", {}).get("login") == login
+                       and item.get("id", 0) > marker.get("id", 0)
+                       and reference_line in (item.get("body") or "").splitlines()]
+        if len(referencing) != 1:
+            raise RuntimeError(f"Existing COSFAC marker requires reconciliation: {marker.get('html_url', '')}")
+        matching = []
+        for item in referencing:
+            reconciliation_lines = (item.get("body") or "").splitlines()
+            reference = [line for line in reconciliation_lines if line.startswith("Reconciles:")]
+            fields = {prefix: [line for line in reconciliation_lines if line.startswith(f"{prefix}:")]
+                      for prefix in required}
+            if (item.get("user", {}).get("login") == login
+                    and item.get("id", 0) > marker.get("id", 0)
+                    and reference == [reference_line]
+                    and all(values == [f"{prefix}: {value}"]
+                            for prefix, values in fields.items()
+                            for value in [required[prefix]])):
+                matching.append(item)
+        if len(matching) != 1:
+            raise RuntimeError(f"Existing COSFAC marker requires reconciliation: {marker.get('html_url', '')}")
+
+
 class GitHub:
     def __init__(self, repo, number, checkout):
         self.repo = repo
@@ -73,7 +155,9 @@ class GitHub:
         self.branch = None
         self.login = None
         self.approved_body = None
-        self.base_ref = None
+        self.default_branch = None
+        self.development_base = None
+        self.integration_target = None
         self.published = None
         self.qualified_runs = []
 
@@ -93,7 +177,7 @@ class GitHub:
         return issue
 
     def ref(self, branch):
-        return self.api(f"{self.endpoint}/git/ref/heads/{branch}")["object"]["sha"]
+        return self.api(f"{self.endpoint}/git/ref/heads/{quote(branch, safe='')}")["object"]["sha"]
 
     def fetch_base(self, work, sha):
         git(work, "fetch", "--no-tags", git(self.checkout, "remote", "get-url", "origin"), sha)
@@ -107,9 +191,7 @@ class GitHub:
         if issue["state"] != "open":
             raise RuntimeError(f"Issue is {issue['state']}: {self.url}")
         comments = self.pages(f"{self.issue}/comments")
-        for comment in comments:
-            if "<!-- cosfac:v1 -->" in comment["body"]:
-                raise RuntimeError(f"Existing COSFAC marker: {comment['html_url']}")
+        validate_marker_reconciliation(comments, self.login)
         for event in self.pages(f"{self.issue}/timeline"):
             source = event.get("source", {}).get("issue", {})
             if "pull_request" in source:
@@ -126,10 +208,17 @@ class GitHub:
         existing = git(self.checkout, "ls-remote", "origin", f"refs/heads/cosfac/issue-{self.number}")
         if existing:
             raise RuntimeError(f"Existing COSFAC branch: {existing}")
-        self.base_ref = repo["default_branch"]
+        self.default_branch = repo["default_branch"]
+        self.development_base = git(self.checkout, "branch", "--show-current")
+        self.integration_target = resolve_integration_target(
+            self.default_branch, self.development_base, issue.get("body") or "", comments, self.login
+        )
+        target_sha = self.ref(self.integration_target)
         self.approved_body = issue.get("body") or ""
-        return {"title": issue["title"], "body": self.approved_body, "branch": self.base_ref,
-                "base": self.ref(self.base_ref), "comments": [
+        return {"title": issue["title"], "body": self.approved_body,
+                "default_branch": self.default_branch, "development_base": self.development_base,
+                "integration_target": self.integration_target, "branch": self.integration_target,
+                "base": target_sha, "comments": [
                     {"author": item["user"]["login"], "body": item["body"], "url": item["html_url"]}
                     for item in comments
                 ]}
@@ -160,8 +249,15 @@ class GitHub:
 
     def require_issue(self, base=None):
         item = self.current_issue()
-        if ((base is not None and self.ref(self.base_ref) != base) or item["state"] != "open"
-                or (item.get("body") or "") != self.approved_body):
+        repo = self.repository()
+        comments = self.pages(f"{self.issue}/comments")
+        development_base = git(self.checkout, "branch", "--show-current")
+        target = resolve_integration_target(
+            repo["default_branch"], development_base, item.get("body") or "", comments, self.login
+        )
+        if (repo["default_branch"] != self.default_branch or development_base != self.development_base
+                or target != self.integration_target or (base is not None and self.ref(target) != base)
+                or item["state"] != "open" or (item.get("body") or "") != self.approved_body):
             raise RuntimeError("Issue or base changed before publication")
 
     def publish(self, work, branch, candidate, title):
@@ -174,7 +270,7 @@ class GitHub:
         git(work, "push", f"--force-with-lease={ref}:", "--", target, f"{candidate}:{ref}")
         try:
             pr = self.api(f"{self.endpoint}/pulls", "-f", f"title={title}", "-f", f"head={branch}",
-                          "-f", f"base={self.base_ref}", "-F", "draft=true", "-f", f"body=Refs #{self.number}")
+                          "-f", f"base={self.integration_target}", "-F", "draft=true", "-f", f"body=Refs #{self.number}")
         except (RuntimeError, OSError, KeyboardInterrupt) as error:
             failure = DeliveryBlocked(f"Branch {branch} pushed but Draft PR creation is unverified: {error}",
                                       "Check GitHub for the Draft PR on the published branch before retrying.")
@@ -199,7 +295,7 @@ class GitHub:
         if number != self.published:
             raise RuntimeError("PR is not owned by this execution")
         pull = self.api(f"{self.endpoint}/pulls/{number}")
-        if (pull["head"]["ref"] != self.branch or pull["base"]["ref"] != self.base_ref
+        if (pull["head"]["ref"] != self.branch or pull["base"]["ref"] != self.integration_target
                 or pull["head"]["repo"]["full_name"].lower() != self.repo.lower()
                 or pull["base"]["repo"]["full_name"].lower() != self.repo.lower()
                 or (pull.get("body") or "").strip() != f"Refs #{self.number}"):
@@ -210,7 +306,7 @@ class GitHub:
         pull = self.pull(pr)
         if pull["state"] != "open":
             raise RuntimeError(f"PR is no longer open: {pr}")
-        return pull["head"]["sha"], self.ref(self.base_ref)
+        return pull["head"]["sha"], self.ref(self.integration_target)
 
     def evidence(self, pr, body):
         self.api(f"{self.endpoint}/issues/{int(pr.rsplit('/', 1)[1])}/comments", "-f", f"body={body}")
@@ -330,9 +426,7 @@ class GitHub:
                               f"Check whether the repository submitted Qualification for {pr}.")
 
     def integrate(self, pr, expected, closeout, method):
-        issue = self.current_issue()
-        if issue["state"] != "open" or (issue.get("body") or "") != self.approved_body:
-            raise RuntimeError("Issue or closeout authority changed before integration")
+        self.require_issue(expected[1])
         self.require_link(pr)
         repo = self.repository()
         merge_permission = {
@@ -346,7 +440,7 @@ class GitHub:
             raise RuntimeError("Direct rebase verification is unavailable for a multi-commit correction")
         # GitHub's merge API can pin the head only. Strict up-to-date checks applied
         # to this actor reject a candidate if its base moves after our last read.
-        protected = quote(self.base_ref, safe="")
+        protected = quote(self.integration_target, safe="")
         settings = self.api(f"{self.endpoint}/branches/{protected}/protection")
         checks = settings.get("required_status_checks") or {}
         if not checks.get("strict") or not (settings.get("enforce_admins") or {}).get("enabled"):
@@ -370,7 +464,7 @@ class GitHub:
         if (verified["parents"][0]["sha"] != expected[1]
                 or verified["tree"]["sha"] != reviewed["tree"]["sha"]):
             raise RuntimeError(f"Merged tree or first parent differs from Qualification evidence: {pr}")
-        target = self.ref(self.base_ref)
+        target = self.ref(self.integration_target)
         if self.api(f"{self.endpoint}/compare/{commit}...{target}")["status"] not in {"identical", "ahead"}:
             raise RuntimeError(f"Cannot verify merge commit on target: {pr}")
         if closeout == "CLOSE" and self.current_issue()["state"] == "open":

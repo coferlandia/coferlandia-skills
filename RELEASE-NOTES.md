@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v2.39.2 (2026-12-20)
+
+### Repository and protocol
+
+- Resolves the approved integration target independently from the GitHub default branch and pins its exact SHA before workspace creation.
+- Rechecks integration authority before publication and integration, and blocks ambiguous target declarations.
+- Documents a non-destructive, evidence-bound reconciliation path for eligible pre-candidate BLOCKED markers.
+
 ## v2.39.1 (2026-12-20)
 
 ### Repository and protocol

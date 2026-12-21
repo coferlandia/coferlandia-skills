@@ -28,6 +28,9 @@ class GitHub:
         self.events = []
         self.candidate = None
         self.base = git(repo, "rev-parse", "HEAD")
+        self.default_branch = "main"
+        self.development_base = "main"
+        self.integration_target = "main"
         self.notes = []
         self.finish_error = False
         self.advance_on_publish = None
@@ -38,7 +41,9 @@ class GitHub:
         if self.previous:
             raise RuntimeError(self.previous)
         return {"title": "Correct the value", "body": "Approved: set value to 2. Keep open for phase two development.",
-                "comments": [], "branch": "main", "base": self.base}
+                "comments": [], "default_branch": self.default_branch,
+                "development_base": self.development_base, "integration_target": self.integration_target,
+                "branch": self.integration_target, "base": self.base}
 
     def start(self):
         self.events.append("IN_PROGRESS")
@@ -68,7 +73,7 @@ class GitHub:
         return self.candidate, self.base
 
     def ref(self, branch):
-        assert branch == "main"
+        assert branch == self.integration_target
         return self.base
 
     def require_link(self, pr):
@@ -147,6 +152,7 @@ class DeliveryTest(unittest.TestCase):
         self.feedback = []
         self.base_during_development = None
         self.review_bases = []
+        self.caller_branch = "main"
 
     def worker(self, role, cwd, context):
         if role == "development":
@@ -160,7 +166,7 @@ class DeliveryTest(unittest.TestCase):
                 self.github.base = self.base_during_development
             return {"status": "pass", "detail": "implemented"}
         self.review_bases.append(context["base"])
-        self.assertEqual(git(cwd, "rev-parse", "main"), context["base"])
+        self.assertEqual(git(cwd, "rev-parse", context["branch"]), context["base"])
         self.reviews.append(git(cwd, "rev-parse", "HEAD"))
         assert "implemented" not in str(context)
         if self.drift == "base":
@@ -177,7 +183,8 @@ class DeliveryTest(unittest.TestCase):
                 "closeout": self.closeout, "authority": "Keep open for phase two development.",
                 "strategy": "GITHUB_NATIVE" if self.change_strategy and len(self.reviews) == 1 else "LOCAL",
                 "merge_method": "squash", "integration_policy": "AGENTS.md",
-                "integration_target": "main", "integration_evidence": "Use direct squash integration into main.",
+                "integration_target": self.github.integration_target,
+                "integration_evidence": f"Use direct squash integration into {self.github.integration_target}.",
                 **self.review_fields}
 
     def change_contract(self, path, change):
@@ -194,17 +201,37 @@ class DeliveryTest(unittest.TestCase):
 
         result = deliver(ISSUE, integrate, self.repo, self.github, self.worker, self.root)
         self.assertEqual((self.repo / "value").read_text(encoding="utf-8"), "user edit")
-        self.assertEqual(git(self.repo, "branch", "--show-current"), "main")
+        self.assertEqual(git(self.repo, "branch", "--show-current"), self.caller_branch)
         return result
 
     def test_default_publishes_reviewed_candidate_without_merge(self):
         result = self.delivery()
         self.assertEqual(result["status"], "PR_READY")
+        self.assertEqual((result["default_branch"], result["development_base"], result["integration_target"]),
+                         ("main", "main", "main"))
         self.assertEqual(result["candidate"], self.reviews[0])
         self.assertIn("Minor: 2", self.github.notes[0])
         self.assertEqual(self.github.events, ["IN_PROGRESS", "draft", "Target: PR #15", "State: READY_FOR_CI",
                                               "State: READY_FOR_MERGE", "PR_READY"])
         self.assertEqual(self.github.state, "open")
+
+    def test_nondefault_integration_target_materializes_dev_instead_of_default_main(self):
+        git(self.repo, "branch", "dev")
+        git(self.repo, "checkout", "dev")
+        git(self.repo, "commit", "--allow-empty", "-m", "Dev integration base")
+        dev_sha = git(self.repo, "rev-parse", "HEAD")
+        self.github.base = dev_sha
+        self.github.development_base = "dev"
+        self.github.integration_target = "dev"
+        self.caller_branch = "dev"
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual((result["default_branch"], result["development_base"], result["integration_target"]),
+                         ("main", "dev", "dev"))
+        self.assertEqual(result["base"], dev_sha)
+        self.assertEqual(self.review_bases, [dev_sha])
 
     def test_controller_owns_validation_not_worker(self):
         def worker(role, cwd, context):
@@ -240,6 +267,7 @@ class DeliveryTest(unittest.TestCase):
         result = self.delivery()
         self.assertEqual(result["status"], "BLOCKED")
         self.assertIn("Validation check failed", result["reason"])
+        self.assertEqual(result["last_state"], "CANDIDATE_CREATED")
         self.assertEqual(self.reviews, [])
         self.assertNotIn("draft", self.github.events)
 
@@ -606,7 +634,10 @@ class GitHubAdapterTest(unittest.TestCase):
     def setUp(self):
         self.adapter = GitHubAdapter("example/product", 12, Path.cwd())
         self.endpoint = "repos/example/product"
-        self.adapter.base_ref = "main"
+        self.adapter.default_branch = "main"
+        self.adapter.development_base = "main"
+        self.adapter.integration_target = "main"
+        self.adapter.login = "diego"
         self.adapter.branch = "cosfac/issue-12"
         self.adapter.approved_body = "Approved work."
         self.adapter.published = 15
@@ -619,6 +650,8 @@ class GitHubAdapterTest(unittest.TestCase):
                      "head": {"repo": repo, "ref": self.adapter.branch, "sha": self.head},
                      "base": {"repo": repo, "ref": "main", "sha": self.base}}
         self.issue = {"html_url": ISSUE, "body": self.adapter.approved_body, "state": "open"}
+        self.comments = []
+        self.development_base = "main"
         self.run = {"id": 3, "run_attempt": 2, "head_sha": self.head, "status": "completed", "conclusion": "success",
                     "html_url": "https://github.com/example/product/actions/runs/3",
                     "pull_requests": [{"number": 15, "head": {"sha": self.head}, "base": {"sha": self.base}}]}
@@ -638,13 +671,15 @@ class GitHubAdapterTest(unittest.TestCase):
     def transport(self, args, **kwargs):
         if args[:4] == ["git", "remote", "get-url", "--push"]:
             return "https://github.com/example/product.git"
+        if args[:3] == ["git", "branch", "--show-current"]:
+            return self.development_base
         if args[:2] == ["git", "push"]:
             self.mutations.append("push")
             return ""
         assert args[:2] == ["gh", "api"], args
         endpoint, *flags = args[2:]
         path = endpoint.removeprefix(self.endpoint)
-        if path == "/git/ref/heads/main":
+        if path == f"/git/ref/heads/{self.adapter.integration_target}":
             result = {"object": {"sha": self.merge if self.pull["merged"] else self.base}}
         elif path == "/pulls/15":
             result = self.pull
@@ -669,6 +704,11 @@ class GitHubAdapterTest(unittest.TestCase):
                 self.mutations.append("close")
                 self.issue["state"] = "closed"
             result = self.issue
+        elif path == "/issues/12/comments":
+            assert flags == ["--paginate", "--slurp"]
+            result = [self.comments]
+        elif path == "/user":
+            result = {"login": "diego"}
         elif path == "/issues/12/timeline":
             result = [[{"event": "cross-referenced", "source": {"issue": {"html_url": self.pr}}}]] if self.link else [[]]
         elif path == "/pulls":
@@ -676,7 +716,7 @@ class GitHubAdapterTest(unittest.TestCase):
             if self.creation_fails:
                 raise RuntimeError("transport ended during create")
             result = {"number": 15, "html_url": self.pr}
-        elif path == "/branches/main/protection":
+        elif path == f"/branches/{self.adapter.integration_target}/protection":
             result = {"required_status_checks": {"strict": True}, "enforce_admins": {"enabled": True}}
         elif path == "/pulls/15/merge":
             assert "PUT" in flags and f"sha={self.head}" in flags
@@ -686,7 +726,8 @@ class GitHubAdapterTest(unittest.TestCase):
         elif path == f"/compare/{self.merge}...{self.merge}":
             result = {"status": "identical"}
         elif not path:
-            result = getattr(self, "repository_settings", {"allow_squash_merge": True})
+            result = {"default_branch": "main", "permissions": {"push": True},
+                      **getattr(self, "repository_settings", {"allow_squash_merge": True})}
         else:
             raise AssertionError(args)
         return json.dumps(result)
@@ -756,6 +797,30 @@ class GitHubAdapterTest(unittest.TestCase):
         self.assertEqual(self.mutations, ["merge", "close"])
         self.assertEqual(self.issue["state"], "closed")
 
+    def test_nondefault_authorized_target_is_rechecked_through_integration(self):
+        self.adapter.default_branch = "main"
+        self.adapter.development_base = self.development_base = "dev"
+        self.adapter.integration_target = "dev"
+        self.pull["base"]["ref"] = "dev"
+        self.comments = [{"user": {"login": "diego"}, "body": "Integration target: dev"}]
+
+        self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
+
+        self.assertEqual(self.mutations, ["merge", "close"])
+
+    def test_revoked_target_authority_blocks_integration(self):
+        self.adapter.default_branch = "main"
+        self.adapter.development_base = self.development_base = "dev"
+        self.adapter.integration_target = "dev"
+        self.pull["base"]["ref"] = "dev"
+        self.comments = [{"user": {"login": "diego"}, "body": "Integration target: dev"}]
+        self.comments.clear()
+
+        with self.assertRaisesRegex(RuntimeError, "caller development base differs"):
+            self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
+        self.assertEqual(self.mutations, [])
+        self.assertEqual(self.issue["state"], "open")
+
     def test_merge_method_uses_github_merge_commit_capability(self):
         self.repository_settings = {"allow_merge_commit": True}
         self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "merge")
@@ -767,3 +832,214 @@ class GitHubAdapterTest(unittest.TestCase):
             self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
         self.assertEqual(failure.exception.last_state, "MERGED")
         self.assertNotIn("private failure output", failure.exception.public_reason)
+
+
+class GitHubTargetResolutionTest(unittest.TestCase):
+    def inspect(self, caller_branch, comments=()):
+        adapter = GitHubAdapter("example/product", 12, Path.cwd())
+        sha = {"main": "a" * 40, "dev": "b" * 40}
+        issue = {"html_url": ISSUE, "state": "open", "body": "Approved work.", "title": "Change"}
+
+        def api(path, *args):
+            if path == "repos/example/product":
+                return {"permissions": {"push": True}, "default_branch": "main"}
+            if path == "user":
+                return {"login": "diego"}
+            if path == "repos/example/product/issues/12":
+                return issue
+            if path.endswith("/issues/12/comments") and args == ("--paginate", "--slurp"):
+                return [list(comments)]
+            if path.endswith("/issues/12/timeline"):
+                return [[]]
+            if path.endswith("/pulls?state=all&head=example:cosfac/issue-12"):
+                return []
+            if path.startswith("repos/example/product/git/ref/heads/"):
+                branch = path.rsplit("/", 1)[1]
+                return {"object": {"sha": sha[branch]}}
+            raise AssertionError((path, args))
+
+        def git(work, *args, **kwargs):
+            if args == ("branch", "--show-current"):
+                return caller_branch
+            if args[:1] == ("ls-remote",):
+                return ""
+            raise AssertionError(args)
+
+        with patch.object(adapter, "api", side_effect=api), patch("cosfac.runtime.git", side_effect=git):
+            return adapter.inspect()
+
+    def test_matching_default_and_integration_target_remains_supported(self):
+        issue = self.inspect("main")
+
+        self.assertEqual(issue["default_branch"], "main")
+        self.assertEqual(issue["development_base"], "main")
+        self.assertEqual(issue["branch"], "main")
+        self.assertEqual(issue["base"], "a" * 40)
+
+    def test_authorized_nondefault_target_uses_its_exact_sha(self):
+        approval = {"user": {"login": "diego"}, "body": "Approved.\nIntegration target: dev",
+                    "html_url": "https://github.com/example/product/issues/12#issuecomment-1"}
+        issue = self.inspect("dev", [approval])
+
+        self.assertEqual(issue["default_branch"], "main")
+        self.assertEqual(issue["development_base"], "dev")
+        self.assertEqual(issue["branch"], "dev")
+        self.assertEqual(issue["base"], "b" * 40)
+
+    def test_nondefault_caller_without_target_authority_fails_closed(self):
+        with self.assertRaisesRegex(RuntimeError, "integration target authority"):
+            self.inspect("dev")
+
+    def test_conflicting_integration_target_authority_fails_closed(self):
+        comments = [
+            {"user": {"login": "diego"}, "body": "Integration target: dev",
+             "html_url": "https://github.com/example/product/issues/12#issuecomment-1"},
+            {"user": {"login": "diego"}, "body": "Integration target: main",
+             "html_url": "https://github.com/example/product/issues/12#issuecomment-2"},
+        ]
+
+        with self.assertRaisesRegex(RuntimeError, "Contradictory integration target authority"):
+            self.inspect("dev", comments)
+
+    def test_unapproved_comment_cannot_authorize_a_nondefault_target(self):
+        comment = {"user": {"login": "reviewer"}, "body": "Integration target: dev",
+                   "html_url": "https://github.com/example/product/issues/12#issuecomment-3"}
+
+        with self.assertRaisesRegex(RuntimeError, "integration target authority"):
+            self.inspect("dev", [comment])
+
+    def test_malformed_target_directive_blocks_instead_of_falling_back(self):
+        for directive in ("Integration target:", "Integration target: dev or main",
+                          "Integration target: `dev`"):
+            with self.subTest(directive=directive):
+                approval = {"user": {"login": "diego"}, "body": directive,
+                            "html_url": "https://github.com/example/product/issues/12#issuecomment-4"}
+                with self.assertRaisesRegex(RuntimeError, "Malformed integration target authority"):
+                    self.inspect("main", [approval])
+
+
+class MarkerReconciliationTest(unittest.TestCase):
+    def setUp(self):
+        self.marker = {
+            "id": 100,
+            "html_url": "https://github.com/example/product/issues/12#issuecomment-100",
+            "user": {"login": "diego"},
+            "body": "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\nStarted: 2026-01-01T00:00:00Z\n"
+                    "\nstatus: BLOCKED\nissue: https://github.com/example/product/issues/12\n"
+                    "last_state: IN_PROGRESS\nreason: Review the preserved workspace.",
+        }
+        self.reconciliation = {
+            "id": 101,
+            "html_url": "https://github.com/example/product/issues/12#issuecomment-101",
+            "user": {"login": "diego"},
+            "body": "<!-- cosfac-reconciliation:v1 -->\n"
+                    f"Reconciles: {self.marker['html_url']}\n"
+                    "Last observed state: IN_PROGRESS\n"
+                    "Workspace reviewed: NO_CANDIDATE_CHANGES\n"
+                    "Remote branch verified absent: YES\nPR verified absent: YES\n"
+                    "Retry authorized: YES",
+        }
+
+    def test_unreconciled_blocked_marker_stops(self):
+        from cosfac.runtime import validate_marker_reconciliation
+
+        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
+            validate_marker_reconciliation([self.marker], "diego")
+
+    def test_explicit_owned_reconciliation_preserves_marker_and_allows_retry(self):
+        from cosfac.runtime import validate_marker_reconciliation
+
+        comments = [self.marker, self.reconciliation]
+        validate_marker_reconciliation(comments, "diego")
+        self.assertEqual(comments[0], self.marker)
+        self.assertIn("COSFAC: BLOCKED", comments[0]["body"])
+
+    def test_reconciliation_by_another_account_does_not_release_marker(self):
+        from cosfac.runtime import validate_marker_reconciliation
+
+        self.reconciliation["user"]["login"] = "other"
+        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
+            validate_marker_reconciliation([self.marker, self.reconciliation], "diego")
+
+    def test_reconciliation_without_workspace_evidence_does_not_release_marker(self):
+        from cosfac.runtime import validate_marker_reconciliation
+
+        self.reconciliation["body"] = self.reconciliation["body"].replace(
+            "Workspace reviewed: NO_CANDIDATE_CHANGES", "Workspace reviewed: UNKNOWN"
+        )
+        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
+            validate_marker_reconciliation([self.marker, self.reconciliation], "diego")
+
+    def test_contradictory_reconciliation_fields_do_not_release_marker(self):
+        from cosfac.runtime import validate_marker_reconciliation
+
+        self.reconciliation["body"] += "\nRetry authorized: NO"
+        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
+            validate_marker_reconciliation([self.marker, self.reconciliation], "diego")
+
+    def test_duplicate_reconciliation_reference_or_state_does_not_release_marker(self):
+        from cosfac.runtime import validate_marker_reconciliation
+
+        self.reconciliation["body"] += (
+            "\nReconciles: https://github.com/example/product/issues/12#issuecomment-999"
+            "\nLast observed state: PR_PUBLISHED"
+        )
+        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
+            validate_marker_reconciliation([self.marker, self.reconciliation], "diego")
+
+    def test_later_conflicting_reconciliation_does_not_release_marker(self):
+        from cosfac.runtime import validate_marker_reconciliation
+
+        later = {**self.reconciliation, "id": 102, "html_url": "https://example.invalid/102",
+                 "body": self.reconciliation["body"].replace("Retry authorized: YES", "Retry authorized: NO")}
+        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
+            validate_marker_reconciliation([self.marker, self.reconciliation, later], "diego")
+
+    def test_inconsistent_historical_marker_status_or_issue_does_not_release_marker(self):
+        from cosfac.runtime import validate_marker_reconciliation
+
+        for line, replacement in (("status: BLOCKED", "status: COMPLETE"),
+                                  ("issue: https://github.com/example/product/issues/12",
+                                   "issue: https://github.com/example/elsewhere/issues/99")):
+            with self.subTest(replacement=replacement):
+                marker = {**self.marker, "body": self.marker["body"].replace(line, replacement)}
+                reconciliation = {**self.reconciliation, "body": self.reconciliation["body"].replace(
+                    self.marker["html_url"], marker["html_url"]
+                )}
+                with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
+                    validate_marker_reconciliation([marker, reconciliation], "diego")
+
+    def test_active_or_published_marker_cannot_be_reconciled_as_pre_candidate(self):
+        from cosfac.runtime import validate_marker_reconciliation
+
+        active = {**self.marker, "body": self.marker["body"].replace("COSFAC: BLOCKED", "COSFAC: IN_PROGRESS")}
+        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
+            validate_marker_reconciliation([active, self.reconciliation], "diego")
+
+        published = {**self.marker, "body": self.marker["body"] + "\npr: https://github.com/example/product/pull/15"}
+        self.reconciliation["body"] = self.reconciliation["body"].replace(
+            self.marker["html_url"], published["html_url"]
+        )
+        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
+            validate_marker_reconciliation([published, self.reconciliation], "diego")
+
+    def test_new_active_marker_still_blocks_after_old_marker_reconciliation(self):
+        from cosfac.runtime import validate_marker_reconciliation
+
+        active = {
+            "id": 102,
+            "html_url": "https://github.com/example/product/issues/12#issuecomment-102",
+            "user": {"login": "diego"},
+            "body": "<!-- cosfac:v1 -->\nCOSFAC: IN_PROGRESS\nStarted: 2026-01-01T00:01:00Z",
+        }
+        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
+            validate_marker_reconciliation([self.marker, self.reconciliation, active], "diego")
+
+    def test_candidate_created_marker_is_not_eligible_for_pre_candidate_retry(self):
+        from cosfac.runtime import validate_marker_reconciliation
+
+        candidate = {**self.marker, "body": self.marker["body"].replace(
+            "last_state: IN_PROGRESS", "last_state: CANDIDATE_CREATED"
+        )}
+        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
+            validate_marker_reconciliation([candidate, self.reconciliation], "diego")

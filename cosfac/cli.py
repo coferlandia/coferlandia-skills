@@ -179,6 +179,7 @@ def develop(work, root, worker, github, context, result, validation, runner, rou
     git(work, "commit", "-m", f"Implement #{context['number']}")
     candidate = git(work, "rev-parse", "HEAD")
     result["candidate"] = candidate
+    result["last_state"] = "CANDIDATE_CREATED"
     result["validations"] = []
     observed_base = github.ref(context["branch"])
     prepare_base_ref(work, context["branch"], observed_base, github.fetch_base)
@@ -398,7 +399,9 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         worker = worker or Codex()
         runner = command
         base = issue["base"]
-        result["base"] = base
+        result.update(base=base, default_branch=issue["default_branch"],
+                      development_base=issue["development_base"],
+                      integration_target=issue["integration_target"])
         root = create_workspace(number, workspace_root)
         work = root / "work"
         progress(f"Preparing isolated checkout at {work}")

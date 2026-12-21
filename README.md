@@ -196,7 +196,7 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.39.1 — 2026-12-20**
+**v2.39.2 — 2026-12-20**
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
@@ -224,6 +224,13 @@ cosfac https://github.com/OWNER/REPO/issues/123
 Run from Git Bash with Git, authenticated `gh` and authenticated Codex CLI available.
 Use an existing, approved issue with executable acceptance criteria. The target must
 declare its Development Validation and Qualification contracts under `.coferlandia/`.
+The caller checkout's branch is the development base. When the repository's GitHub
+default branch is also the approved delivery target, no extra declaration is needed.
+For a different target, the issue body or an approval comment by the authenticated operator
+must contain one exact line, such as `Integration target: dev`; the caller checkout must be
+on that branch. COSFAC resolves that branch's exact remote SHA before creating the isolated
+workspace and rechecks the target authority before publication, updates and Integration.
+Malformed or conflicting declarations block.
 Use `--integrate` only when starting an issue whose integration is authorized.
 
 COSFAC uses a disposable checkout and a fresh read-only Codex review. Progress goes to
@@ -234,7 +241,28 @@ The run allows three total Development attempts, including corrections after
 Qualification failure. A published correction advances the same Draft PR and
 requires new Development validation, review and Qualification.
 Existing coordination markers require reconciliation. They coordinate a single operator
-and offer no distributed locking.
+and offer no distributed locking. Preserve the original BLOCKED comment. A pre-candidate
+retry is eligible only when its last observed state is `IN_PROGRESS`, the operator has
+reviewed the preserved workspace and confirmed that no candidate was created or change made, and
+the matching COSFAC branch and PR are absent. The same authenticated operator adds a
+new issue comment; never edit or delete the historical marker:
+
+```text
+<!-- cosfac-reconciliation:v1 -->
+Reconciles: <exact BLOCKED comment URL>
+Last observed state: IN_PROGRESS
+Workspace reviewed: NO_CANDIDATE_CHANGES
+Remote branch verified absent: YES
+PR verified absent: YES
+Retry authorized: YES
+```
+
+The next invocation accepts only a later reconciliation comment by that operator that
+references the exact BLOCKED marker. It rechecks the open issue and independently checks
+for linked work, a prior COSFAC PR and the remote branch before adding a fresh IN_PROGRESS
+marker. Active markers and runs that published a branch, candidate or PR cannot be retried
+through this pre-candidate procedure; reconcile those effects explicitly. This remains a
+cooperative single-operator check, not a distributed lock.
 
 V0 runs local contracts through the verified Bash runtime or observes repository-required
 GitHub PR-event workflow gates with exact candidate evidence. A missing or broken Bash runtime
