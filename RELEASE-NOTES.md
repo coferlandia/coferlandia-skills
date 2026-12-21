@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v2.39.4 (2026-12-21)
+
+### Repository and protocol
+
+- Binds Developer and Reviewer dispatch to exact workspace paths and SHA identities while treating the approved development branch as a logical base and preserving intentional detached HEAD.
+
 ## v2.39.3 (2026-12-21)
 
 ### Repository and protocol

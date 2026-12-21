@@ -164,10 +164,24 @@ def worker_result(worker, role, work, context):
     return data
 
 
+def workspace_identity(work, logical_branch, head_sha, logical_base_sha):
+    work = Path(work).resolve()
+    if (Path(git(work, "rev-parse", "--show-toplevel")).resolve() != work
+            or git(work, "rev-parse", "HEAD") != head_sha
+            or git(work, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD"):
+        raise RuntimeError("Assigned workspace does not match its exact detached HEAD identity")
+    if git(work, "rev-parse", f"refs/heads/{logical_branch}") != logical_base_sha:
+        raise RuntimeError("Logical development branch does not match its authorized base SHA")
+    return {"path": str(work), "checkout": "detached", "head_sha": head_sha,
+            "logical_branch": logical_branch, "logical_base_sha": logical_base_sha}
+
+
 def develop(work, root, worker, github, context, result, validation, runner, round_number, parent, feedback):
     base = context["base"]
     previous = git(work, "rev-parse", "HEAD")
-    development = worker_result(worker, "development", work, {**context, "feedback": feedback})
+    identity = workspace_identity(work, context["branch"], previous, base)
+    development = worker_result(worker, "development", work,
+                                {**context, "feedback": feedback, "workspace_identity": identity})
     if development["status"] != "pass":
         raise RuntimeError(development["detail"])
     if git(work, "rev-parse", "HEAD") != previous:
@@ -192,8 +206,10 @@ def develop(work, root, worker, github, context, result, validation, runner, rou
 
     review = root / f"review-{round_number}"
     git(work, "worktree", "add", "--detach", str(review), candidate)
+    identity = workspace_identity(review, context["branch"], candidate, observed_base)
     assessment = worker_result(worker, "review", review, {
         **context, "base": observed_base, "candidate": candidate, "validation": list(completed.values()),
+        "workspace_identity": identity,
     })
     if git(review, "status", "--porcelain") or git(review, "rev-parse", "HEAD") != candidate:
         raise RuntimeError("Reviewer modified the frozen candidate")

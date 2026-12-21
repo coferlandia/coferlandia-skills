@@ -155,7 +155,17 @@ class DeliveryTest(unittest.TestCase):
         self.caller_branch = "main"
 
     def worker(self, role, cwd, context):
+        identity = context.get("workspace_identity")
+        self.assertIsInstance(identity, dict)
+        self.assertEqual(identity["path"], str(cwd.resolve()))
+        self.assertEqual(identity["checkout"], "detached")
+        self.assertEqual(identity["logical_branch"], context["branch"])
+        self.assertEqual(identity["head_sha"], git(cwd, "rev-parse", "HEAD"))
+        self.assertEqual(git(cwd, "rev-parse", f"refs/heads/{identity['logical_branch']}"),
+                         identity["logical_base_sha"])
+        self.assertEqual(git(cwd, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
         if role == "development":
+            self.assertEqual(identity["logical_base_sha"], context["base"])
             self.developments += 1
             self.feedback.append(context["feedback"])
             if self.invalid:
@@ -166,7 +176,8 @@ class DeliveryTest(unittest.TestCase):
                 self.github.base = self.base_during_development
             return {"status": "pass", "detail": "implemented"}
         self.review_bases.append(context["base"])
-        self.assertEqual(git(cwd, "rev-parse", context["branch"]), context["base"])
+        self.assertEqual(identity["head_sha"], context["candidate"])
+        self.assertEqual(identity["logical_base_sha"], context["base"])
         self.reviews.append(git(cwd, "rev-parse", "HEAD"))
         assert "implemented" not in str(context)
         if self.drift == "base":
@@ -206,7 +217,7 @@ class DeliveryTest(unittest.TestCase):
 
     def test_default_publishes_reviewed_candidate_without_merge(self):
         result = self.delivery()
-        self.assertEqual(result["status"], "PR_READY")
+        self.assertEqual(result["status"], "PR_READY", result)
         self.assertEqual((result["default_branch"], result["development_base"], result["integration_target"]),
                          ("main", "main", "main"))
         self.assertEqual(result["candidate"], self.reviews[0])
@@ -614,6 +625,30 @@ class CodexRoleTest(unittest.TestCase):
 
             with patch("cosfac.runtime.command", side_effect=run):
                 worker("development", work, {"integrate": False})
+
+    def test_codex_roles_receive_detached_workspace_identity_rules(self):
+        from cosfac.runtime import Codex
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            with patch("cosfac.runtime.shutil.which", return_value="codex"):
+                worker = Codex()
+
+            def run(args, *, cwd, stdin):
+                self.assertIn("A verified detached HEAD is intentional", stdin)
+                self.assertIn("logical development branch", stdin)
+                self.assertIn('"workspace_identity"', stdin)
+                self.assertIn('"checkout": "detached"', stdin)
+                Path(args[args.index("--output-last-message") + 1]).write_text(
+                    json.dumps({"status": "pass", "detail": "identity verified"}), encoding="utf-8"
+                )
+
+            context = {"integrate": False, "workspace_identity": {
+                "path": str(work), "checkout": "detached", "head_sha": "a" * 40,
+                "logical_branch": "dev", "logical_base_sha": "a" * 40,
+            }}
+            with patch("cosfac.runtime.command", side_effect=run):
+                worker("development", work, context)
 
 
 class RuntimeCommandTest(unittest.TestCase):
