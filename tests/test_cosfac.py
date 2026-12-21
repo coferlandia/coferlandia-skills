@@ -1,11 +1,13 @@
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cosfac.runtime import CandidateFailure, DeliveryBlocked, GitHub as GitHubAdapter, ProcessFailed
+from cosfac.runtime import CandidateFailure, DeliveryBlocked, GitHub as GitHubAdapter, ProcessFailed, command
 
 
 ISSUE = "https://github.com/example/product/issues/12"
@@ -64,6 +66,10 @@ class GitHub:
 
     def snapshot(self, pr):
         return self.candidate, self.base
+
+    def ref(self, branch):
+        assert branch == "main"
+        return self.base
 
     def require_link(self, pr):
         assert pr.endswith("/15")
@@ -139,6 +145,8 @@ class DeliveryTest(unittest.TestCase):
         self.review_fields = {}
         self.change_strategy = False
         self.feedback = []
+        self.base_during_development = None
+        self.review_bases = []
 
     def worker(self, role, cwd, context):
         if role == "development":
@@ -148,7 +156,11 @@ class DeliveryTest(unittest.TestCase):
                 return {"status": "made-up"}
             (cwd / "value").write_text("0" if self.bad_value else "2", encoding="utf-8")
             (cwd / "round").write_text(str(self.developments), encoding="utf-8")
+            if self.base_during_development:
+                self.github.base = self.base_during_development
             return {"status": "pass", "detail": "implemented"}
+        self.review_bases.append(context["base"])
+        self.assertEqual(git(cwd, "rev-parse", "main"), context["base"])
         self.reviews.append(git(cwd, "rev-parse", "HEAD"))
         assert "implemented" not in str(context)
         if self.drift == "base":
@@ -305,6 +317,7 @@ class DeliveryTest(unittest.TestCase):
         self.assertNotIn("updated", self.github.events)
 
     def test_base_advance_qualifies_synthetic_candidate_without_source_changes(self):
+        base_at_freeze = self.github.base
         advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Separate base change")
         self.github.advance_on_publish = advanced
         result = self.delivery()
@@ -315,6 +328,53 @@ class DeliveryTest(unittest.TestCase):
         handoff = self.github.notes[-1]
         self.assertIn(f"Qualified base SHA: {advanced}", handoff)
         self.assertNotIn(f"Effective candidate: {self.reviews[0]}", handoff)
+        ready = next(note for note in self.github.notes if "coferlandia-ready-for-ci:v1" in note)
+        self.assertIn(f"Base SHA observed: {base_at_freeze}", ready)
+        self.assertIn(f"Base reviewed: main@{base_at_freeze}", self.github.notes[0])
+
+    def test_base_advance_at_publication_refreshes_main_for_local_qualification(self):
+        advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Base at publication")
+        self.github.advance_on_publish = advanced
+        from cosfac import cli
+        original_validate = cli.validate
+        qualification_refs = []
+
+        def verify_main_before_validation(work, config, key, candidate, runner, reused=()):
+            if key == "qualification_commands":
+                qualification_refs.append((git(work, "rev-parse", "main"),
+                                           git(work, "rev-parse", "HEAD^1")))
+            return original_validate(work, config, key, candidate, runner, reused)
+
+        with patch("cosfac.cli.validate", side_effect=verify_main_before_validation):
+            result = self.delivery()
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertTrue(qualification_refs)
+        self.assertEqual(qualification_refs, [(advanced, advanced)])
+
+    def test_base_policy_block_after_publication_reports_published_state(self):
+        advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Base at publication")
+        self.github.advance_on_publish = advanced
+        self.review_fields["base_sync"] = "REQUIRED"
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["last_state"], "PR_PUBLISHED")
+        self.assertEqual(result["published_candidate"], result["candidate"])
+
+    def test_candidate_freeze_observes_and_materializes_the_authoritative_base(self):
+        base_at_start = self.github.base
+        advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Base during development")
+        self.base_during_development = advanced
+        result = self.delivery()
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(result["base_observed"], advanced)
+        self.assertEqual(self.review_bases, [advanced])
+        ready = next(note for note in self.github.notes if "coferlandia-ready-for-ci:v1" in note)
+        self.assertIn(f"Base SHA studied: {base_at_start}", ready)
+        self.assertIn(f"Base SHA observed: {advanced}", ready)
+        self.assertIn(f"Base reviewed: main@{advanced}", self.github.notes[0])
 
     def test_base_rewrite_does_not_qualify_unreviewed_history(self):
         self.github.advance_on_publish = git(self.repo, "commit-tree", "HEAD^{tree}", "-m", "Rewritten history")
@@ -336,6 +396,23 @@ class DeliveryTest(unittest.TestCase):
         with patch("cosfac.cli.command", side_effect=run_probe):
             result = self.delivery()
         self.assertIn("Missing required validation environment in the local runtime", result["reason"])
+        self.assertEqual(self.developments, 1)
+        self.assertNotIn("draft", self.github.events)
+
+    def test_broken_shell_probe_blocks_before_correction_or_publication(self):
+        from cosfac.cli import deliver
+
+        def fail_probe(args, **kwargs):
+            if args[2] == "printf COSFAC_BASH_OK":
+                raise ProcessFailed("bash", 127, "runtime unavailable")
+            return ""
+
+        with patch("cosfac.cli.shutil.which", return_value=str(Path.cwd() / "broken-bash.exe")), \
+                patch("cosfac.cli.command", side_effect=fail_probe):
+            result = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("local Bash validation runtime", result["reason"])
         self.assertEqual(self.developments, 1)
         self.assertNotIn("draft", self.github.events)
 
@@ -366,10 +443,10 @@ class ValidationShellTest(unittest.TestCase):
         from cosfac.cli import validation_shell
 
         runner = unittest.mock.Mock(return_value="COSFAC_BASH_OK")
-        with patch("cosfac.cli.shutil.which", return_value="C:/Git/usr/bin/bash.exe"):
+        with patch("cosfac.cli.shutil.which", return_value=str(Path.cwd() / "bash")):
             bash = validation_shell(runner, Path("/candidate"))
 
-        self.assertEqual(bash, "C:/Git/usr/bin/bash.exe")
+        self.assertEqual(bash, str(Path.cwd() / "bash"))
         runner.assert_called_once_with(
             [bash, "-c", "printf COSFAC_BASH_OK"], cwd=Path("/candidate"), validation=True
         )
@@ -378,11 +455,151 @@ class ValidationShellTest(unittest.TestCase):
         from cosfac.cli import validation_shell
 
         runner = unittest.mock.Mock(side_effect=ProcessFailed("bash", 127, "not available"))
-        with patch("cosfac.cli.shutil.which", return_value="C:/Windows/System32/bash.exe"):
+        with patch("cosfac.cli.shutil.which", return_value=str(Path.cwd() / "broken-bash.exe")):
             with self.assertRaisesRegex(DeliveryBlocked, "local Bash validation runtime"):
                 validation_shell(runner, Path("/candidate"))
 
         runner.assert_called_once()
+
+    def test_missing_shell_blocks_before_probe(self):
+        from cosfac.cli import validation_shell
+
+        runner = unittest.mock.Mock()
+        with patch("cosfac.cli.shutil.which", return_value=None):
+            with self.assertRaisesRegex(DeliveryBlocked, "Bash is unavailable"):
+                validation_shell(runner, Path("/candidate"))
+
+        runner.assert_not_called()
+
+    def test_relative_shell_path_is_rejected_before_probe(self):
+        from cosfac.cli import validation_shell
+
+        runner = unittest.mock.Mock()
+        with patch("cosfac.cli.shutil.which", return_value="bash"):
+            with self.assertRaisesRegex(DeliveryBlocked, "absolute path"):
+                validation_shell(runner, Path("/candidate"))
+
+        runner.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows launcher path")
+    def test_windows_compatibility_launcher_is_rejected_even_if_probe_succeeds(self):
+        from cosfac.cli import validation_shell
+
+        runner = unittest.mock.Mock(return_value="COSFAC_BASH_OK")
+        with patch("cosfac.cli.shutil.which", return_value="C:/Windows/System32/bash.exe"):
+            with self.assertRaisesRegex(DeliveryBlocked, "Windows shell launcher"):
+                validation_shell(runner, Path("/candidate"))
+
+        runner.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows launcher path")
+    def test_normalized_windows_compatibility_launcher_is_rejected_before_probe(self):
+        from cosfac.cli import validation_shell
+
+        runner = unittest.mock.Mock(return_value="COSFAC_BASH_OK")
+        with patch("cosfac.cli.shutil.which", return_value="C:/Windows/Temp/../System32/bash.exe"):
+            with self.assertRaisesRegex(DeliveryBlocked, "Windows shell launcher"):
+                validation_shell(runner, Path("/candidate"))
+
+        runner.assert_not_called()
+
+
+class ValidationContractTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.work = Path(folder.name)
+        git(self.work, "init", "-b", "main")
+        git(self.work, "config", "user.name", "Fixture")
+        git(self.work, "config", "user.email", "fixture@example.invalid")
+        (self.work / "value").write_text("ok", encoding="utf-8")
+        git(self.work, "add", ".")
+        git(self.work, "commit", "-m", "base")
+
+    def test_validation_executes_in_the_contract_directory_with_validation_hygiene(self):
+        from cosfac.cli import validate
+
+        candidate = git(self.work, "rev-parse", "HEAD")
+        calls = []
+
+        def runner(args, *, cwd, validation):
+            calls.append((args, cwd, validation))
+            return "COSFAC_BASH_OK" if args[2] == "printf COSFAC_BASH_OK" else ""
+
+        config = {"working_directory": ".", "required_services": [], "environment": [],
+                  "commands": [{"id": "check", "command": "true"}]}
+        with patch("cosfac.cli.shutil.which", return_value=str(Path.cwd() / "bash")):
+            validate(self.work, config, "commands", candidate, runner)
+
+        self.assertEqual([item[1] for item in calls], [self.work.resolve(), self.work.resolve()])
+        self.assertTrue(all(item[2] for item in calls))
+        self.assertEqual(calls[0][0][2], "printf COSFAC_BASH_OK")
+        self.assertEqual(calls[1][0][2], "true")
+
+    def test_authoritative_default_branch_ref_is_materialized_at_the_observed_sha(self):
+        from cosfac.cli import prepare_base_ref
+
+        tree = git(self.work, "rev-parse", "HEAD^{tree}")
+        target = git(self.work, "commit-tree", tree, "-p", "HEAD", "-m", "advanced base")
+        prepare_base_ref(self.work, "main", target, lambda work, sha: None)
+        self.assertEqual(git(self.work, "rev-parse", "main"), target)
+
+
+class CodexRoleTest(unittest.TestCase):
+    def test_roles_keep_separate_codex_sandbox_capabilities(self):
+        from cosfac.runtime import Codex
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            with patch("cosfac.runtime.shutil.which", return_value="codex"):
+                worker = Codex()
+            observed = []
+
+            def run(args, *, cwd, stdin):
+                observed.append((args, stdin))
+                Path(args[args.index("--output-last-message") + 1]).write_text(
+                    json.dumps({"status": "pass", "detail": "reviewed"}), encoding="utf-8"
+                )
+
+            with patch("cosfac.runtime.command", side_effect=run):
+                for role in ("development", "review"):
+                    worker(role, work, {"integrate": False})
+
+        self.assertEqual(observed[0][0][observed[0][0].index("--sandbox") + 1], "workspace-write")
+        self.assertEqual(observed[1][0][observed[1][0].index("--sandbox") + 1], "read-only")
+        self.assertIn("Git/GitHub writes", observed[0][1])
+        self.assertIn("Git/GitHub writes", observed[1][1])
+
+    def test_developer_is_told_to_check_isolation_policy_before_commands(self):
+        from cosfac.runtime import Codex
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            with patch("cosfac.runtime.shutil.which", return_value="codex"):
+                worker = Codex()
+
+            def run(args, *, cwd, stdin):
+                self.assertIn("before running any focused tests", stdin.lower())
+                Path(args[args.index("--output-last-message") + 1]).write_text(
+                    json.dumps({"status": "pass", "detail": "policy checked"}), encoding="utf-8"
+                )
+
+            with patch("cosfac.runtime.command", side_effect=run):
+                worker("development", work, {"integrate": False})
+
+
+class RuntimeCommandTest(unittest.TestCase):
+    def test_validation_filters_fake_credentials_without_printing_them(self):
+        env_names = ("GH_TOKEN", "GITHUB_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY")
+        with patch.dict(os.environ, {name: "COSFAC_TEST_SENTINEL" for name in env_names}):
+            value = command([sys.executable, "-c", "import os; print(','.join('set' if n in os.environ else 'missing' for n in ('GH_TOKEN','GITHUB_TOKEN','OPENAI_API_KEY','CODEX_API_KEY')))"], validation=True)
+        self.assertEqual(value, ",".join("missing" for _ in env_names))
+
+    def test_command_timeout_is_reported_without_waiting(self):
+        with patch("cosfac.runtime.subprocess.run", side_effect=subprocess.TimeoutExpired("tool", 1800)) as run:
+            with self.assertRaisesRegex(RuntimeError, "exceeded the command deadline"):
+                command(["tool"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 1800)
 
 
 class GitHubAdapterTest(unittest.TestCase):
@@ -402,7 +619,7 @@ class GitHubAdapterTest(unittest.TestCase):
                      "head": {"repo": repo, "ref": self.adapter.branch, "sha": self.head},
                      "base": {"repo": repo, "ref": "main", "sha": self.base}}
         self.issue = {"html_url": ISSUE, "body": self.adapter.approved_body, "state": "open"}
-        self.run = {"id": 3, "run_attempt": 2, "head_sha": self.effective, "status": "completed", "conclusion": "success",
+        self.run = {"id": 3, "run_attempt": 2, "head_sha": self.head, "status": "completed", "conclusion": "success",
                     "html_url": "https://github.com/example/product/actions/runs/3",
                     "pull_requests": [{"number": 15, "head": {"sha": self.head}, "base": {"sha": self.base}}]}
         self.mutations = []
@@ -432,12 +649,12 @@ class GitHubAdapterTest(unittest.TestCase):
         elif path == "/pulls/15":
             result = self.pull
         elif path.startswith("/actions/workflows/ci.yml/runs?"):
-            assert f"head_sha={self.effective}" in path
+            assert f"head_sha={self.head}" in path
             result = {"workflow_runs": [self.run]}
         elif path == "/actions/runs/3/attempts/2/jobs?per_page=100":
             assert flags == ["--paginate", "--slurp"]
             steps = [{"number": 3, "name": "Run product tests", "conclusion": "failure"}] if self.failed_steps else []
-            result = [{"jobs": [{"run_id": 3, "head_sha": self.effective,
+            result = [{"jobs": [{"run_id": 3, "head_sha": self.head,
                                  "name": "Test product", "conclusion": "failure", "steps": steps}]}]
         elif path == f"/git/commits/{self.effective}":
             result = {"parents": [{"sha": self.base}, {"sha": self.head}]}
@@ -469,7 +686,7 @@ class GitHubAdapterTest(unittest.TestCase):
         elif path == f"/compare/{self.merge}...{self.merge}":
             result = {"status": "identical"}
         elif not path:
-            result = {"allow_squash_merge": True}
+            result = getattr(self, "repository_settings", {"allow_squash_merge": True})
         else:
             raise AssertionError(args)
         return json.dumps(result)
@@ -510,7 +727,7 @@ class GitHubAdapterTest(unittest.TestCase):
         self.assertEqual(self.mutations, [])
 
     def test_stale_run_is_ignored_and_absent_current_run_times_out(self):
-        self.run["head_sha"] = self.head
+        self.run["head_sha"] = "e" * 40
         with patch("cosfac.runtime.time.monotonic", side_effect=[0, 1, 601]), patch("cosfac.runtime.time.sleep"):
             with self.assertRaisesRegex(RuntimeError, "Timed out"):
                 self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
@@ -538,6 +755,11 @@ class GitHubAdapterTest(unittest.TestCase):
         self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
         self.assertEqual(self.mutations, ["merge", "close"])
         self.assertEqual(self.issue["state"], "closed")
+
+    def test_merge_method_uses_github_merge_commit_capability(self):
+        self.repository_settings = {"allow_merge_commit": True}
+        self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "merge")
+        self.assertEqual(self.mutations, ["merge", "close"])
 
     def test_failed_closeout_retains_verified_merge_state(self):
         self.close_fails = True

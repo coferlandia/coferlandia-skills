@@ -205,6 +205,12 @@ AGENTS.md        Entry point for agents
 
 ### COSFAC local CLI
 
+COSFAC runs repository-declared local validation commands directly as the current user.
+The disposable checkout protects the caller's working tree; it is not a security sandbox.
+Commands and candidate code can access local files, persisted credentials and network.
+Use COSFAC only with repositories and code you control and trust. The Developer and Reviewer
+remain separate Codex sessions with `workspace-write` and `read-only` role sandboxes.
+
 Install COSFAC from a persistent Coferlandia Skills checkout with Python 3.11+ and uv.
 The editable install lets it use that checkout's delivery contracts.
 
@@ -219,12 +225,6 @@ Run from Git Bash with Git, authenticated `gh` and authenticated Codex CLI avail
 Use an existing, approved issue with executable acceptance criteria. The target must
 declare its Development Validation and Qualification contracts under `.coferlandia/`.
 Use `--integrate` only when starting an issue whose integration is authorized.
-
-COSFAC runs those repository-declared local validation commands directly as the current user.
-The disposable checkout protects the caller's working tree; it is not a security sandbox.
-Commands and candidate code can access the user's local files, persisted credentials and network.
-Use COSFAC only with repositories and code you control and trust. The Developer and Reviewer
-remain separate Codex sessions with `workspace-write` and `read-only` role sandboxes.
 
 COSFAC uses a disposable checkout and a fresh read-only Codex review. Progress goes to
 stderr. Stdout contains JSON with the state, issue, PR, exact candidate and validation

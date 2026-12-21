@@ -256,11 +256,11 @@ class GitHub:
             evidence=identity,
         )
 
-    def workflow_run(self, gate, effective, number, expected):
+    def workflow_run(self, gate, number, expected):
         workflow = Path(gate["workflow"]).name
         response = self.api(f"{self.endpoint}/actions/workflows/{workflow}/runs"
-                            f"?event=pull_request&head_sha={effective}&per_page=100")
-        runs = [run for run in response["workflow_runs"] if run["head_sha"] == effective and any(
+                            f"?event=pull_request&head_sha={expected[0]}&per_page=100")
+        runs = [run for run in response["workflow_runs"] if run["head_sha"] == expected[0] and any(
             ref["number"] == number and ref["head"]["sha"] == expected[0]
             and ref["base"]["sha"] == expected[1] for ref in run["pull_requests"]
         )]
@@ -272,7 +272,7 @@ class GitHub:
             raise RuntimeError(f"Candidate or base changed after GitHub Qualification: {pr}")
         number = int(pr.rsplit("/", 1)[1])
         for gate, run_id, attempt in self.qualified_runs:
-            run = self.workflow_run(gate, effective, number, expected)
+            run = self.workflow_run(gate, number, expected)
             if (not run or (run["id"], run["run_attempt"]) != (run_id, attempt)
                     or run["status"] != "completed" or run["conclusion"] not in gate["allowed_conclusions"]):
                 raise RuntimeError(f"GitHub Qualification evidence was superseded: {pr} / {gate['id']}")
@@ -300,7 +300,7 @@ class GitHub:
             evidence = []
             observed = []
             for gate in gates:
-                run = self.workflow_run(gate, effective, number, expected)
+                run = self.workflow_run(gate, number, expected)
                 if not run:
                     break
                 if run["status"] != "completed":
@@ -335,7 +335,12 @@ class GitHub:
             raise RuntimeError("Issue or closeout authority changed before integration")
         self.require_link(pr)
         repo = self.repository()
-        if not repo.get(f"allow_{method}_merge"):
+        merge_permission = {
+            "merge": "allow_merge_commit",
+            "squash": "allow_squash_merge",
+            "rebase": "allow_rebase_merge",
+        }.get(method)
+        if not merge_permission or not repo.get(merge_permission):
             raise RuntimeError("The repository-approved merge method is disabled in GitHub")
         if method == "rebase" and self.api(f"{self.endpoint}/git/commits/{expected[0]}")["parents"][0]["sha"] != expected[1]:
             raise RuntimeError("Direct rebase verification is unavailable for a multi-commit correction")
@@ -422,7 +427,13 @@ class Codex:
                 "Act only as the controller-supervised Coding Agent or Fix Agent. Apply Superpowers TDD "
                 "using the installed skills. Stop as blocked if the issue is not an approved executable contract "
                 "or the comments show existing work or material ambiguity. Implement only the approved scope. "
-                "Apply repository instructions and run focused tests. The controller owns the terminal "
+                "Before running any focused tests or repository commands, inspect the repository instructions "
+                "for an explicit requirement that validation run isolated from the invoking user's files, "
+                "credentials, or network. If that requirement exists or the policy is materially ambiguous, "
+                "return blocked before running commands. If no conflicting policy exists, report that check "
+                "in the handoff and proceed with focused tests. Local controller validation runs repository-"
+                "declared commands as the invoking user. Apply repository instructions and run focused tests. "
+                "The controller owns the terminal "
                 "validation, commit, review, publisher and later stages. Do not invoke those stages."
             )
         else:

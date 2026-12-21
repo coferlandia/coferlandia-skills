@@ -53,11 +53,30 @@ def configuration(work, file):
     return value
 
 
+def prepare_base_ref(work, branch, base, fetch_base):
+    if not git(work, "cat-file", "-t", base, allow_failure=True):
+        fetch_base(work, base)
+    git(work, "update-ref", f"refs/heads/{branch}", base)
+
+
 def validation_shell(runner, directory):
     bash = shutil.which("bash")
     if not bash:
         raise DeliveryBlocked("Bash is unavailable on PATH",
                               "Start COSFAC from Git Bash or another environment with Bash available.")
+    path = Path(bash)
+    if not path.is_absolute():
+        raise DeliveryBlocked("Bash did not resolve to an absolute path",
+                              "Restore an absolute Git Bash executable on PATH before retrying.")
+    path = Path(os.path.abspath(path))
+    if os.name == "nt":
+        windows_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        local_root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        launchers = (windows_root / "System32", local_root / "Microsoft" / "WindowsApps")
+        paths = (path, Path(os.path.realpath(bash)))
+        if any(candidate.is_relative_to(root.resolve()) for candidate in paths for root in launchers):
+            raise DeliveryBlocked("Bash resolved to a Windows shell launcher",
+                                  "Run COSFAC from Git Bash; WSL and Windows app aliases are not supported.")
     try:
         output = runner([bash, "-c", "printf COSFAC_BASH_OK"], cwd=directory, validation=True)
     except ProcessFailed as error:
@@ -145,7 +164,7 @@ def worker_result(worker, role, work, context):
     return data
 
 
-def develop(work, root, worker, context, result, validation, runner, round_number, parent, feedback):
+def develop(work, root, worker, github, context, result, validation, runner, round_number, parent, feedback):
     base = context["base"]
     previous = git(work, "rev-parse", "HEAD")
     development = worker_result(worker, "development", work, {**context, "feedback": feedback})
@@ -161,6 +180,9 @@ def develop(work, root, worker, context, result, validation, runner, round_numbe
     candidate = git(work, "rev-parse", "HEAD")
     result["candidate"] = candidate
     result["validations"] = []
+    observed_base = github.ref(context["branch"])
+    prepare_base_ref(work, context["branch"], observed_base, github.fetch_base)
+    result["base_observed"] = observed_base
     if git(work, "diff", "--name-only", base, candidate, "--", PROFILE, DEVELOPMENT):
         raise RuntimeError("Candidate changed the validation contracts. Reconcile with repository authority.")
     check = root / f"validate-{round_number}"
@@ -170,7 +192,7 @@ def develop(work, root, worker, context, result, validation, runner, round_numbe
     review = root / f"review-{round_number}"
     git(work, "worktree", "add", "--detach", str(review), candidate)
     assessment = worker_result(worker, "review", review, {
-        **context, "candidate": candidate, "validation": list(completed.values()),
+        **context, "base": observed_base, "candidate": candidate, "validation": list(completed.values()),
     })
     if git(review, "status", "--porcelain") or git(review, "rev-parse", "HEAD") != candidate:
         raise RuntimeError("Reviewer modified the frozen candidate")
@@ -285,13 +307,14 @@ def qualify(work, root, github, context, result, assessment, validation, config,
     if head != candidate:
         raise RuntimeError("Candidate changed before Qualification")
     expected = (candidate, current_base)
+    result.update(published_branch=branch, published_candidate=candidate, last_state="PR_PUBLISHED")
+    qualification_base(work, github, candidate, current_base, base, assessment, validation, config)
 
     def require_current():
         if github.snapshot(pr) != expected:
             raise RuntimeError("Candidate or base changed. Reconcile and requalify the observed PR before integration.")
 
     require_current()
-    result.update(published_branch=branch, published_candidate=candidate, last_state="PR_PUBLISHED")
     github.require_link(pr)
     pr_number = pr.rsplit("/", 1)[1]
     disposition = f"\nWork-item closeout: {closeout}"
@@ -300,7 +323,7 @@ def qualify(work, root, github, context, result, assessment, validation, config,
     findings = "\n".join(f"> {line.replace('<', '&lt;')}" for line in assessment["detail"].splitlines())
     github.evidence(pr, (
         f"<!-- independent-review:v1 -->\nTarget: PR #{pr_number}\nHead reviewed: {candidate}\n"
-        f"Base reviewed: {context['branch']}@{base}\nCritical: {assessment['critical']}\n"
+        f"Base reviewed: {context['branch']}@{result['base_observed']}\nCritical: {assessment['critical']}\n"
         f"Important: {assessment['important']}\nMinor: {assessment['minor']}\n"
         f"Completeness: {assessment['completeness']}\nReady: YES\n\n"
         f"Findings:\n{findings}"
@@ -308,7 +331,7 @@ def qualify(work, root, github, context, result, assessment, validation, config,
     github.evidence(pr, (
         "<!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI\nSchema: 1\n"
         f"Issue: {url}\nPR: {pr_number}\nBranch: {branch}\nCandidate SHA: {candidate}\nBase ref: {context['branch']}\n"
-        f"Base SHA studied: {base}\nBase SHA observed: {base}\nImplementation: COMPLETE\n"
+        f"Base SHA studied: {base}\nBase SHA observed: {result['base_observed']}\nImplementation: COMPLETE\n"
         f"Development validation: {json.dumps(result['validations'])}\n"
         f"Development evidence: fresh read-only Codex review, candidate:{candidate}\n"
         f"Review Critical: 0\nReview Important: 0\nEnvironment change: {environment}\nEnvironment evidence: NONE\n"
@@ -320,6 +343,7 @@ def qualify(work, root, github, context, result, assessment, validation, config,
         if head != candidate:
             raise RuntimeError("Candidate changed before Qualification")
         expected = (candidate, current_base)
+        prepare_base_ref(work, context["branch"], current_base, github.fetch_base)
         effective = qualification_base(work, github, candidate, current_base, base, assessment, validation, config)
         result["qualification_base"] = current_base
         try:
@@ -382,6 +406,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         if not git(work, "cat-file", "-t", base, allow_failure=True):
             git(work, "fetch", "--no-tags", git(checkout, "remote", "get-url", "origin"), base)
         git(work, "checkout", "--detach", base)
+        prepare_base_ref(work, issue["branch"], base, github.fetch_base)
         for key in ("user.name", "user.email"):
             value = git(checkout, "config", "--get", key, allow_failure=True)
             if value:
@@ -407,7 +432,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             result["stage"] = "Development and independent review"
             try:
                 parent = result.get("published_candidate", base)
-                assessment = develop(work, root, worker, context, result, validation, runner,
+                assessment = develop(work, root, worker, github, context, result, validation, runner,
                                      round_number, parent, feedback)
                 qualify(work, root, github, context, result, assessment, validation, config,
                         fingerprint, runner, round_number)

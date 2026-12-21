@@ -7,6 +7,8 @@
 ### Repository and protocol
 
 - Runs Development and LOCAL Qualification commands directly under the local operator after a verified Bash probe, independent of Codex sandbox launch.
+- Binds GitHub PR-event Qualification to the source head, pull request, and exact base, and maps Integration methods to GitHub repository capability fields.
+- Refreshes the authorized target branch ref at candidate freeze so repository checks compare against the observed base.
 
 ### Migration or compatibility
 
