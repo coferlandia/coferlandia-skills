@@ -196,7 +196,7 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.39.2 — 2026-12-20**
+**v2.39.3 — 2026-12-21**
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
@@ -232,6 +232,11 @@ on that branch. COSFAC resolves that branch's exact remote SHA before creating t
 workspace and rechecks the target authority before publication, updates and Integration.
 Malformed or conflicting declarations block.
 Use `--integrate` only when starting an issue whose integration is authorized.
+
+Preflight treats a GitHub cross-reference to a PR as a candidate relation and verifies
+the PR's canonical issue reference (`Refs #N`, `Closes #N`, `Fixes #N`, or `Resolves #N`)
+before blocking. A PR URL mentioned by the issue is not enough. Explicit GitHub connections
+and references remain blocking; a cross-referenced PR that cannot be verified also blocks.
 
 COSFAC uses a disposable checkout and a fresh read-only Codex review. Progress goes to
 stderr. Stdout contains JSON with the state, issue, PR, exact candidate and validation

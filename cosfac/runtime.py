@@ -93,6 +93,15 @@ def resolve_integration_target(default_branch, development_base, issue_body, com
     return target
 
 
+def pull_references_issue(repo, number, body):
+    owner, name = repo.split("/", 1)
+    reference = rf"(?:https://github\.com/{re.escape(owner)}/{re.escape(name)}/issues/|{re.escape(owner)}/{re.escape(name)}#)?#?{number}\b"
+    canonical = re.compile(
+        rf"(?im)^\s*(?:refs?|close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s+{reference}"
+    )
+    return bool(canonical.search(body or ""))
+
+
 def validate_marker_reconciliation(comments, login):
     markers = [item for item in comments if "<!-- cosfac:v1 -->" in (item.get("body") or "")]
     reconciliations = [item for item in comments
@@ -194,14 +203,27 @@ class GitHub:
         validate_marker_reconciliation(comments, self.login)
         for event in self.pages(f"{self.issue}/timeline"):
             source = event.get("source", {}).get("issue", {})
+            source_url = source.get("html_url", "")
+            is_pull_reference = "pull_request" in source or "/pull/" in source_url.lower()
+            if event.get("event") == "cross-referenced" and is_pull_reference:
+                match = re.fullmatch(rf"https://github\.com/{re.escape(self.repo)}/pull/([1-9][0-9]*)",
+                                     source_url, re.IGNORECASE)
+                if not match:
+                    raise RuntimeError(f"Cannot verify cross-referenced PR for issue: {self.url}")
+                try:
+                    pull = self.api(f"{self.endpoint}/pulls/{match.group(1)}")
+                except (RuntimeError, OSError, ValueError, KeyError, TypeError) as error:
+                    raise RuntimeError(f"Cannot verify cross-referenced PR for issue: {self.url}") from error
+                if (pull.get("html_url", "").lower() != source_url.lower()
+                        or pull.get("number") != int(match.group(1))):
+                    raise RuntimeError(f"Cannot verify cross-referenced PR for issue: {self.url}")
+                if pull_references_issue(self.repo, self.number, pull.get("body")):
+                    raise RuntimeError(f"Existing linked PR: {source_url}")
+                continue
             if "pull_request" in source:
-                raise RuntimeError(f"Existing linked PR: {source['html_url']}")
+                raise RuntimeError(f"Cannot verify linked PR relation for issue: {self.url}")
             if event.get("event") in {"connected", "referenced"}:
                 raise RuntimeError(f"Existing linked work needs reconciliation: {self.url}")
-        for item in [issue, *comments]:
-            link = re.search(r"https://github\.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*", item.get("body") or "")
-            if link:
-                raise RuntimeError(f"Existing PR reference: {link[0]}")
         prs = self.api(f"{self.endpoint}/pulls?state=all&head={self.repo.split('/')[0]}:cosfac/issue-{self.number}")
         if prs:
             raise RuntimeError(f"Existing COSFAC PR: {prs[0]['html_url']}")

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v2.39.3 (2026-12-21)
+
+### Repository and protocol
+
+- Resolves timeline PR cross-references against the PR's canonical issue references before classifying existing implementation.
+- Keeps explicit GitHub connections and unverifiable relations fail-closed while allowing references to unrelated issues.
+
 ## v2.39.2 (2026-12-20)
 
 ### Repository and protocol

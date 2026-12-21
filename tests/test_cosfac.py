@@ -835,25 +835,30 @@ class GitHubAdapterTest(unittest.TestCase):
 
 
 class GitHubTargetResolutionTest(unittest.TestCase):
-    def inspect(self, caller_branch, comments=()):
-        adapter = GitHubAdapter("example/product", 12, Path.cwd())
+    def inspect(self, caller_branch, comments=(), timeline=(), pulls=None, issue_body="Approved work.",
+                repo="example/product", number=12):
+        adapter = GitHubAdapter(repo, number, Path.cwd())
         sha = {"main": "a" * 40, "dev": "b" * 40}
-        issue = {"html_url": ISSUE, "state": "open", "body": "Approved work.", "title": "Change"}
+        issue_url = f"https://github.com/{repo}/issues/{number}"
+        issue = {"html_url": issue_url, "state": "open", "body": issue_body, "title": "Change"}
+        pulls = pulls or {}
 
         def api(path, *args):
-            if path == "repos/example/product":
+            if path == f"repos/{repo}":
                 return {"permissions": {"push": True}, "default_branch": "main"}
             if path == "user":
                 return {"login": "diego"}
-            if path == "repos/example/product/issues/12":
+            if path == f"repos/{repo}/issues/{number}":
                 return issue
-            if path.endswith("/issues/12/comments") and args == ("--paginate", "--slurp"):
+            if path.endswith(f"/issues/{number}/comments") and args == ("--paginate", "--slurp"):
                 return [list(comments)]
-            if path.endswith("/issues/12/timeline"):
-                return [[]]
-            if path.endswith("/pulls?state=all&head=example:cosfac/issue-12"):
+            if path.endswith(f"/issues/{number}/timeline"):
+                return [list(timeline)]
+            if path.startswith(f"repos/{repo}/pulls/"):
+                return pulls[int(path.rsplit("/", 1)[1])]
+            if path.endswith(f"/pulls?state=all&head={repo.split('/')[0]}:cosfac/issue-{number}"):
                 return []
-            if path.startswith("repos/example/product/git/ref/heads/"):
+            if path.startswith(f"repos/{repo}/git/ref/heads/"):
                 branch = path.rsplit("/", 1)[1]
                 return {"object": {"sha": sha[branch]}}
             raise AssertionError((path, args))
@@ -907,6 +912,68 @@ class GitHubTargetResolutionTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "integration target authority"):
             self.inspect("dev", [comment])
+
+    def test_skills_226_reference_to_unrelated_pr_225_is_not_existing_implementation(self):
+        url = "https://github.com/coferlandia/coferlandia-skills/pull/225"
+        linked_pr = {"number": 225, "html_url": url,
+                     "body": "Refs #224\n\nIntermediate Development checkpoint."}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/coferlandia/coferlandia-skills/pulls/225"}
+        }}}
+
+        issue = self.inspect("main", timeline=[cross_reference], pulls={225: linked_pr},
+                             issue_body=f"Approved work. Related: {url}",
+                             repo="coferlandia/coferlandia-skills", number=226)
+
+        self.assertEqual(issue["branch"], "main")
+
+    def test_secretaria_2955_reference_to_pr_2954_for_2919_is_not_existing_implementation(self):
+        url = "https://github.com/coferlandia/secretarIA/pull/2954"
+        linked_pr = {"number": 2954, "html_url": url,
+                     "body": "Frente B de #2919: mejorar onboarding móvil.\n\nRefs #2919"}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/coferlandia/secretarIA/pulls/2954"}
+        }}}
+
+        issue = self.inspect("main", timeline=[cross_reference], pulls={2954: linked_pr},
+                             repo="coferlandia/secretarIA", number=2955)
+
+        self.assertEqual(issue["branch"], "main")
+
+    def test_pr_with_canonical_reference_to_current_issue_blocks(self):
+        url = "https://github.com/example/product/pull/15"
+        linked_pr = {"number": 15, "html_url": url, "body": "Refs #12"}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}
+        }}}
+
+        with self.assertRaisesRegex(RuntimeError, "Existing linked PR"):
+            self.inspect("main", timeline=[cross_reference], pulls={15: linked_pr})
+
+    def test_plain_text_issue_mention_in_pr_body_is_not_implementation_link(self):
+        url = "https://github.com/example/product/pull/15"
+        linked_pr = {"number": 15, "html_url": url, "body": "This PR discusses prior work in #12."}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}
+        }}}
+
+        issue = self.inspect("main", timeline=[cross_reference], pulls={15: linked_pr})
+
+        self.assertEqual(issue["branch"], "main")
+
+    def test_canonical_connection_without_verified_pr_still_blocks(self):
+        event = {"event": "connected", "source": {"issue": {"html_url": ISSUE}}}
+
+        with self.assertRaisesRegex(RuntimeError, "Existing linked work needs reconciliation"):
+            self.inspect("main", timeline=[event])
+
+    def test_unverifiable_cross_reference_to_pull_request_blocks(self):
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": "https://github.com/example/product/pull/15"
+        }}}
+
+        with self.assertRaisesRegex(RuntimeError, "Cannot verify cross-referenced PR"):
+            self.inspect("main", timeline=[event])
 
     def test_malformed_target_directive_blocks_instead_of_falling_back(self):
         for directive in ("Integration target:", "Integration target: dev or main",
