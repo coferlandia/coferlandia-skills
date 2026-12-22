@@ -202,6 +202,7 @@ AGENTS.md        Entry point for agents
 |---|---:|---|
 | coferlandia-ci-adapter | 1.6.0 | Adds an optional fingerprinted Development workspace_setup contract and safely prepares repository-declared local runtimes before Developer dispatch. |
 | software-development | 4.21 | Defines a bounded technical-sufficiency assessment that preserves direct execution, blocks unavailable real evidence and inaccessible required sources, and applies decomposition gates only to decomposed work. |
+| coferlandia-project-manager | 0.12.0 | Clarifies that the PM may use technical-sufficiency criteria while retaining workflow selection and direct-plan execution. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
