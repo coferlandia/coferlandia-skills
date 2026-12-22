@@ -67,7 +67,7 @@ class CrossSkillIntegrationTests(unittest.TestCase):
             "| project-documentation-archivist | 3.0.0 | 3.1.0 |", notes
         )
         versions = {
-            "skills/ops/coferlandia-project-manager/SKILL.md": 'version: "0.11.0"',
+            "skills/ops/coferlandia-project-manager/SKILL.md": 'version: "0.12.0"',
             "skills/engineering/software-development/SKILL.md": 'version: "4.21"',
             "skills/ops/project-orchestrator/SKILL.md": 'version: "2.21"',
             "skills/content/project-documentation-archivist/SKILL.md": 'version: "3.1.0"',

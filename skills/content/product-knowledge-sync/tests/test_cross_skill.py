@@ -13,7 +13,7 @@ class ProductKnowledgeCrossSkillTests(unittest.TestCase):
 
     def test_project_manager_has_optional_product_knowledge_handoff(self) -> None:
         text = self.text("skills/ops/coferlandia-project-manager/SKILL.md")
-        self.assertIn('version: "0.11.0"', text)
+        self.assertIn('version: "0.12.0"', text)
         self.assertIn("## Product Knowledge Impact", text)
         self.assertIn("do not\ninvent a new release gate", text)
         self.assertIn("references/product-knowledge-impact.md", text)
