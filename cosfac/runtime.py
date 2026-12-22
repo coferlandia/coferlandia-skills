@@ -379,6 +379,92 @@ class GitHub:
     def evidence(self, pr, body):
         self.api(f"{self.endpoint}/issues/{int(pr.rsplit('/', 1)[1])}/comments", "-f", f"body={body}")
 
+    def development_label(self, pr, label, enabled):
+        number = int(pr.rsplit("/", 1)[1])
+        self.pull(pr)
+        if enabled:
+            self.api(f"{self.endpoint}/issues/{number}/labels", "-f", f"labels[]={label}")
+        else:
+            self.api(f"{self.endpoint}/issues/{number}/labels/{quote(label, safe='')}", "--method", "DELETE")
+        pull = self.pull(pr)
+        present = label in {item["name"] for item in pull.get("labels", [])}
+        if present != enabled:
+            raise RuntimeError(f"Could not verify Development label state on {pr}")
+
+    def development_run(self, contract, number, candidate, base_sha, fingerprint, since):
+        workflow = Path(contract["github"]["submission"]["workflow"]).name
+        response = self.api(f"{self.endpoint}/actions/workflows/{workflow}/runs?event=pull_request"
+                            f"&head_sha={candidate}&per_page=100")
+        title = (f"Development Validation / PR #{number} candidate:{candidate} "
+                 f"fingerprint:{fingerprint}")
+        matching = [run for run in response["workflow_runs"]
+                    if run.get("name") == "Coferlandia Development Validation"
+                    and run.get("display_title") == title and run.get("head_sha") == candidate
+                    and run.get("created_at", "") >= since
+                    and any(ref.get("number") == number and ref.get("head", {}).get("sha") == candidate
+                            and ref.get("base", {}).get("sha") == base_sha
+                            for ref in run.get("pull_requests", []))]
+        return max(matching, key=lambda run: (run["id"], run["run_attempt"]), default=None)
+
+    def validate_development_remote(self, pr, contract, fingerprint, expected):
+        trigger = contract["github"]["submission"].get("trigger")
+        if (contract["github"]["submission"]["mode"] != "existing-pr-events" or not trigger
+                or trigger.get("kind") != "pull-request-label" or not trigger["label"]):
+            raise DeliveryBlocked("No supported repository-owned remote Development trigger is declared",
+                                  "Restore or adapt the approved Development contract before continuing.")
+        pull = self.pull(pr)
+        if not pull["draft"] or self.snapshot(pr) != expected:
+            raise RuntimeError("Remote Development requires the exact current Draft candidate")
+        if pull.get("base", {}).get("ref") not in trigger.get("base_branches", []):
+            raise DeliveryBlocked("Draft PR base is not authorized by the Development trigger contract",
+                                  "Move the work to an approved base or update repository policy before activation.")
+        label = trigger["label"]
+        if label in {item["name"] for item in pull.get("labels", [])}:
+            raise DeliveryBlocked("Development activation label is already present on the Draft PR",
+                                  "Reconcile the existing activation before starting a new one.")
+        baseline = self.development_run(contract, pull["number"], expected[0], expected[1], fingerprint, "")
+        baseline_identity = (baseline["id"], baseline["run_attempt"]) if baseline else (0, 0)
+        activation = datetime.now(timezone.utc).isoformat()
+        self.development_label(pr, label, True)
+        deadline = time.monotonic() + 300
+        latest = None
+        while time.monotonic() < deadline:
+            if self.snapshot(pr) != expected or not self.pull(pr)["draft"]:
+                raise RuntimeError("Candidate or Draft state changed during remote Development")
+            latest = self.development_run(contract, pull["number"], expected[0], expected[1], fingerprint, activation)
+            if latest and (latest["id"], latest["run_attempt"]) > baseline_identity and latest["status"] == "completed":
+                if latest.get("conclusion") != "success":
+                    raise DeliveryBlocked(f"Latest Development attempt did not pass: {latest['html_url']} "
+                                          f"(attempt {latest['run_attempt']}, {latest.get('conclusion')})",
+                                          f"Inspect the current Development run: {latest['html_url']}")
+                jobs = self.pages(f"{self.endpoint}/actions/runs/{latest['id']}/attempts/"
+                                  f"{latest['run_attempt']}/jobs?per_page=100")
+                gate = contract["github"]["gate"]["name"]
+                matched = [job for job in jobs if job.get("name") == gate
+                           and job.get("head_sha") == expected[0]
+                           and job.get("conclusion") in contract["github"]["gate"]["allowed_conclusions"]]
+                required_steps = ([item["name"] for item in contract["github"].get("setup", [])]
+                                  + [item["purpose"] for item in contract["commands"]])
+                steps_pass = bool(matched) and all(
+                    any(step.get("name") == name and step.get("conclusion") == "success"
+                        for step in matched[0].get("steps", [])) for name in required_steps)
+                if steps_pass:
+                    break
+                raise DeliveryBlocked(f"Current Development attempt lacks successful declared gate {gate}: "
+                                      f"{latest['html_url']}",
+                                      f"Inspect the exact Development gate in {latest['html_url']}")
+            time.sleep(5)
+        else:
+            url = latest.get("html_url", pr) if latest else pr
+            attempt = latest.get("run_attempt", "not observed") if latest else "not observed"
+            failure = DeliveryBlocked(f"Timed out waiting for the current Development activation on {expected[0]}: "
+                                      f"{url} (attempt {attempt})",
+                                      f"Inspect the pending Development workflow: {url}")
+            raise failure
+        return (f"Development Validation: {latest['html_url']} (run {latest['id']}, "
+                f"attempt {latest['run_attempt']}, candidate:{expected[0]}, fingerprint:{fingerprint}, "
+                f"gate:{contract['github']['gate']['name']}=success)")
+
     def require_link(self, pr):
         for event in self.pages(f"{self.issue}/timeline"):
             source = event.get("source", {}).get("issue", {})
@@ -575,7 +661,7 @@ class Codex:
             "_protocol/delivery/DELIVERY_PROTOCOL.md",
             "_protocol/delivery/DEVELOPMENT_VALIDATION.md",
         ]
-        stage = "chat-coder" if role == "development" else "chat-reviewer"
+        stage = "chat-coder" if role in {"development", "development_review"} else "chat-reviewer"
         files += [item["path"] for item in self.registry["prompts"] if item["id"] == stage]
         workspace_instructions = (
             "The controller supplies workspace_identity with the exact absolute workspace path, physical checkout mode, "
@@ -619,6 +705,8 @@ class Codex:
         references = "\n\n".join((self.catalog / file).read_text(encoding="utf-8") for file in files)
         keys = {"status": ["pass", "fix", "blocked"], "detail": None}
         if role == "development":
+            if context.get("remote_development_pending"):
+                keys["not_run_checks"] = None
             instructions = (
                 "Act only as the controller-supervised Coding Agent or Fix Agent. Apply Superpowers TDD "
                 "using the installed skills. Stop as blocked if the issue is not an approved executable contract "
@@ -627,10 +715,27 @@ class Codex:
                 "for an explicit requirement that validation run isolated from the invoking user's files, "
                 "credentials, or network. If that requirement exists or the policy is materially ambiguous, "
                 "return blocked before running commands. If no conflicting policy exists, report that check "
-                "in the handoff and proceed with focused tests. Local controller validation runs repository-"
+                "in the handoff and proceed with focused tests. If remote_development_pending is true, run only "
+                "focused tests possible without service-dependent infrastructure, and do not claim skipped checks "
+                "passed. If required tests depend on those declared remote services, do not block solely because "
+                "they cannot run here: return pass only when implementation is complete, report which local tests "
+                "actually ran in detail, and return every unrun_development_checks ID in not_run_checks. This is "
+                "an explicit pending handoff, not validation evidence. Local controller validation runs repository-"
                 "declared commands as the invoking user. Apply repository instructions and run focused tests. "
                 "The controller owns the terminal "
                 "validation, commit, review, publisher and later stages. Do not invoke those stages."
+            )
+        elif role == "development_review":
+            instructions = (
+                f"Perform the Development-controller review phase {context.get('review_phase')}. This is not "
+                "the downstream Independent Review. Inspect the exact frozen "
+                "candidate diff and confirm it is ready for the repository's declared remote Development "
+                "checks when phase is pre-submission, or confirm the GREEN evidence and candidate obligations "
+                "when phase is terminal-after-green. Listed checks are pending and were not run locally unless "
+                "the supplied candidate-bound evidence says otherwise; do not attest them as passing. "
+                "Check that declared commands, services and working directory match the frozen base contract, "
+                "and that the candidate does not alter those contracts. Return pass only when safe to submit this "
+                "exact candidate; otherwise return fix or blocked with a concrete reason. Do not modify files."
             )
         else:
             keys.update(environment=["YES", "NO"], closeout=["CLOSE", "KEEP_OPEN"],
@@ -669,6 +774,8 @@ class Codex:
         schema = {"type": "object", "additionalProperties": False, "required": list(keys), "properties": {
             key: {"type": "string", **({"enum": values} if values else {})} for key, values in keys.items()
         }}
+        if role == "development" and context.get("remote_development_pending"):
+            schema["properties"]["not_run_checks"] = {"type": "array", "items": {"type": "string"}}
         if role == "review":
             fields = {
                 **{key: {"type": "integer"} for key in ("critical", "important", "minor")},

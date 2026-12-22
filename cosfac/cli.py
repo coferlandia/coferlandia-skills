@@ -150,6 +150,24 @@ def require_supported_services(config):
                               "Verify the repository's required services in an authorized validation runtime.")
 
 
+def validate_remote_runner_requirements(config):
+    if not config["required_services"]:
+        return
+    github = config["github"]
+    labels = [label.casefold() for label in github["runner_labels"]]
+    missing = [service for service in config["required_services"]
+               if not any(service.casefold() in label for label in labels)]
+    if missing:
+        raise DeliveryBlocked(
+            f"Declared remote runner labels do not advertise required services: {', '.join(missing)}",
+            "Reconcile the repository-owned Development contract and runner labels before submission.")
+    submission = github["submission"]
+    trigger = submission.get("trigger")
+    if submission["mode"] != "existing-pr-events" or not trigger or trigger.get("kind") != "pull-request-label":
+        raise DeliveryBlocked("Required Development services have no supported remote validation trigger",
+                              "Use an authorized execution surface declared by the repository contract.")
+
+
 def prepare_workspace(work, validation, branch, base, runner, preparation):
     entries = validation.get("workspace_setup", [])
     directory = (work / validation["working_directory"]).resolve()
@@ -208,6 +226,10 @@ def worker_result(worker, role, work, context):
     if (not isinstance(data, dict) or data.get("status") not in {"pass", "fix", "blocked"}
             or not isinstance(data.get("detail"), str) or not data["detail"].strip()):
         raise RuntimeError(f"Invalid structured {role} result")
+    if role == "development" and context.get("remote_development_pending"):
+        checks = data.get("not_run_checks")
+        if not isinstance(checks, list) or any(not isinstance(item, str) for item in checks):
+            raise RuntimeError("Developer must explicitly identify checks not run locally")
     return data
 
 
@@ -227,8 +249,12 @@ def develop(work, root, worker, github, context, result, validation, runner, rou
     base = context["base"]
     previous = git(work, "rev-parse", "HEAD")
     identity = workspace_identity(work, context["branch"], previous, base)
+    remote_pending = bool(validation["required_services"])
     development = worker_result(worker, "development", work,
-                                {**context, "feedback": feedback, "workspace_identity": identity})
+                                {**context, "feedback": feedback, "workspace_identity": identity,
+                                 "remote_development_pending": remote_pending,
+                                 "unrun_development_checks": [item["id"] for item in validation["commands"]]
+                                 if remote_pending else []})
     if development["status"] != "pass":
         raise RuntimeError(development["detail"])
     if git(work, "rev-parse", "HEAD") != previous:
@@ -247,10 +273,28 @@ def develop(work, root, worker, github, context, result, validation, runner, rou
     result["base_observed"] = observed_base
     if git(work, "diff", "--name-only", base, candidate, "--", PROFILE, DEVELOPMENT):
         raise RuntimeError("Candidate changed the validation contracts. Reconcile with repository authority.")
-    check = root / f"validate-{round_number}"
-    git(work, "worktree", "add", "--detach", str(check), candidate)
-    completed = validate(check, validation, "commands", candidate, runner)
+    remote = bool(validation["required_services"])
+    if remote:
+        trigger = validation["github"]["submission"].get("trigger")
+        if validation["github"]["submission"]["mode"] != "existing-pr-events" or not trigger or trigger.get("kind") != "pull-request-label":
+            raise DeliveryBlocked("Required Development services have no supported remote validation trigger",
+                                  "Use an authorized execution surface declared by the repository contract.")
+        pending = [f"{check['id']}: pending remote Development (not run locally)" for check in validation["commands"]]
+        if development.get("not_run_checks") != [check["id"] for check in validation["commands"]]:
+            raise DeliveryBlocked("Developer did not identify all unrun remote Development checks",
+                                  "Report exact executed and unrun checks without claiming a pass.")
+        completed = {check["id"]: line for check, line in zip(validation["commands"], pending)}
+    else:
+        check = root / f"validate-{round_number}"
+        git(work, "worktree", "add", "--detach", str(check), candidate)
+        completed = validate(check, validation, "commands", candidate, runner)
+    result["validations"] = list(completed.values())
+    return completed
 
+
+def independent_review(work, root, worker, context, result, completed, round_number):
+    candidate = result["candidate"]
+    observed_base = result["base_observed"]
     review = root / f"review-{round_number}"
     git(work, "worktree", "add", "--detach", str(review), candidate)
     identity = workspace_identity(review, context["branch"], candidate, observed_base)
@@ -261,7 +305,6 @@ def develop(work, root, worker, github, context, result, validation, runner, rou
     if git(review, "status", "--porcelain") or git(review, "rev-parse", "HEAD") != candidate:
         raise RuntimeError("Reviewer modified the frozen candidate")
     git(work, "worktree", "remove", str(review))
-    result["validations"] = list(completed.values())
     counts = [assessment.get(key) for key in ("critical", "important", "minor")]
     completeness = assessment.get("completeness")
     status = assessment["status"]
@@ -283,6 +326,24 @@ def develop(work, root, worker, github, context, result, validation, runner, rou
         raise DeliveryBlocked(f"Unverified Development obligations: {', '.join(missing) or 'coverage incomplete'}",
                               "Collect the repository's missing Development validation evidence.")
     return assessment
+
+
+def development_review(work, root, worker, context, result, validation, round_number, phase):
+    candidate = result["candidate"]
+    observed_base = result["base_observed"]
+    review = root / f"development-review-{phase}-{round_number}"
+    git(work, "worktree", "add", "--detach", str(review), candidate)
+    identity = workspace_identity(review, context["branch"], candidate, observed_base)
+    verdict = worker_result(worker, "development_review", review, {
+        **context, "base": observed_base, "candidate": candidate,
+        "development_fingerprint": validation["fingerprint"],
+        "workspace_identity": identity, "unrun_checks": list(result["validations"]),
+        "review_phase": phase,
+    })
+    if git(review, "status", "--porcelain") or git(review, "rev-parse", "HEAD") != candidate:
+        raise RuntimeError("Development reviewer modified the frozen candidate")
+    git(work, "worktree", "remove", str(review))
+    return verdict
 
 
 def qualification_base(work, github, source, observed, basis, assessment, validation, config):
@@ -330,19 +391,16 @@ def qualification_base(work, github, source, observed, basis, assessment, valida
                               "Reconcile the candidate with the authoritative base before Qualification.") from error
 
 
-def qualify(work, root, github, context, result, assessment, validation, config, fingerprint, runner, round_number):
-    url, number, base, integrate = (context[key] for key in ("url", "number", "base", "integrate"))
-    candidate = result["candidate"]
+def validate_qualification_decisions(work, context, result, assessment, integrate):
+    strategy = assessment.get("strategy")
+    environment = assessment.get("environment")
+    closeout = assessment.get("closeout")
+    authority = assessment.get("authority", "")
     if assessment.get("linkage") != "REFERENCE":
         raise DeliveryBlocked("Unsupported or unverified repository work-item linkage",
                               "Resolve the repository's rule for linking the PR to its issue.")
-    strategy = assessment.get("strategy")
-    environment = assessment.get("environment")
     if environment != "NO":
         raise RuntimeError("Qualification requires verified evidence for environment/configuration changes")
-    closeout = assessment.get("closeout")
-    authority = assessment.get("authority", "")
-    # The issue body is the frozen product contract. Comments are never integration authority.
     if closeout != "CLOSE" and (closeout != "KEEP_OPEN" or not authority or authority not in context["body"]):
         raise RuntimeError("Closeout policy conflict: KEEP_OPEN requires current issue-body authority")
     if strategy not in {"LOCAL", "GITHUB_NATIVE"}:
@@ -356,9 +414,18 @@ def qualify(work, root, github, context, result, assessment, validation, config,
     if integrate:
         policy = assessment.get("integration_policy", "")
         excerpt = assessment.get("integration_evidence", "")
-        declaration = git(work, "show", f"{base}:{policy}", allow_failure=True) if policy else ""
+        declaration = git(work, "show", f"{context['base']}:{policy}", allow_failure=True) if policy else ""
         if method not in {"merge", "squash", "rebase"} or not excerpt or excerpt not in declaration:
             raise RuntimeError("Cannot verify direct Integration method and target in repository policy")
+    return strategy, environment, closeout, method
+
+
+def qualify(work, root, github, worker, context, result, assessment, validation, config, fingerprint, runner, round_number):
+    url, number, base, integrate = (context[key] for key in ("url", "number", "base", "integrate"))
+    candidate = result["candidate"]
+    if assessment is not None:
+        strategy, environment, closeout, method = validate_qualification_decisions(
+            work, context, result, assessment, integrate)
     branch = f"cosfac/issue-{number}"
     result["stage"] = "PR publication"
     pr = result["pr"]
@@ -372,6 +439,43 @@ def qualify(work, root, github, context, result, assessment, validation, config,
         raise RuntimeError("Candidate changed before Qualification")
     expected = (candidate, current_base)
     result.update(published_branch=branch, published_candidate=candidate, last_state="PR_PUBLISHED")
+    completed = {item.split(":", 1)[0]: item for item in result["validations"]}
+    remote = bool(validation["required_services"])
+    if remote:
+        pre_review = development_review(work, root, worker, context, result, validation,
+                                        round_number, "pre-submission")
+        if pre_review["status"] == "fix":
+            raise CandidateFailure(pre_review["detail"], "Address the Development pre-submission findings before activation.")
+        if pre_review["status"] == "blocked":
+            raise DeliveryBlocked(pre_review["detail"], "Resolve the Development pre-submission blocker before activation.")
+        result["stage"] = "remote Development Validation"
+        try:
+            evidence = github.validate_development_remote(
+                pr, validation, validation["fingerprint"], expected)
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+            # A failed or timed-out one-shot activation must not remain armed.
+            try:
+                github.development_label(pr, validation["github"]["submission"]["trigger"]["label"], False)
+            except (RuntimeError, OSError):
+                pass
+            raise
+        result["validations"] = [evidence]
+        result["development_evidence"] = evidence
+        completed = {"remote-development": evidence}
+        try:
+            terminal = development_review(work, root, worker, context, result, validation,
+                                           round_number, "terminal-after-green")
+            if terminal["status"] == "fix":
+                raise CandidateFailure(terminal["detail"], "Address the terminal Development findings before READY_FOR_CI.")
+            if terminal["status"] == "blocked":
+                raise DeliveryBlocked(terminal["detail"], "Resolve the terminal Development blocker before READY_FOR_CI.")
+        finally:
+            github.development_label(pr, validation["github"]["submission"]["trigger"]["label"], False)
+    if assessment is None:
+        result["stage"] = "Independent Review"
+        assessment = independent_review(work, root, worker, context, result, completed, round_number)
+        strategy, environment, closeout, method = validate_qualification_decisions(
+            work, context, result, assessment, integrate)
     qualification_base(work, github, candidate, current_base, base, assessment, validation, config)
 
     def require_current():
@@ -397,7 +501,7 @@ def qualify(work, root, github, context, result, assessment, validation, config,
         f"Issue: {url}\nPR: {pr_number}\nBranch: {branch}\nCandidate SHA: {candidate}\nBase ref: {context['branch']}\n"
         f"Base SHA studied: {base}\nBase SHA observed: {result['base_observed']}\nImplementation: COMPLETE\n"
         f"Development validation: {json.dumps(result['validations'])}\n"
-        f"Development evidence: fresh read-only Codex review, candidate:{candidate}\n"
+        f"Development evidence: {result.get('development_evidence', 'fresh read-only Codex review')}; candidate:{candidate}\n"
         f"Review Critical: 0\nReview Important: 0\nEnvironment change: {environment}\nEnvironment evidence: NONE\n"
         f"Next stage: Qualification{disposition}"
     ))
@@ -490,7 +594,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         # Re-read before the cooperative claim. A different base must be inspected afresh.
         if github.inspect() != issue:
             raise RuntimeError("Issue or base changed during checkout preparation")
-        require_supported_services(validation)
+        validate_remote_runner_requirements(validation)
         claim = github.start()
         result["last_state"] = "IN_PROGRESS"
         context = {**issue, "url": url, "number": number, "integrate": integrate}
@@ -504,9 +608,12 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             result["stage"] = "Development and independent review"
             try:
                 parent = result.get("published_candidate", base)
-                assessment = develop(work, root, worker, github, context, result, validation, runner,
-                                     round_number, parent, feedback)
-                qualify(work, root, github, context, result, assessment, validation, config,
+                completed = develop(work, root, worker, github, context, result, validation, runner,
+                                    round_number, parent, feedback)
+                assessment = None
+                if not validation["required_services"]:
+                    assessment = independent_review(work, root, worker, context, result, completed, round_number)
+                qualify(work, root, github, worker, context, result, assessment, validation, config,
                         fingerprint, runner, round_number)
                 break
             except CandidateFailure as error:

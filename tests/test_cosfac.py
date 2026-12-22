@@ -34,6 +34,7 @@ class GitHub:
         self.notes = []
         self.finish_error = False
         self.advance_on_publish = None
+        self.remote_failure = False
 
     def inspect(self):
         if not self.write:
@@ -86,6 +87,19 @@ class GitHub:
     def evidence(self, pr, body):
         self.events.append(body.splitlines()[1])
         self.notes.append(body)
+
+    def validate_development_remote(self, pr, contract, fingerprint, expected):
+        assert pr.endswith("/15") and self.snapshot(pr) == expected
+        assert contract["required_services"] == ["Docker"]
+        self.development_label(pr, "development:validate", True)
+        self.events.append("remote-development")
+        if self.remote_failure:
+            raise DeliveryBlocked("Remote Development timed out", "Inspect the pending workflow.")
+        return (f"Development Validation: {pr} (attempt 1, candidate:{expected[0]}, "
+                f"fingerprint:{fingerprint}, gate:Development=success)")
+
+    def development_label(self, pr, label, enabled):
+        self.events.append("development-label-on" if enabled else "development-label-off")
 
     def qualify(self, pr, config, expected):
         assert self.snapshot(pr) == expected
@@ -175,8 +189,17 @@ class DeliveryTest(unittest.TestCase):
             (cwd / "round").write_text(str(self.developments), encoding="utf-8")
             if self.base_during_development:
                 self.github.base = self.base_during_development
-            return {"status": "pass", "detail": "implemented"}
+            result = {"status": "pass", "detail": "implemented"}
+            if context.get("remote_development_pending"):
+                result["not_run_checks"] = list(context["unrun_development_checks"])
+            return result
+        if role == "development_review":
+            self.github.events.append("development-review-" + context["review_phase"])
+            self.assertEqual(context["candidate"], git(cwd, "rev-parse", "HEAD"))
+            self.assertTrue(context["unrun_checks"])
+            return {"status": "pass", "detail": "pre-submission review passed"}
         self.review_bases.append(context["base"])
+        self.github.events.append("independent-review")
         self.assertEqual(identity["head_sha"], context["candidate"])
         self.assertEqual(identity["logical_base_sha"], context["base"])
         self.reviews.append(git(cwd, "rev-parse", "HEAD"))
@@ -208,10 +231,10 @@ class DeliveryTest(unittest.TestCase):
         git(self.repo, "commit", "-m", "fixture policy")
         self.github.base = git(self.repo, "rev-parse", "HEAD")
 
-    def delivery(self, integrate=False):
+    def delivery(self, integrate=False, worker=None):
         from cosfac.cli import deliver
 
-        result = deliver(ISSUE, integrate, self.repo, self.github, self.worker, self.root)
+        result = deliver(ISSUE, integrate, self.repo, self.github, worker or self.worker, self.root)
         self.assertEqual((self.repo / "value").read_text(encoding="utf-8"), "user edit")
         self.assertEqual(git(self.repo, "branch", "--show-current"), self.caller_branch)
         return result
@@ -223,7 +246,7 @@ class DeliveryTest(unittest.TestCase):
                          ("main", "main", "main"))
         self.assertEqual(result["candidate"], self.reviews[0])
         self.assertIn("Minor: 2", self.github.notes[0])
-        self.assertEqual(self.github.events, ["IN_PROGRESS", "draft", "Target: PR #15", "State: READY_FOR_CI",
+        self.assertEqual(self.github.events, ["IN_PROGRESS", "independent-review", "draft", "Target: PR #15", "State: READY_FOR_CI",
                                               "State: READY_FOR_MERGE", "PR_READY"])
         self.assertEqual(self.github.state, "open")
         self.assertNotIn("preparation", result)
@@ -385,6 +408,93 @@ class DeliveryTest(unittest.TestCase):
         self.assertIn("Qualification strategy changed", result["reason"])
         self.assertEqual(self.developments, 2)
         self.assertIn("IN_PROGRESS", self.github.events)
+
+    def test_required_development_service_uses_remote_handoff_and_separate_reviews(self):
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["required_services"].append("Docker"),
+            config["github"].__setitem__("runner_labels", ["self-hosted", "docker"]),
+            config["github"]["submission"].__setitem__("trigger", {
+                "kind": "pull-request-label", "label": "development:validate",
+                "rerun_on_synchronize": False, "base_branches": ["main"]}),
+        ))
+        from cosfac.cli import contract_module
+        path = self.repo / ".coferlandia/development/validation.json"
+        contract = json.loads(path.read_text(encoding="utf-8"))
+        contract["fingerprint"] = contract_module("development").development_fingerprint(contract)
+        path.write_text(json.dumps(contract), encoding="utf-8")
+        git(self.repo, "add", ".coferlandia/development/validation.json")
+        git(self.repo, "commit", "-m", "fixture development fingerprint")
+        self.github.base = git(self.repo, "rev-parse", "HEAD")
+        result = self.delivery()
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertIn("remote-development", self.github.events)
+        self.assertLess(self.github.events.index("development-label-on"),
+                        self.github.events.index("remote-development"))
+        self.assertLess(self.github.events.index("development-label-off"),
+                        self.github.events.index("independent-review"))
+        self.assertLess(self.github.events.index("development-review-pre-submission"),
+                        self.github.events.index("development-label-on"))
+        self.assertLess(self.github.events.index("remote-development"),
+                        self.github.events.index("development-review-terminal-after-green"))
+        self.assertTrue(any("attempt 1" in note and "Development Validation" in note
+                            for note in self.github.notes))
+
+    def test_required_development_service_requires_explicit_unrun_handoff(self):
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["required_services"].append("Docker"),
+            config["github"].__setitem__("runner_labels", ["self-hosted", "docker"]),
+            config["github"]["submission"].__setitem__("trigger", {
+                "kind": "pull-request-label", "label": "development:validate",
+                "rerun_on_synchronize": False, "base_branches": ["main"]}),
+        ))
+        original = self.worker
+
+        def missing_handoff(role, cwd, context):
+            result = original(role, cwd, context)
+            if role == "development":
+                result.pop("not_run_checks", None)
+            return result
+
+        result = self.delivery(worker=missing_handoff)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("not run locally", result["reason"].lower())
+        self.assertNotIn("draft", self.github.events)
+
+    def test_required_development_service_requires_declared_runner_capability(self):
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["required_services"].append("Docker"),
+            config["github"].__setitem__("runner_labels", ["self-hosted", "Linux"]),
+        ))
+        result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("Docker", result["reason"])
+        self.assertNotIn("IN_PROGRESS", self.github.events)
+        self.assertNotIn("draft", self.github.events)
+
+    def test_remote_development_timeout_disarms_and_preserves_draft(self):
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["required_services"].append("Docker"),
+            config["github"].__setitem__("runner_labels", ["self-hosted", "docker"]),
+            config["github"]["submission"].__setitem__("trigger", {
+                "kind": "pull-request-label", "label": "development:validate",
+                "rerun_on_synchronize": False, "base_branches": ["main"]}),
+        ))
+        from cosfac.cli import contract_module
+        path = self.repo / ".coferlandia/development/validation.json"
+        contract = json.loads(path.read_text(encoding="utf-8"))
+        contract["fingerprint"] = contract_module("development").development_fingerprint(contract)
+        path.write_text(json.dumps(contract), encoding="utf-8")
+        git(self.repo, "add", ".coferlandia/development/validation.json")
+        git(self.repo, "commit", "-m", "fixture development fingerprint")
+        self.github.base = git(self.repo, "rev-parse", "HEAD")
+        self.github.remote_failure = True
+        result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["last_state"], "PR_PUBLISHED")
+        self.assertIn("draft", self.github.events)
+        self.assertEqual(self.github.events.count("development-label-on"), 1)
+        self.assertEqual(self.github.events.count("development-label-off"), 1)
+        self.assertNotIn("independent-review", self.github.events)
 
     def test_workspace_setup_preflight_blocks_required_services_before_claim(self):
         self.change_contract(".coferlandia/development/validation.json", lambda config: (
@@ -791,6 +901,31 @@ class ValidationContractTest(unittest.TestCase):
 
 
 class CodexRoleTest(unittest.TestCase):
+    def test_remote_developer_schema_accepts_explicit_unrun_check_ids(self):
+        from cosfac.runtime import Codex
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            with patch("cosfac.runtime.shutil.which", return_value="codex"):
+                worker = Codex()
+            observed = {}
+
+            def run(args, *, cwd, stdin):
+                shape = json.loads(Path(args[args.index("--output-schema") + 1]).read_text(encoding="utf-8"))
+                observed.update(shape)
+                Path(args[args.index("--output-last-message") + 1]).write_text(
+                    json.dumps({"status": "pass", "detail": "implementation done", "not_run_checks": ["docker-check"]}),
+                    encoding="utf-8")
+
+            with patch("cosfac.runtime.command", side_effect=run):
+                result = worker("development", work, {"integrate": False, "remote_development_pending": True,
+                                                        "unrun_development_checks": ["docker-check"]})
+
+        self.assertEqual(observed["properties"]["not_run_checks"], {
+            "type": "array", "items": {"type": "string"}})
+        self.assertIn("not_run_checks", observed["required"])
+        self.assertEqual(result["not_run_checks"], ["docker-check"])
+
     def test_roles_keep_separate_codex_sandbox_capabilities(self):
         from cosfac.runtime import Codex
 
@@ -1059,6 +1194,96 @@ class GitHubAdapterTest(unittest.TestCase):
             self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
         self.assertNotIsInstance(failure.exception, CandidateFailure)
 
+    def test_remote_development_uses_only_new_attempt(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {"setup": [], "submission": {"mode": "existing-pr-events", "workflow":
+                    ".github/workflows/coferlandia-development-validation.yml", "trigger":
+                    {"kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
+                    "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        baseline = {"id": 7, "run_attempt": 1, "status": "completed", "conclusion": "success"}
+        current = {**self.run, "id": 8, "run_attempt": 1, "name": "Coferlandia Development Validation",
+                   "display_title": (f"Development Validation / PR #15 candidate:{self.head} "
+                                     f"fingerprint:{'f' * 64}")}
+        labels = []
+        with (patch.object(self.adapter, "pull", return_value=pull),
+              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
+              patch.object(self.adapter, "development_label", side_effect=lambda pr, name, enabled:
+                           labels.append((name, enabled))),
+              patch.object(self.adapter, "development_run", side_effect=[baseline, current]),
+              patch.object(self.adapter, "pages", return_value=[{
+                  "name": "Development Validation / Gate", "head_sha": self.head, "conclusion": "success",
+                  "steps": [{"name": "Run development checks", "conclusion": "success"}]}])):
+            result = self.adapter.validate_development_remote(
+                self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertEqual(labels, [("development:validate", True)])
+        self.assertIn("attempt 1", result)
+        self.assertIn(f"candidate:{self.head}", result)
+
+    def test_remote_development_rejects_latest_failed_attempt_after_success(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {"setup": [], "submission": {"mode": "existing-pr-events", "workflow":
+                    ".github/workflows/coferlandia-development-validation.yml", "trigger":
+                    {"kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
+                    "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        baseline = {"id": 7, "run_attempt": 1, "status": "completed", "conclusion": "success"}
+        failed = {**self.run, "id": 8, "run_attempt": 2, "status": "completed", "conclusion": "failure",
+                  "name": "Coferlandia Development Validation", "display_title":
+                  f"Development Validation / PR #15 candidate:{self.head} fingerprint:{'f' * 64}"}
+        with (patch.object(self.adapter, "pull", return_value=pull),
+              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
+              patch.object(self.adapter, "development_label"),
+              patch.object(self.adapter, "development_run", side_effect=[baseline, failed])):
+            with self.assertRaisesRegex(DeliveryBlocked, "attempt 2, failure"):
+                self.adapter.validate_development_remote(
+                    self.pr, contract, "f" * 64, (self.head, self.base))
+
+    def test_remote_development_rejects_skipped_declared_command(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {"setup": [],
+                    "submission": {"mode": "existing-pr-events", "workflow":
+                    ".github/workflows/coferlandia-development-validation.yml", "trigger":
+                    {"kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
+                    "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        baseline = {"id": 7, "run_attempt": 1, "status": "completed", "conclusion": "success"}
+        current = {**self.run, "id": 8, "run_attempt": 1, "name": "Coferlandia Development Validation",
+                   "display_title": (f"Development Validation / PR #15 candidate:{self.head} "
+                                     f"fingerprint:{'f' * 64}")}
+        with (patch.object(self.adapter, "pull", return_value=pull),
+              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
+              patch.object(self.adapter, "development_label"),
+              patch.object(self.adapter, "development_run", side_effect=[baseline, current]),
+              patch.object(self.adapter, "pages", return_value=[{
+                  "name": "Development Validation / Gate", "head_sha": self.head, "conclusion": "success",
+                  "steps": [{"name": "Run development checks", "conclusion": "skipped"}]}])):
+            with self.assertRaisesRegex(DeliveryBlocked, "lacks successful declared gate"):
+                self.adapter.validate_development_remote(
+                    self.pr, contract, "f" * 64, (self.head, self.base))
+
+    def test_remote_development_run_must_match_observed_base_sha(self):
+        run = {**self.run, "name": "Coferlandia Development Validation",
+               "display_title": (f"Development Validation / PR #15 candidate:{self.head} "
+                                 f"fingerprint:{'f' * 64}"),
+               "created_at": "2026-12-22T00:00:00Z",
+               "pull_requests": [{"number": 15, "head": {"sha": self.head}, "base": {"sha": "e" * 40}}]}
+        with patch.object(self.adapter, "api", return_value={"workflow_runs": [run]}):
+            found = self.adapter.development_run(
+                {"github": {"submission": {"workflow": ".github/workflows/coferlandia-development-validation.yml"}}},
+                15, self.head, self.base, "f" * 64, "")
+        self.assertIsNone(found)
+
+    def test_remote_development_rejects_undeclared_base_branch(self):
+        pull = dict(self.pull, draft=True, labels=[], base={**self.pull["base"], "ref": "feature"})
+        contract = {"github": {"submission": {"mode": "existing-pr-events", "workflow":
+                    ".github/workflows/coferlandia-development-validation.yml", "trigger":
+                    {"kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
+                    "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        with (patch.object(self.adapter, "pull", return_value=pull),
+              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
+              patch.object(self.adapter, "development_label") as activation):
+            with self.assertRaisesRegex(DeliveryBlocked, "not authorized"):
+                self.adapter.validate_development_remote(
+                    self.pr, contract, "f" * 64, (self.head, self.base))
+        activation.assert_not_called()
     def test_superseded_successful_run_cannot_support_integration(self):
         self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
         self.run.update(run_attempt=3, status="in_progress", conclusion=None)
