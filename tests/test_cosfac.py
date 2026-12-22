@@ -43,7 +43,8 @@ class GitHub:
         return {"title": "Correct the value", "body": "Approved: set value to 2. Keep open for phase two development.",
                 "comments": [], "default_branch": self.default_branch,
                 "development_base": self.development_base, "integration_target": self.integration_target,
-                "branch": self.integration_target, "base": self.base}
+                "branch": self.integration_target, "base": self.base,
+                "referenced_issues": getattr(self, "referenced_issues", [])}
 
     def start(self):
         self.events.append("IN_PROGRESS")
@@ -225,6 +226,35 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(self.github.events, ["IN_PROGRESS", "draft", "Target: PR #15", "State: READY_FOR_CI",
                                               "State: READY_FOR_MERGE", "PR_READY"])
         self.assertEqual(self.github.state, "open")
+
+    def test_referenced_issue_context_is_shared_with_developer_and_reviewer(self):
+        reference_context = [{
+            "repository": "coferlandia/ARCA-MCP", "number": 131,
+            "url": "https://github.com/coferlandia/ARCA-MCP/issues/131",
+            "title": "Structured diagnostics contract", "body": "Preserve diagnostics.",
+            "comments": [{"author": "owner", "body": "Keep the contract additive.",
+                          "url": "https://github.com/coferlandia/ARCA-MCP/issues/131#issuecomment-2"}],
+        }]
+        self.github.referenced_issues = reference_context
+        received = []
+
+        def worker(role, cwd, context):
+            received.append((role, context.get("referenced_issues")))
+            return self.worker(role, cwd, context)
+
+        result = self.delivery_with_worker(worker)
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual([role for role, _ in received], ["development", "review"])
+        self.assertEqual([references for _, references in received], [reference_context, reference_context])
+
+    def delivery_with_worker(self, worker):
+        from cosfac.cli import deliver
+
+        result = deliver(ISSUE, False, self.repo, self.github, worker, self.root)
+        self.assertEqual((self.repo / "value").read_text(encoding="utf-8"), "user edit")
+        self.assertEqual(git(self.repo, "branch", "--show-current"), self.caller_branch)
+        return result
 
     def test_nondefault_integration_target_materializes_dev_instead_of_default_main(self):
         git(self.repo, "branch", "dev")
@@ -650,6 +680,35 @@ class CodexRoleTest(unittest.TestCase):
             with patch("cosfac.runtime.command", side_effect=run):
                 worker("development", work, context)
 
+    def test_codex_roles_use_preloaded_references_without_github_access(self):
+        from cosfac.runtime import Codex
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            with patch("cosfac.runtime.shutil.which", return_value="codex"):
+                worker = Codex()
+            prompts = []
+
+            def run(args, *, cwd, stdin):
+                prompts.append(stdin)
+                Path(args[args.index("--output-last-message") + 1]).write_text(
+                    json.dumps({"status": "pass", "detail": "reference context used"}), encoding="utf-8"
+                )
+
+            reference = [{"repository": "example/contracts", "number": 7, "body": "Approved contract body",
+                          "comments": [{"author": "owner", "body": "Additive compatibility."}]}]
+            context = {"integrate": False, "body": "Use issue #7 context.", "referenced_issues": reference}
+            with patch("cosfac.runtime.command", side_effect=run):
+                worker("development", work, context)
+                worker("review", work, context)
+
+        self.assertEqual(len(prompts), 2)
+        for prompt in prompts:
+            self.assertIn("Approved contract body", prompt)
+            self.assertIn("Additive compatibility.", prompt)
+            self.assertIn("do not call gh or attempt network access", prompt)
+            self.assertIn("do not independently expand approved scope", prompt.lower())
+
 
 class RuntimeCommandTest(unittest.TestCase):
     def test_validation_filters_fake_credentials_without_printing_them(self):
@@ -965,7 +1024,7 @@ class GitHubTargetResolutionTest(unittest.TestCase):
     def test_secretaria_2955_reference_to_pr_2954_for_2919_is_not_existing_implementation(self):
         url = "https://github.com/coferlandia/secretarIA/pull/2954"
         linked_pr = {"number": 2954, "html_url": url,
-                     "body": "Frente B de #2919: mejorar onboarding móvil.\n\nRefs #2919"}
+                     "body": "Frente B de #2919: mejorar onboarding mÃ³vil.\n\nRefs #2919"}
         cross_reference = {"event": "cross-referenced", "source": {"issue": {
             "html_url": url, "pull_request": {"url": "https://api.github.com/repos/coferlandia/secretarIA/pulls/2954"}
         }}}
@@ -1018,6 +1077,90 @@ class GitHubTargetResolutionTest(unittest.TestCase):
                             "html_url": "https://github.com/example/product/issues/12#issuecomment-4"}
                 with self.assertRaisesRegex(RuntimeError, "Malformed integration target authority"):
                     self.inspect("main", [approval])
+
+
+class GitHubReferencedIssueTest(unittest.TestCase):
+    def inspect(self, body, referenced_issues=None, fetch_error=None):
+        adapter = GitHubAdapter("example/product", 12, Path.cwd())
+        main_issue = {"html_url": ISSUE, "state": "open", "body": body, "title": "Change"}
+        referenced_issues = referenced_issues or {}
+        calls = []
+
+        def api(path, *args):
+            calls.append((path, args))
+            if path == "repos/example/product":
+                return {"permissions": {"push": True}, "default_branch": "main"}
+            if path == "user":
+                return {"login": "diego"}
+            if path == "repos/example/product/issues/12":
+                return main_issue
+            if path.startswith("repos/") and "/issues/" in path:
+                if fetch_error and path.endswith(fetch_error[0]):
+                    raise ProcessFailed("gh", 1, fetch_error[1])
+                parts = path.split("/")
+                key = ("/".join(parts[1:3]), int(parts[4]))
+                if key in referenced_issues:
+                    return referenced_issues[key]
+            if path.endswith("/pulls?state=all&head=example:cosfac/issue-12"):
+                return []
+            if path == "repos/example/product/git/ref/heads/main":
+                return {"object": {"sha": "a" * 40}}
+            raise AssertionError((path, args))
+
+        def pages(path):
+            if path in {"repos/example/product/issues/12/comments",
+                        "repos/example/product/issues/12/timeline"}:
+                return []
+            parts = path.split("/")
+            key = ("/".join(parts[1:3]), int(parts[4]))
+            return referenced_issues[key].get("comments", [])
+
+        def git(work, *args, **kwargs):
+            if args == ("branch", "--show-current"):
+                return "main"
+            if args[:1] == ("ls-remote",):
+                return ""
+            raise AssertionError(args)
+
+        with patch.object(adapter, "api", side_effect=api), patch.object(adapter, "pages", side_effect=pages), \
+                patch("cosfac.runtime.git", side_effect=git):
+            result = adapter.inspect()
+        return result, calls
+
+    def test_direct_same_and_cross_repository_issues_are_deduped_with_comments(self):
+        parent_url = "https://github.com/example/product/issues/44"
+        provider_url = "https://github.com/coferlandia/ARCA-MCP/issues/131"
+        parent = {"html_url": parent_url, "number": 44, "title": "Parent Epic", "body": "Parent invariants.",
+                  "comments": [{"id": 1, "user": {"login": "owner"}, "body": "Keep scope bounded.",
+                                "html_url": parent_url + "#issuecomment-1", "created_at": "2026-01-01T00:00:00Z"}]}
+        provider = {"html_url": provider_url, "number": 131, "title": "Provider contract",
+                    "body": "Structured diagnostics.",
+                    "comments": [{"id": 2, "user": {"login": "owner"}, "body": "Preserve compatibility.",
+                                  "html_url": provider_url + "#issuecomment-2", "created_at": "2026-01-02T00:00:00Z"}]}
+
+        result, calls = self.inspect(
+            "Parent #44; provider coferlandia/ARCA-MCP#131; duplicate #44 and " + provider_url,
+            {("example/product", 44): parent, ("coferlandia/ARCA-MCP", 131): provider},
+        )
+
+        references = result["referenced_issues"]
+        self.assertEqual([(item["repository"], item["number"]) for item in references],
+                         [("example/product", 44), ("coferlandia/ARCA-MCP", 131)])
+        self.assertEqual(references[0]["body"], "Parent invariants.")
+        self.assertEqual(references[0]["comments"][0]["author"], "owner")
+        self.assertEqual(references[0]["comments"][0]["url"], parent_url + "#issuecomment-1")
+        self.assertEqual(sum(path == "repos/example/product/issues/44" for path, _ in calls), 1)
+        self.assertEqual(sum(path == "repos/coferlandia/ARCA-MCP/issues/131" for path, _ in calls), 1)
+        self.assertNotIn(("repos/example/product/issues/99", ()), calls)
+
+    def test_reference_fetch_failure_blocks_with_repository_and_issue_identity(self):
+        with self.assertRaisesRegex(RuntimeError, r"Cannot retrieve referenced issue example/product#44.*error connecting"):
+            self.inspect("Required context #44", fetch_error=("/issues/44", "error connecting to api.github.com"))
+
+    def test_reference_identity_mismatch_blocks_with_repository_and_issue_identity(self):
+        wrong_issue = {"html_url": "https://github.com/example/product/issues/45", "title": "Wrong issue"}
+        with self.assertRaisesRegex(RuntimeError, r"Cannot retrieve referenced issue example/product#44.*different work-item identity"):
+            self.inspect("Required context #44", {("example/product", 44): wrong_issue})
 
 
 class MarkerReconciliationTest(unittest.TestCase):
