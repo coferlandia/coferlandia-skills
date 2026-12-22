@@ -226,6 +226,180 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(self.github.events, ["IN_PROGRESS", "draft", "Target: PR #15", "State: READY_FOR_CI",
                                               "State: READY_FOR_MERGE", "PR_READY"])
         self.assertEqual(self.github.state, "open")
+        self.assertNotIn("preparation", result)
+
+    def test_workspace_setup_runs_before_workers_once_and_is_separate_from_validation(self):
+        self.reject = 1
+        (self.repo / ".gitignore").write_text("prepared.cache\n", encoding="utf-8")
+        git(self.repo, "add", ".gitignore")
+        git(self.repo, "commit", "-m", "ignore local preparation artifact")
+        self.github.base = git(self.repo, "rev-parse", "HEAD")
+        entries = [
+            {"id": "prepare", "command": "python -c \"from pathlib import Path; Path('prepared.cache').write_text('ready')\"",
+             "purpose": "Prepare local fixture dependency"},
+            {"id": "verify", "command": "python -c \"from pathlib import Path; assert Path('prepared.cache').read_text() == 'ready'\"",
+             "purpose": "Verify local fixture dependency"},
+        ]
+        self.change_contract(".coferlandia/development/validation.json",
+                             lambda config: config.__setitem__("workspace_setup", entries))
+        sequence = []
+        setup_directories = []
+
+        def runner(args, **kwargs):
+            if len(args) >= 3 and args[1] == "-c" and args[2] in {item["command"] for item in entries}:
+                sequence.append(args[2])
+                setup_directories.append(Path(kwargs["cwd"]))
+                self.assertTrue(kwargs["validation"])
+            return command(args, **kwargs)
+
+        def worker(role, cwd, context):
+            sequence.append(role)
+            self.assertEqual([item["id"] for item in context["preparation"]["checks"]], ["prepare", "verify"])
+            if role == "development":
+                self.assertEqual((cwd / "prepared.cache").read_text(encoding="utf-8"), "ready")
+            else:
+                self.assertFalse((cwd / "prepared.cache").exists())
+                self.assertFalse(any("prepare" in evidence for evidence in context["validation"]))
+            return self.worker(role, cwd, context)
+
+        with patch("cosfac.cli.command", side_effect=runner):
+            result = self.delivery_with_worker(worker)
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(sequence, [entries[0]["command"], entries[1]["command"], "development", "review",
+                                    "development", "review"])
+        self.assertEqual(set(setup_directories), {Path(result["workspace"])})
+        self.assertEqual(result["preparation"], {
+            "base": self.github.base, "working_directory": ".",
+            "checks": [{"id": "prepare", "exit_code": 0}, {"id": "verify", "exit_code": 0}],
+        })
+        self.assertEqual([item.split(": ", 1)[0] for item in result["validations"]], ["check"])
+
+    def test_workspace_setup_failure_is_safe_and_preserves_dirty_workspace(self):
+        entries = [
+            {"id": "make-dirty", "command": "python -c \"from pathlib import Path; Path('keep-me').write_text('preserve')\"",
+             "purpose": "Exercise workspace mutation detection"},
+            {"id": "must-not-run", "command": "printf should-not-run", "purpose": "Must stop after mutation"},
+        ]
+        self.change_contract(".coferlandia/development/validation.json",
+                             lambda config: config.__setitem__("workspace_setup", entries))
+        result = self.delivery()
+        work = Path(result["workspace"])
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["last_state"], "IN_PROGRESS")
+        self.assertEqual(result["blocked_stage"], "workspace preparation")
+        self.assertEqual(result["candidate"], None)
+        self.assertIsNone(result["pr"])
+        self.assertIn("make-dirty", result["reason"])
+        self.assertTrue((work / "keep-me").is_file())
+        self.assertEqual(result["preparation"]["checks"], [])
+        self.assertEqual(self.developments, 0)
+        self.assertEqual(self.reviews, [])
+        self.assertEqual(self.github.events, ["IN_PROGRESS", "BLOCKED"])
+
+    def test_workspace_setup_nonzero_exit_redacts_process_output_and_stops(self):
+        secret_marker = "PREPARATION_OUTPUT_SENTINEL"
+        entries = [
+            {"id": "install", "command": f"printf '{secret_marker}' >&2; exit 7", "purpose": "Exercise safe failure"},
+            {"id": "must-not-run", "command": "printf should-not-run", "purpose": "Must stop after failure"},
+        ]
+        self.change_contract(".coferlandia/development/validation.json",
+                             lambda config: config.__setitem__("workspace_setup", entries))
+        result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["last_state"], "IN_PROGRESS")
+        self.assertEqual(result["blocked_stage"], "workspace preparation")
+        self.assertIn("install", result["reason"])
+        self.assertIn("exit 7", result["reason"])
+        self.assertNotIn(secret_marker, json.dumps(result))
+        self.assertEqual(result["preparation"]["checks"], [])
+        self.assertEqual(self.developments, 0)
+        self.assertEqual(self.github.events, ["IN_PROGRESS", "BLOCKED"])
+
+    def test_workspace_setup_missing_shell_blocks_after_claim_without_worker(self):
+        entries = [{"id": "prepare", "command": "true", "purpose": "Prepare workspace"}]
+        self.change_contract(".coferlandia/development/validation.json",
+                             lambda config: config.__setitem__("workspace_setup", entries))
+        with patch("cosfac.cli.shutil.which", return_value=None):
+            result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["last_state"], "IN_PROGRESS")
+        self.assertEqual(result["blocked_stage"], "workspace preparation")
+        self.assertIn("prepare", result["reason"])
+        self.assertEqual(self.developments, 0)
+        self.assertEqual(self.github.events, ["IN_PROGRESS", "BLOCKED"])
+
+    def test_workspace_setup_identity_change_blocks_and_preserves_checkout(self):
+        entries = [{"id": "move-head", "command":
+                    "git -c user.name=Fixture -c user.email=fixture@example.invalid commit --allow-empty -m invalid-setup",
+                    "purpose": "Exercise exact base identity"}]
+        self.change_contract(".coferlandia/development/validation.json",
+                             lambda config: config.__setitem__("workspace_setup", entries))
+        result = self.delivery()
+        work = Path(result["workspace"])
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["blocked_stage"], "workspace preparation")
+        self.assertIn("move-head", result["reason"])
+        self.assertNotEqual(git(work, "rev-parse", "HEAD"), result["base"])
+        self.assertEqual(self.developments, 0)
+        self.assertEqual(self.github.events, ["IN_PROGRESS", "BLOCKED"])
+
+    def test_workspace_setup_runner_failure_redacts_diagnostic(self):
+        entries = [{"id": "prepare", "command": "python prepare.py", "purpose": "Exercise runner failure"}]
+        self.change_contract(".coferlandia/development/validation.json",
+                             lambda config: config.__setitem__("workspace_setup", entries))
+        sentinel = "PRIVATE_TIMEOUT_OUTPUT"
+
+        def runner(args, **kwargs):
+            if len(args) >= 3 and args[1] == "-c" and args[2] == entries[0]["command"]:
+                raise RuntimeError(f"timeout {sentinel}")
+            return command(args, **kwargs)
+
+        with patch("cosfac.cli.command", side_effect=runner):
+            result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("prepare", result["reason"])
+        self.assertIn("did not complete", result["reason"])
+        self.assertNotIn(sentinel, json.dumps(result))
+        self.assertEqual(self.developments, 0)
+
+    def test_workspace_setup_invalid_directory_blocks_before_claim(self):
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config.update(working_directory="../outside"),
+            config.__setitem__("workspace_setup", [
+                {"id": "prepare", "command": "true", "purpose": "Prepare workspace"}
+            ]),
+        ))
+        result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["last_state"], "NOT_STARTED")
+        self.assertNotIn("IN_PROGRESS", self.github.events)
+        self.assertEqual(self.developments, 0)
+
+    def test_github_native_qualification_services_do_not_trigger_local_preflight(self):
+        self.change_contract(".coferlandia/ci/profile.json",
+                             lambda config: config["local"]["required_services"].append("postgres"))
+        self.change_strategy = True
+        result = self.delivery()
+        self.assertEqual(result["last_state"], "CANDIDATE_CREATED")
+        self.assertIn("Qualification strategy changed", result["reason"])
+        self.assertEqual(self.developments, 2)
+        self.assertIn("IN_PROGRESS", self.github.events)
+
+    def test_workspace_setup_preflight_blocks_required_services_before_claim(self):
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["required_services"].append("postgres"),
+            config.__setitem__("workspace_setup", [
+                {"id": "prepare", "command": "printf should-not-run", "purpose": "Prepare workspace"}
+            ]),
+        ))
+        result = self.delivery()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["last_state"], "NOT_STARTED")
+        self.assertIn("postgres", result["reason"])
+        self.assertNotIn("IN_PROGRESS", self.github.events)
+        self.assertEqual(self.developments, 0)
+        self.assertEqual(self.reviews, [])
 
     def test_referenced_issue_context_is_shared_with_developer_and_reviewer(self):
         reference_context = [{
@@ -375,8 +549,10 @@ class DeliveryTest(unittest.TestCase):
         result = self.delivery()
         self.assertEqual(result["status"], "BLOCKED")
         self.assertIn("postgres", result["reason"])
+        self.assertEqual(result["last_state"], "NOT_STARTED")
+        self.assertNotIn("IN_PROGRESS", self.github.events)
         self.assertNotIn("draft", self.github.events)
-        self.assertLessEqual(self.developments, 1)
+        self.assertEqual(self.developments, 0)
 
     def test_qualification_failure_cannot_change_the_resolved_strategy(self):
         self.change_strategy = True
@@ -708,6 +884,35 @@ class CodexRoleTest(unittest.TestCase):
             self.assertIn("Additive compatibility.", prompt)
             self.assertIn("do not call gh or attempt network access", prompt)
             self.assertIn("do not independently expand approved scope", prompt.lower())
+
+    def test_codex_roles_receive_preparation_as_runtime_context_not_validation_evidence(self):
+        from cosfac.runtime import Codex
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            with patch("cosfac.runtime.shutil.which", return_value="codex"):
+                worker = Codex()
+            prompts = []
+
+            def run(args, *, cwd, stdin):
+                prompts.append(stdin)
+                Path(args[args.index("--output-last-message") + 1]).write_text(
+                    json.dumps({"status": "pass", "detail": "preparation context read"}), encoding="utf-8"
+                )
+
+            context = {"integrate": False, "preparation": {
+                "base": "a" * 40, "working_directory": "apps/backend",
+                "checks": [{"id": "prepare-runtime", "exit_code": 0}],
+            }}
+            with patch("cosfac.runtime.command", side_effect=run):
+                worker("development", work, context)
+                worker("review", work, context)
+
+        self.assertIn("explicit local interpreter", prompts[0].lower())
+        self.assertIn("does not prove a test passed", prompts[0].lower())
+        self.assertIn("preparation is context only, not candidate-bound validation evidence", prompts[1].lower())
+        self.assertIn("separate validation and review worktrees do not share this runtime", prompts[1].lower())
+        self.assertNotIn("explicit local interpreter", prompts[1].lower())
 
 
 class RuntimeCommandTest(unittest.TestCase):

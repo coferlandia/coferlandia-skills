@@ -89,6 +89,57 @@ class RemoteDevelopmentAdapterTests(unittest.TestCase):
         self.assertNotIn("actions/setup-python", workflow)
         self.assertNotIn("actions/setup-node", workflow)
 
+    def test_workspace_setup_is_optional_validated_fingerprinted_and_not_rendered(self):
+        import jsonschema
+
+        module = load_module()
+        schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+        contract = sample()
+        baseline = module.development_fingerprint(contract)
+        contract["workspace_setup"] = [
+            {"id": "prepare-runtime", "command": "python scripts/prepare.py", "purpose": "Prepare local runtime"},
+            {"id": "verify-runtime", "command": "python scripts/prepare.py --verify", "purpose": "Verify local runtime"},
+        ]
+        module.validate_development_contract(contract)
+        jsonschema.validate(contract, schema)
+        fingerprint = module.development_fingerprint(contract)
+        self.assertNotEqual(fingerprint, baseline)
+        changed = json.loads(json.dumps(contract))
+        changed["workspace_setup"][0]["command"] += " --locked"
+        self.assertNotEqual(fingerprint, module.development_fingerprint(changed))
+        reordered = json.loads(json.dumps(contract))
+        reordered["workspace_setup"].reverse()
+        self.assertNotEqual(fingerprint, module.development_fingerprint(reordered))
+        workflow = module.render_development_workflow(contract)
+        self.assertNotIn("scripts/prepare.py", workflow)
+        self.assertIn("Run Development tests", workflow)
+
+    def test_workspace_setup_rejects_invalid_shapes_and_duplicate_ids(self):
+        import jsonschema
+
+        module = load_module()
+        schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+        valid = {"id": "prepare", "command": "python prepare.py", "purpose": "Prepare workspace"}
+        for value in ([], None, {}, [dict(valid, extra="no")],
+                      [{key: item for key, item in valid.items() if key != "purpose"}],
+                      [dict(valid, purpose="")], [valid, dict(valid)]):
+            with self.subTest(workspace_setup=value):
+                contract = sample()
+                contract["workspace_setup"] = value
+                with self.assertRaises(ValueError):
+                    module.validate_development_contract(contract)
+                if value != [valid, dict(valid)]:
+                    with self.assertRaises(jsonschema.ValidationError):
+                        jsonschema.validate(contract, schema)
+
+    def test_repository_contract_without_workspace_setup_keeps_legacy_fingerprint(self):
+        module = load_module()
+        root = SKILL_ROOT.parents[2]
+        contract = json.loads((root / ".coferlandia/development/validation.json").read_text(encoding="utf-8"))
+        self.assertNotIn("workspace_setup", contract)
+        self.assertEqual(module.development_fingerprint(contract),
+                         "28fd45a6c2d2ad564a9688520bfec757228f81b4de82e0ff38d57853bb9510b3")
+
     def test_exact_head_dispatch_fallback_is_validated_fingerprinted_and_fail_closed(self):
         module = load_module()
         contract = sample_with_dispatch()

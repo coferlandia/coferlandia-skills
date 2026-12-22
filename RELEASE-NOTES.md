@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## v2.40.0 (2026-12-22)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| coferlandia-ci-adapter | 1.5.2 | 1.6.0 | Adds an optional fingerprinted Development workspace_setup contract and safely prepares repository-declared local runtimes before Developer dispatch. |
+| software-development | 4.20 | 4.21 | Defines a bounded technical-sufficiency assessment that preserves direct execution, blocks unavailable real evidence and inaccessible required sources, and applies decomposition gates only to decomposed work. |
+
+### Repository and protocol
+
+- Adds COSFAC handling for optional workspace preparation, exact detached workspace identity checks, isolated terminal validation, and preparation context for Developer and Reviewer.
+- Aligns Chat Planner and Project Manager workflow selection with the technical-sufficiency assessment and records six evaluation cases.
+
+### Plugin and packaging
+
+- Updates the Chat Planner prompt contract for worker-accessible source content, real evidence, and direct-plan routing.
+
+### Migration or compatibility
+
+- Existing Development contracts remain valid without workspace_setup; repository-declared preparation is an opt-in local operation and is not a test result.
+
 ## v2.39.4 (2026-12-21)
 
 ### Repository and protocol

@@ -12,6 +12,7 @@ Discover, do not invent:
 - `documentation`: current authoritative development/testing docs;
 - `working_directory`: where Development commands run;
 - `commands`: ordered cheap deterministic checks required before `READY_FOR_CI`;
+- optional `workspace_setup`: ordered repository-owned commands for COSFAC's local Developer workspace;
 - `required_services`: services the selected runner must make available;
 - `environment`: variable names only, never values;
 - `github.runner_labels`: the exact approved runner selector;
@@ -40,6 +41,14 @@ The adapter intentionally does not support local actions, dynamic action referen
 Setup actions execute after exact candidate verification and Development fingerprint recording, and before the first repository Development command. Their declaration participates in the Development fingerprint.
 
 The adapter does not decide which language/runtime/version a repository needs. Discover those versions from repository-owned manifests, workflows and development documentation.
+
+## Local COSFAC workspace preparation
+
+The optional top-level `workspace_setup` list is distinct from `github.setup`. It lets a trusted repository maintainer opt the repository base contract into deterministic, local preparation before COSFAC invokes its Developer. Each nonempty entry has exactly `id`, `command`, and `purpose`; IDs are unique within this list. Entries execute in order from the contract's `working_directory`, once per COSFAC run. Existing v1 contracts without the key remain unchanged, including their fingerprint and generated workflow bytes.
+
+COSFAC executes these approved commands with its current local Bash validation runner before the Developer, then supplies only their IDs and exit codes as a separate preparation summary. They do not count as Development validation, do not render into the GitHub workflow, and do not create reusable checks. The Developer must use the prepared runtime inside the isolated workspace and still run the focused test; Reviewer and terminal validation worktrees do not share the prepared artifacts.
+
+The preparation command runs as the current user. A disposable checkout is not a sandbox for host files, credentials, or network, and `validation=True` removes only COSFAC's documented credential variables. Only repositories and base revisions the operator trusts may declare this opt-in. Do not derive recipes from issue text, comments, candidates, model output, or the caller's environment. Never add local preparation to Qualification profiles or treat it as permission for remote Development, another project, global installation, or candidate-controlled setup.
 
 ## Example semantic input
 

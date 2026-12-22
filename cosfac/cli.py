@@ -105,9 +105,7 @@ def validate(work, config, key, candidate, runner, reused=()):
         raise RuntimeError("Validation working directory must be inside the candidate checkout")
     if not config[key]:
         raise RuntimeError(f"Repository declares no {key}")
-    if config["required_services"]:
-        raise DeliveryBlocked(f"Cannot verify required services in the local validation runtime: {', '.join(config['required_services'])}",
-                              "Verify the repository's required services in its authorized validation runtime.")
+    require_supported_services(config)
     bash = validation_shell(runner, directory)
     for name in config["environment"]:
         try:
@@ -143,6 +141,55 @@ def validate(work, config, key, candidate, runner, reused=()):
             raise RuntimeError(f"Validation {check['id']} modified the candidate")
         completed[identity] = f"{identity}: {shell} (exit 0)"
     return completed
+
+
+def require_supported_services(config):
+    if config["required_services"]:
+        services = ", ".join(config["required_services"])
+        raise DeliveryBlocked(f"Cannot verify required services in the local validation runtime: {services}",
+                              "Verify the repository's required services in an authorized validation runtime.")
+
+
+def prepare_workspace(work, validation, branch, base, runner, preparation):
+    entries = validation.get("workspace_setup", [])
+    directory = (work / validation["working_directory"]).resolve()
+    first_id = entries[0]["id"]
+    if not directory.is_relative_to(work.resolve()) or not directory.is_dir():
+        raise DeliveryBlocked(f"Workspace preparation {first_id} has an invalid working directory",
+                              "Restore a repository-local Development working directory before retrying.")
+
+    def require_clean_identity(identity):
+        try:
+            workspace_identity(work, branch, base, base)
+            if git(work, "status", "--porcelain"):
+                raise RuntimeError("workspace has tracked or untracked changes")
+        except (RuntimeError, OSError, ProcessFailed) as error:
+            raise DeliveryBlocked(f"Workspace preparation {identity} did not preserve the clean detached base identity",
+                                  "Reconcile the preserved workspace before retrying preparation.") from None
+
+    try:
+        bash = validation_shell(runner, directory)
+    except (DeliveryBlocked, RuntimeError, OSError):
+        raise DeliveryBlocked(f"Workspace preparation {first_id} cannot run in the local shell",
+                              "Restore the supported local Bash runtime before retrying preparation.") from None
+
+    for entry in entries:
+        identity = entry["id"]
+        require_clean_identity(identity)
+        progress(f"Preparing workspace: {identity}")
+        exit_code = None
+        failed = False
+        try:
+            runner([bash, "-c", entry["command"]], cwd=directory, validation=True)
+        except (ProcessFailed, RuntimeError, OSError, KeyboardInterrupt) as error:
+            failed = True
+            exit_code = getattr(error, "code", None)
+        require_clean_identity(identity)
+        if failed:
+            detail = f" (exit {exit_code})" if exit_code is not None else " (did not complete)"
+            raise DeliveryBlocked(f"Workspace preparation {identity} failed{detail}",
+                                  "Resolve the declared local workspace preparation failure before retrying.")
+        preparation["checks"].append({"id": identity, "exit_code": 0})
 
 
 def reusable_checks(development, qualification, approved):
@@ -443,9 +490,15 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         # Re-read before the cooperative claim. A different base must be inspected afresh.
         if github.inspect() != issue:
             raise RuntimeError("Issue or base changed during checkout preparation")
+        require_supported_services(validation)
         claim = github.start()
         result["last_state"] = "IN_PROGRESS"
         context = {**issue, "url": url, "number": number, "integrate": integrate}
+        if "workspace_setup" in validation:
+            result["stage"] = "workspace preparation"
+            result["preparation"] = {"base": base, "working_directory": validation["working_directory"], "checks": []}
+            prepare_workspace(work, validation, issue["branch"], base, runner, result["preparation"])
+            context["preparation"] = result["preparation"]
         feedback = ""
         for round_number in range(MAX_ROUNDS):
             result["stage"] = "Development and independent review"

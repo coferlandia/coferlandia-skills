@@ -27,6 +27,8 @@ A conforming contract identifies:
 - one Development gate whose allowed GREEN conclusion is `success`;
 - a deterministic SHA-256 fingerprint over the semantic contract.
 
+The optional top-level `workspace_setup` list is a separate COSFAC local surface. It is an explicit repository-base opt-in to ordered local preparation before Developer dispatch, uses the `commands` entry shape and `working_directory`, and contributes to the Development fingerprint. COSFAC does not render it into the remote workflow; it is not a GREEN validation command or evidence. Without the field, existing v1 behavior and renderer output are unchanged. Its execution uses the current user and is not isolated by the disposable checkout. Details and its trust boundary belong to the repository adapter's [local preparation contract](../../skills/meta/coferlandia-ci-adapter/references/development-validation-contract.md#local-cosfac-workspace-preparation).
+
 Schema v1 supports two submission shapes:
 
 ```text

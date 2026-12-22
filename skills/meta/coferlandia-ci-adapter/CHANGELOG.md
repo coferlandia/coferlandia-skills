@@ -1,5 +1,11 @@
 # Changelog — coferlandia-ci-adapter
 
+## 1.6.0 — 2026-12-22
+
+### Changed
+
+- Adds an optional fingerprinted Development workspace_setup contract and safely prepares repository-declared local runtimes before Developer dispatch.
+
 ## 1.5.2 — 2026-10-31
 
 ### Fixed

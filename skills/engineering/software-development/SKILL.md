@@ -11,7 +11,7 @@ compatibility: >
   GitHub is optional for Analyst/coding-agent execution; local fallback contracts use `.agent/`.
 metadata:
   author: community
-  version: "4.20"
+  version: "4.21"
   category: engineering
   status: active
   tested: "2026-12-06 - mode-aware Developer/Debugger termination, worker-role convergence, execution integrity, and reviewer separation covered by repository contract tests."
@@ -37,13 +37,13 @@ exists later in the lifecycle. Otherwise, if the request does not name a role, a
 
 | Request signal | Role |
 |---|---|
-| Explicit request for execution decomposition or control-authority assignment of a bounded material technical uncertainty | `analyst` |
+| Explicit request for technical-sufficiency assessment, execution decomposition, or control-authority assignment of a bounded material technical uncertainty | `analyst` |
 | Review, validate, or compare an implementation/diff with its work contract | `code-reviewer` |
 | Detailed executable work contract with resolved implementation direction and acceptance criteria | `coding-agent` |
 | Bug, regression, failing test, exception, or incorrect behavior | `debugger` |
 | Feature, functional improvement, new implementation, or approved refactor | `developer` |
 
-A detailed executable plan still routes directly to `coding-agent`. Decomposition must be requested or selected; bounded Analyst investigation requires material uncertainty and control-authority assignment. An expressly assigned read-only Developer evidence investigation follows [bounded investigation](references/bounded-analyst.md), not the ordinary implementation steps.
+A detailed executable plan still routes directly to `coding-agent` unless technical-sufficiency assessment or decomposition was explicitly requested or selected. A sufficiently executable direct plan does not require Analyst decomposition, and assessment does not require a separate Analyst invocation when the Planner performs it. Decomposition must be requested or selected; bounded Analyst investigation requires material uncertainty and control-authority assignment. An expressly assigned read-only Developer evidence investigation follows [bounded investigation](references/bounded-analyst.md), not the ordinary implementation steps.
 
 Use **development role** for the collective implementation/review roles. `analyst` is an
 analysis-only role and never implements production code.
@@ -176,6 +176,14 @@ In Controller-supervised mode, no subrole uses the direct-human exception. Contr
 
 Use `analyst` independently for broad technical analysis and execution decomposition, or for a control-authority-assigned bounded material uncertainty. For the latter, follow [bounded investigation](references/bounded-analyst.md) and return its result; the remaining Analyst steps apply to broad decomposition. Neither mode requires an execution controller, a coding agent, GitHub, or immediate implementation.
 
+### Technical sufficiency assessment
+
+When asked whether an issue/plan is executable, or when the Planner chooses whether more analysis is needed, assess sufficiency before decomposition. The Planner may assess it within planning; this does not require a separate Analyst invocation or create a new execution state. Check verifiable outcome/acceptance, clear scope and reserved decisions, resolved technical choices, worker-accessible contracts/fixtures/runtime/tests, and authorized sources for any required real evidence; scale analysis to the change.
+- **Sufficient:** give brief evidence and source references, then return the existing issue/plan unchanged. Create no graph, manifest, REQ IDs, synthetic coverage, extra approvals, or parallel representation; control may continue under existing authority.
+- **Requires analysis:** resolve supported in-scope uncertainty (reuse/mapping, compatibility, consumers, focused regressions). If the issue remains atomic, enrich the existing issue instead of decomposing it; decompose only independent units when the approved strategy calls for it, then reassess.
+- **Blocked:** name the exact missing material, source/owner, and next authorized action when facts, real evidence, or a reserved decision cannot be resolved. Return a reserved product, public-policy, privacy, or architecture decision to the Planner or control authority; do not mark the issue ready.
+
+Self-contained means the assigned worker can consume requirements from the approved repository/SHA, supplied artifact, or authorized controller snapshot. A link alone does not make material self-contained when the worker cannot access its contents. Do not substitute synthetic examples for required real evidence, install dependencies, retrieve production data, or test a future candidate as Analyst. Sufficiency does not approve execution, merge, Qualification, or environment readiness.
 Supported source contracts include:
 
 - a direct specification;
@@ -186,12 +194,11 @@ Supported source contracts include:
 
 ### Broad-context responsibility
 
-The Analyst owns broad system context so execution agents do not have to. The guiding principle is:
+For approved decomposition, the Analyst owns broad system context so execution agents do not have to. Sufficiency remains bounded to the decision/evidence above. The guiding principle is:
 
 > **Spend reasoning during analysis to save reasoning during execution.**
 
-Before decomposition, study the current repository without modifying production code. Inspect as
-applicable:
+Before decomposition, study the current repository without modifying production code. Inspect as applicable:
 
 - architecture/module boundaries and current implementation patterns;
 - reusable abstractions/components;
@@ -204,26 +211,18 @@ applicable:
 - dependencies/order between changes;
 - likely regression surfaces and existing characterization coverage.
 
-The Analyst may resolve internal implementation strategy, reuse, local refactors, dependency
-ordering, characterization coverage, and regression coverage **inside the source contract**.
+The Analyst may resolve implementation strategy, reuse, local refactors, dependency ordering, characterization, and regression coverage **inside the source contract**.
 
-The Analyst must not silently change product requirements, global scope, public contracts,
-compatibility guarantees, destructive migration policy, or irreversible product/architecture
-decisions not authorized by the source contract. If no viable solution exists inside those
-boundaries, return the conflict to the control authority.
+The Analyst must not silently change product requirements, global scope, public contracts, compatibility guarantees, destructive migration policy, or unauthorized irreversible product/architecture decisions. Return conflicts with no viable in-scope solution to the control authority.
 
 ### Task quality gates
 
-Every published task must be:
+These task quality gates apply only to Analyst-decomposed work. A brief sufficiency assessment does not create a task graph or manifest. Every published task must be:
+1. **Atomic** — one observable outcome, one technical responsibility, one independently reviewable implementation unit.
+2. **Self-contained** — material implementation information is explicit or referenced in content actually available to the worker; an inaccessible link is insufficient.
+3. **Low-context** — material architecture/reuse/dependency/compatibility/regression decisions are resolved so the worker needs bounded context, not a line-by-line prescription.
 
-1. **Atomic** — one observable outcome, one technical responsibility, one independently reviewable
-   implementation unit.
-2. **Self-contained** — all material implementation information is explicit or directly referenced.
-3. **Low-context** — broad architecture/reuse/dependency/compatibility/regression decisions have
-   already been resolved so the worker needs only bounded local context.
-
-A task is not ready while material architectural, compatibility, dependency, reuse, or regression
-decisions remain for the coding agent.
+A task is not ready while material architectural, compatibility, dependency, reuse, or regression decisions remain for the coding agent.
 
 The mental gate is:
 
@@ -231,9 +230,7 @@ The mental gate is:
 
 If not, split, enrich, or redesign the task.
 
-Reject/rewrite tasks that mix independent outcomes, bundle separable refactors/features, hide
-dependencies, leave architecture choices to the worker, require a later task to restore repository
-correctness, or use vague instructions such as `update as needed` or `refactor where appropriate`.
+Reject/rewrite tasks that mix independent outcomes, bundle separable refactors/features, hide dependencies, leave architecture choices to the worker, require a later task to restore correctness, or use vague instructions such as `update as needed` or `refactor where appropriate`.
 
 ### Contract coverage gate
 For Analyst-decomposed work, existing `## Traceability` must cover every mandatory source obligation (including shared constraints/compatibility) with stable `REQ-*` IDs, each mapped exactly once to task(s) or an explicitly authorized `not-applicable` reason; omitted, duplicate, unassigned, or unknown mappings are not execution-ready.
@@ -266,8 +263,7 @@ behavior that must remain unchanged, known consumers/use cases, characterization
 regression validation. Shared behavior without a defined regression surface is not execution-ready.
 
 ### Analyst output modes
-Analyst writes exactly one complete representation per invocation. It never manually mirrors or
-continuously synchronizes GitHub and local work-item files.
+These representation rules apply to broad decomposition. A brief sufficiency decision returns in the existing authorized conversation/issue without a parallel artifact. Analyst writes exactly one complete representation per invocation when performing broad decomposition and never manually mirrors or continuously synchronizes GitHub/local work-item files.
 
 **GitHub mode:** when GitHub is available and selected by the workflow, the Epic/task Issues are the
 active contracts. Create native sub-issues when supported; otherwise use the repository's explicit
@@ -299,6 +295,8 @@ gates. It never implements production code, creates implementation commits, or a
 reviewer.
 
 ### Analyst handoff
+Use the template below for decomposition. For sufficiency, report the decision, brief evidence/source references, resolved or pending material, and exact blocker in the existing authorized conversation/issue; emit no graph-only fields or new machine-readable state.
+
 ```md
 ## Analyst handoff: {initiative}
 
@@ -471,6 +469,7 @@ affects them.
   `coding-agent` unless decomposition was explicitly requested/selected.
 - **Analyst merely splits headings:** wrong. Analyst owns broad context and must resolve material
   implementation/reuse/dependency/regression decisions before publishing low-context tasks.
+- **Requiring a separate Analyst call or graph for every issue:** wrong. Planner may assess sufficiency; block on unavailable required real evidence or inaccessible material sources.
 - **Low-context means under-specified:** wrong. It means context was preprocessed and narrowed.
 - **Coding-agent assumes controller credentials in Controller-supervised mode:** wrong. It receives the bounded contract/context needed for its role; controller-specific GitHub or runtime credentials are not generic worker requirements.
 - **Direct human task silently creates a worktree:** wrong. The human-selected current branch or

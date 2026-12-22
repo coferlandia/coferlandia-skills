@@ -196,7 +196,12 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.39.4 — 2026-12-21**
+**v2.40.0 — 2026-12-22**
+
+| Changed skill | Version | Main change |
+|---|---:|---|
+| coferlandia-ci-adapter | 1.6.0 | Adds an optional fingerprinted Development workspace_setup contract and safely prepares repository-declared local runtimes before Developer dispatch. |
+| software-development | 4.21 | Defines a bounded technical-sufficiency assessment that preserves direct execution, blocks unavailable real evidence and inaccessible required sources, and applies decomposition gates only to decomposed work. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
@@ -210,6 +215,14 @@ The disposable checkout protects the caller's working tree; it is not a security
 Commands and candidate code can access local files, persisted credentials and network.
 Use COSFAC only with repositories and code you control and trust. The Developer and Reviewer
 remain separate Codex sessions with `workspace-write` and `read-only` role sandboxes.
+
+A trusted repository may optionally declare `workspace_setup` in
+`.coferlandia/development/validation.json`. COSFAC runs those ordered commands once in the
+isolated checkout before Developer dispatch and passes a separate preparation summary to both
+roles. Setup is not candidate validation and does not add a green check. It executes as the
+current user; the disposable checkout does not isolate host files, credentials, or network.
+Declare it only in a repository revision you trust. Existing contracts without the field are
+unchanged.
 
 Install COSFAC from a persistent Coferlandia Skills checkout with Python 3.11+ and uv.
 The editable install lets it use that checkout's delivery contracts.
