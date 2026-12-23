@@ -1479,6 +1479,7 @@ class GitHubTargetResolutionTest(unittest.TestCase):
 
         with patch.object(adapter, "api", side_effect=api), patch("cosfac.runtime.git", side_effect=git):
             issue = adapter.inspect()
+            adapter.api = api
             return (issue, adapter) if return_adapter else issue
 
     def test_matching_default_and_integration_target_remains_supported(self):
