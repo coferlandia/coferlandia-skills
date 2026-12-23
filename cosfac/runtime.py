@@ -211,12 +211,14 @@ class GitHub:
                         or pull.get("number") != int(match.group(1))):
                     continue
                 if (pull_references_issue(self.repo, self.number, pull.get("body"))
-                        and pull.get("state") == "open"):
+                        and pull.get("state") == "open"
+                        and pull.get("head", {}).get("ref") != f"cosfac/issue-{self.number}"):
                     raise RuntimeError(f"Existing linked PR: {source_url}")
                 continue
         prs = self.api(f"{self.endpoint}/pulls?state=all&head={self.repo.split('/')[0]}:cosfac/issue-{self.number}")
-        if any(pr.get("state") == "open" for pr in prs):
-            raise RuntimeError(f"Active COSFAC PR: {next(pr['html_url'] for pr in prs if pr.get('state') == 'open')}")
+        active = [pr for pr in prs if pr.get("state") == "open"]
+        if len(active) > 1:
+            raise RuntimeError("Multiple active COSFAC PRs exist for this issue")
         existing = git(self.checkout, "ls-remote", "origin", f"refs/heads/cosfac/issue-{self.number}")
         if existing and not prs:
             raise RuntimeError(f"Active COSFAC branch without a PR: {existing}")
@@ -226,6 +228,21 @@ class GitHub:
             self.default_branch, self.development_base, issue.get("body") or "", comments, self.login
         )
         target_sha = self.ref(self.integration_target)
+        resumed_pr = active[0] if active else None
+        if resumed_pr:
+            expected_branch = f"cosfac/issue-{self.number}"
+            if (resumed_pr.get("head", {}).get("ref") != expected_branch
+                    or resumed_pr.get("head", {}).get("repo", {}).get("full_name", "").lower() != self.repo.lower()
+                    or resumed_pr.get("base", {}).get("ref") != self.integration_target
+                    or resumed_pr.get("base", {}).get("repo", {}).get("full_name", "").lower() != self.repo.lower()
+                    or not pull_references_issue(self.repo, self.number, resumed_pr.get("body"))
+                    or resumed_pr.get("draft") is not True
+                    or not re.fullmatch(r"[0-9a-f]{40}", resumed_pr.get("head", {}).get("sha", ""))):
+                raise RuntimeError(f"Existing COSFAC PR identity conflicts with issue policy: {resumed_pr.get('html_url')}")
+            self.published = resumed_pr["number"]
+            resumed_pr = {"url": resumed_pr["html_url"], "number": resumed_pr["number"],
+                          "head": resumed_pr["head"]["sha"], "base": resumed_pr["base"]["sha"],
+                          "branch": resumed_pr["head"]["ref"], "draft": True}
         self.approved_body = issue.get("body") or ""
         referenced_issues = self.referenced_issues(self.approved_body)
         return {"title": issue["title"], "body": self.approved_body,
@@ -234,7 +251,7 @@ class GitHub:
                 "base": target_sha, "comments": [
                     {"author": item["user"]["login"], "body": item["body"], "url": item["html_url"]}
                     for item in comments
-                ], "referenced_issues": referenced_issues}
+                ], "referenced_issues": referenced_issues, "existing_pr": resumed_pr}
 
     def start(self):
         body = f"<!-- cosfac:v1 -->\nCOSFAC: IN_PROGRESS\nStarted: {datetime.now(timezone.utc).isoformat()}"

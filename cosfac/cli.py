@@ -30,6 +30,22 @@ def create_workspace(number, parent):
     return root.resolve()
 
 
+def resumable_workspace(number, parent, branch, candidate, base):
+    parent = Path(parent or tempfile.gettempdir())
+    matches = []
+    for root in parent.glob(f"cosfac-{number}-*"):
+        work = root / "work"
+        if not work.exists():
+            continue
+        try:
+            if (git(work, "rev-parse", "HEAD") == candidate and not git(work, "status", "--porcelain")
+                    and workspace_identity(work, branch, candidate, base)):
+                matches.append((root.resolve(), work.resolve()))
+        except (RuntimeError, OSError, ValueError):
+            continue
+    return matches[0] if len(matches) == 1 else None
+
+
 def checked_repo(url, checkout):
     match = ISSUE_URL.fullmatch(url)
     if not match:
@@ -43,7 +59,12 @@ def checked_repo(url, checkout):
     return match[1], int(match[2])
 
 
-def configuration(work, file):
+def configuration(work, file, revision=None):
+    if revision is not None:
+        value = json.loads(git(work, "show", f"{revision}:{file}"))
+        if not isinstance(value, dict):
+            raise RuntimeError(f"Invalid repository contract {file}")
+        return value
     path = work / file
     if path.is_symlink() or not path.resolve().is_relative_to(work.resolve()) or not path.is_file():
         raise RuntimeError(f"Missing repository contract {file}")
@@ -572,21 +593,34 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         result.update(base=base, default_branch=issue["default_branch"],
                       development_base=issue["development_base"],
                       integration_target=issue["integration_target"])
-        root = create_workspace(number, workspace_root)
-        work = root / "work"
+        reusable = resumable_workspace(number, workspace_root, issue["branch"],
+                                       issue["existing_pr"]["head"], base) if issue.get("existing_pr") else None
+        root, work = reusable if reusable else (create_workspace(number, workspace_root), None)
+        work = work or root / "work"
         progress(f"Preparing isolated checkout at {work}")
-        git(checkout, "clone", "--no-hardlinks", "--no-checkout", "--", str(checkout), str(work))
-        if not git(work, "cat-file", "-t", base, allow_failure=True):
-            git(work, "fetch", "--no-tags", git(checkout, "remote", "get-url", "origin"), base)
-        git(work, "checkout", "--detach", base)
-        prepare_base_ref(work, issue["branch"], base, github.fetch_base)
+        resumed = issue.get("existing_pr")
+        if not reusable:
+            git(checkout, "clone", "--no-hardlinks", "--no-checkout", "--", str(checkout), str(work))
+            if not git(work, "cat-file", "-t", base, allow_failure=True):
+                git(work, "fetch", "--no-tags", git(checkout, "remote", "get-url", "origin"), base)
+            git(work, "checkout", "--detach", base)
+            prepare_base_ref(work, issue["branch"], base, github.fetch_base)
+        if resumed:
+            if github.snapshot(resumed["url"]) != (resumed["head"], resumed["base"]):
+                raise RuntimeError("Existing COSFAC PR changed during recovery preflight")
+            if not reusable:
+                git(work, "fetch", "--no-tags", "origin", resumed["head"])
+                git(work, "checkout", "--detach", resumed["head"])
+            result.update(pr=resumed["url"], candidate=resumed["head"],
+                          published_candidate=resumed["head"], published_branch=resumed["branch"],
+                          base_observed=base, last_state="PR_PUBLISHED")
         for key in ("user.name", "user.email"):
             value = git(checkout, "config", "--get", key, allow_failure=True)
             if value:
                 git(work, "config", key, value)
         result["workspace"] = str(work)
-        validation = configuration(work, DEVELOPMENT)
-        config = configuration(work, PROFILE)
+        validation = configuration(work, DEVELOPMENT, base if resumed else None)
+        config = configuration(work, PROFILE, base if resumed else None)
         development_contract = contract_module("development")
         development_contract.validate_development_contract(validation, verify_fingerprint=True)
         profile_contract = contract_module("profile")
@@ -601,13 +635,20 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         claim = github.start()
         result["last_state"] = "IN_PROGRESS"
         context = {**issue, "url": url, "number": number, "integrate": integrate}
-        if "workspace_setup" in validation:
+        if "workspace_setup" in validation and not resumed:
             result["stage"] = "workspace preparation"
             result["preparation"] = {"base": base, "working_directory": validation["working_directory"], "checks": []}
             prepare_workspace(work, validation, issue["branch"], base, runner, result["preparation"])
             context["preparation"] = result["preparation"]
         feedback = ""
+        if resumed:
+            result["stage"] = "Independent Review"
+            assessment = independent_review(work, root, worker, context, result, {}, 0)
+            qualify(work, root, github, worker, context, result, assessment, validation, config,
+                    fingerprint, runner, 0)
         for round_number in range(MAX_ROUNDS):
+            if resumed:
+                break
             result["stage"] = "Development and independent review"
             try:
                 parent = result.get("published_candidate", base)

@@ -35,6 +35,8 @@ class GitHub:
         self.finish_error = False
         self.advance_on_publish = None
         self.remote_failure = False
+        self.existing_pr = None
+        self.interrupt_after_publish = False
 
     def inspect(self):
         if not self.write:
@@ -45,7 +47,8 @@ class GitHub:
                 "comments": [], "default_branch": self.default_branch,
                 "development_base": self.development_base, "integration_target": self.integration_target,
                 "branch": self.integration_target, "base": self.base,
-                "referenced_issues": getattr(self, "referenced_issues", [])}
+                "referenced_issues": getattr(self, "referenced_issues", []),
+                "existing_pr": self.existing_pr}
 
     def start(self):
         self.events.append("IN_PROGRESS")
@@ -60,6 +63,10 @@ class GitHub:
     def publish(self, work, branch, candidate, title):
         assert git(work, "rev-parse", "HEAD") == candidate
         self.candidate = candidate
+        if self.interrupt_after_publish:
+            git(work, "push", str(self.repo), f"{candidate}:refs/heads/{branch}")
+            self.existing_pr = {"url": "https://github.com/example/product/pull/15", "number": 15,
+                                "head": candidate, "base": self.base, "branch": branch, "draft": True}
         if self.advance_on_publish:
             self.base = self.advance_on_publish
         self.events.append("draft")
@@ -72,6 +79,9 @@ class GitHub:
         self.events.append("updated")
 
     def snapshot(self, pr):
+        if self.interrupt_after_publish and self.existing_pr:
+            self.interrupt_after_publish = False
+            raise RuntimeError("simulated interruption after publication")
         return self.candidate, self.base
 
     def ref(self, branch):
@@ -683,6 +693,25 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(result["published_candidate"], result["candidate"])
         self.assertEqual(self.github.events.count("updated"), 0)
         self.assertTrue(any("qualification" in item for item in result["validations"]))
+
+    def test_interrupted_publication_resumes_candidate_and_compatible_workspace(self):
+        from cosfac.cli import deliver
+
+        self.github.interrupt_after_publish = True
+        interrupted = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
+        candidate = self.github.existing_pr["head"]
+
+        result = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(result["pr"], self.github.existing_pr["url"])
+        self.assertEqual(result["candidate"], candidate)
+        self.assertEqual(result["workspace"], interrupted["workspace"])
+        self.assertEqual(self.developments, 1)
+        self.assertEqual(self.github.events.count("draft"), 1)
+        self.assertEqual(self.github.events.count("updated"), 0)
+        self.assertIn("independent-review", self.github.events)
+        self.assertIn("State: READY_FOR_CI", self.github.events)
 
     def test_unverified_service_blocks_without_correction_or_publication(self):
         self.change_contract(".coferlandia/development/validation.json",
