@@ -123,57 +123,6 @@ def direct_issue_references(repository, body):
     return references
 
 
-def validate_marker_reconciliation(comments, login):
-    markers = [item for item in comments if "<!-- cosfac:v1 -->" in (item.get("body") or "")]
-    reconciliations = [item for item in comments
-                       if (item.get("body") or "").startswith("<!-- cosfac-reconciliation:v1 -->")]
-    required = {
-        "Last observed state": "IN_PROGRESS",
-        "Workspace reviewed": "NO_CANDIDATE_CHANGES",
-        "Remote branch verified absent": "YES",
-        "PR verified absent": "YES",
-        "Retry authorized": "YES",
-    }
-    for marker in markers:
-        body = marker.get("body") or ""
-        lines = set(body.splitlines())
-        statuses = [line for line in body.splitlines() if line.startswith("COSFAC: ")]
-        status_fields = [line for line in body.splitlines() if line.startswith("status:")]
-        issue_fields = [line for line in body.splitlines() if line.startswith("issue:")]
-        states = [line for line in body.splitlines() if line.startswith("last_state:")]
-        marker_issue = marker.get("html_url", "").split("#", 1)[0]
-        if (marker.get("user", {}).get("login") != login
-                or statuses != ["COSFAC: BLOCKED"]
-                or status_fields != ["status: BLOCKED"]
-                or issue_fields != [f"issue: {marker_issue}"]
-                or states != ["last_state: IN_PROGRESS"]
-                or any(re.match(r"^(?:candidate|pr|published_branch|published_candidate):\s*\S+", line)
-                       for line in lines)):
-            raise RuntimeError(f"Existing COSFAC marker requires reconciliation: {marker.get('html_url', '')}")
-        reference_line = f"Reconciles: {marker.get('html_url', '')}"
-        referencing = [item for item in reconciliations
-                       if item.get("user", {}).get("login") == login
-                       and item.get("id", 0) > marker.get("id", 0)
-                       and reference_line in (item.get("body") or "").splitlines()]
-        if len(referencing) != 1:
-            raise RuntimeError(f"Existing COSFAC marker requires reconciliation: {marker.get('html_url', '')}")
-        matching = []
-        for item in referencing:
-            reconciliation_lines = (item.get("body") or "").splitlines()
-            reference = [line for line in reconciliation_lines if line.startswith("Reconciles:")]
-            fields = {prefix: [line for line in reconciliation_lines if line.startswith(f"{prefix}:")]
-                      for prefix in required}
-            if (item.get("user", {}).get("login") == login
-                    and item.get("id", 0) > marker.get("id", 0)
-                    and reference == [reference_line]
-                    and all(values == [f"{prefix}: {value}"]
-                            for prefix, values in fields.items()
-                            for value in [required[prefix]])):
-                matching.append(item)
-        if len(matching) != 1:
-            raise RuntimeError(f"Existing COSFAC marker requires reconciliation: {marker.get('html_url', '')}")
-
-
 class GitHub:
     def __init__(self, repo, number, checkout):
         self.repo = repo
@@ -245,7 +194,6 @@ class GitHub:
         if issue["state"] != "open":
             raise RuntimeError(f"Issue is {issue['state']}: {self.url}")
         comments = self.pages(f"{self.issue}/comments")
-        validate_marker_reconciliation(comments, self.login)
         for event in self.pages(f"{self.issue}/timeline"):
             source = event.get("source", {}).get("issue", {})
             source_url = source.get("html_url", "")
@@ -257,24 +205,21 @@ class GitHub:
                     raise RuntimeError(f"Cannot verify cross-referenced PR for issue: {self.url}")
                 try:
                     pull = self.api(f"{self.endpoint}/pulls/{match.group(1)}")
-                except (RuntimeError, OSError, ValueError, KeyError, TypeError) as error:
-                    raise RuntimeError(f"Cannot verify cross-referenced PR for issue: {self.url}") from error
+                except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+                    continue
                 if (pull.get("html_url", "").lower() != source_url.lower()
                         or pull.get("number") != int(match.group(1))):
-                    raise RuntimeError(f"Cannot verify cross-referenced PR for issue: {self.url}")
-                if pull_references_issue(self.repo, self.number, pull.get("body")):
+                    continue
+                if (pull_references_issue(self.repo, self.number, pull.get("body"))
+                        and pull.get("state") == "open"):
                     raise RuntimeError(f"Existing linked PR: {source_url}")
                 continue
-            if "pull_request" in source:
-                raise RuntimeError(f"Cannot verify linked PR relation for issue: {self.url}")
-            if event.get("event") in {"connected", "referenced"}:
-                raise RuntimeError(f"Existing linked work needs reconciliation: {self.url}")
         prs = self.api(f"{self.endpoint}/pulls?state=all&head={self.repo.split('/')[0]}:cosfac/issue-{self.number}")
-        if prs:
-            raise RuntimeError(f"Existing COSFAC PR: {prs[0]['html_url']}")
+        if any(pr.get("state") == "open" for pr in prs):
+            raise RuntimeError(f"Active COSFAC PR: {next(pr['html_url'] for pr in prs if pr.get('state') == 'open')}")
         existing = git(self.checkout, "ls-remote", "origin", f"refs/heads/cosfac/issue-{self.number}")
-        if existing:
-            raise RuntimeError(f"Existing COSFAC branch: {existing}")
+        if existing and not prs:
+            raise RuntimeError(f"Active COSFAC branch without a PR: {existing}")
         self.default_branch = repo["default_branch"]
         self.development_base = git(self.checkout, "branch", "--show-current")
         self.integration_target = resolve_integration_target(

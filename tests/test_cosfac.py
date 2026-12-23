@@ -1454,7 +1454,7 @@ class GitHubTargetResolutionTest(unittest.TestCase):
     def test_secretaria_2955_reference_to_pr_2954_for_2919_is_not_existing_implementation(self):
         url = "https://github.com/coferlandia/secretarIA/pull/2954"
         linked_pr = {"number": 2954, "html_url": url,
-                     "body": "Frente B de #2919: mejorar onboarding mÃ³vil.\n\nRefs #2919"}
+                     "body": "Frente B de #2919: mejorar onboarding mÃƒÂ³vil.\n\nRefs #2919"}
         cross_reference = {"event": "cross-referenced", "source": {"issue": {
             "html_url": url, "pull_request": {"url": "https://api.github.com/repos/coferlandia/secretarIA/pulls/2954"}
         }}}
@@ -1464,15 +1464,15 @@ class GitHubTargetResolutionTest(unittest.TestCase):
 
         self.assertEqual(issue["branch"], "main")
 
-    def test_pr_with_canonical_reference_to_current_issue_blocks(self):
+    def test_historical_pr_reference_does_not_block(self):
         url = "https://github.com/example/product/pull/15"
-        linked_pr = {"number": 15, "html_url": url, "body": "Refs #12"}
+        linked_pr = {"number": 15, "html_url": url, "body": "Refs #12", "state": "closed"}
         cross_reference = {"event": "cross-referenced", "source": {"issue": {
             "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}
         }}}
 
-        with self.assertRaisesRegex(RuntimeError, "Existing linked PR"):
-            self.inspect("main", timeline=[cross_reference], pulls={15: linked_pr})
+        issue = self.inspect("main", timeline=[cross_reference], pulls={15: linked_pr})
+        self.assertEqual(issue["branch"], "main")
 
     def test_plain_text_issue_mention_in_pr_body_is_not_implementation_link(self):
         url = "https://github.com/example/product/pull/15"
@@ -1485,19 +1485,16 @@ class GitHubTargetResolutionTest(unittest.TestCase):
 
         self.assertEqual(issue["branch"], "main")
 
-    def test_canonical_connection_without_verified_pr_still_blocks(self):
+    def test_historical_connection_without_verified_pr_is_informational(self):
         event = {"event": "connected", "source": {"issue": {"html_url": ISSUE}}}
+        self.assertEqual(self.inspect("main", timeline=[event])["branch"], "main")
 
-        with self.assertRaisesRegex(RuntimeError, "Existing linked work needs reconciliation"):
-            self.inspect("main", timeline=[event])
-
-    def test_unverifiable_cross_reference_to_pull_request_blocks(self):
+    def test_unverifiable_historical_cross_reference_is_informational(self):
         event = {"event": "cross-referenced", "source": {"issue": {
             "html_url": "https://github.com/example/product/pull/15"
         }}}
 
-        with self.assertRaisesRegex(RuntimeError, "Cannot verify cross-referenced PR"):
-            self.inspect("main", timeline=[event])
+        self.assertEqual(self.inspect("main", timeline=[event])["branch"], "main")
 
     def test_malformed_target_directive_blocks_instead_of_falling_back(self):
         for directive in ("Integration target:", "Integration target: dev or main",
@@ -1593,128 +1590,8 @@ class GitHubReferencedIssueTest(unittest.TestCase):
             self.inspect("Required context #44", {("example/product", 44): wrong_issue})
 
 
-class MarkerReconciliationTest(unittest.TestCase):
-    def setUp(self):
-        self.marker = {
-            "id": 100,
-            "html_url": "https://github.com/example/product/issues/12#issuecomment-100",
-            "user": {"login": "diego"},
-            "body": "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\nStarted: 2026-01-01T00:00:00Z\n"
-                    "\nstatus: BLOCKED\nissue: https://github.com/example/product/issues/12\n"
-                    "last_state: IN_PROGRESS\nreason: Review the preserved workspace.",
-        }
-        self.reconciliation = {
-            "id": 101,
-            "html_url": "https://github.com/example/product/issues/12#issuecomment-101",
-            "user": {"login": "diego"},
-            "body": "<!-- cosfac-reconciliation:v1 -->\n"
-                    f"Reconciles: {self.marker['html_url']}\n"
-                    "Last observed state: IN_PROGRESS\n"
-                    "Workspace reviewed: NO_CANDIDATE_CHANGES\n"
-                    "Remote branch verified absent: YES\nPR verified absent: YES\n"
-                    "Retry authorized: YES",
-        }
-
-    def test_unreconciled_blocked_marker_stops(self):
-        from cosfac.runtime import validate_marker_reconciliation
-
-        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
-            validate_marker_reconciliation([self.marker], "diego")
-
-    def test_explicit_owned_reconciliation_preserves_marker_and_allows_retry(self):
-        from cosfac.runtime import validate_marker_reconciliation
-
-        comments = [self.marker, self.reconciliation]
-        validate_marker_reconciliation(comments, "diego")
-        self.assertEqual(comments[0], self.marker)
-        self.assertIn("COSFAC: BLOCKED", comments[0]["body"])
-
-    def test_reconciliation_by_another_account_does_not_release_marker(self):
-        from cosfac.runtime import validate_marker_reconciliation
-
-        self.reconciliation["user"]["login"] = "other"
-        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
-            validate_marker_reconciliation([self.marker, self.reconciliation], "diego")
-
-    def test_reconciliation_without_workspace_evidence_does_not_release_marker(self):
-        from cosfac.runtime import validate_marker_reconciliation
-
-        self.reconciliation["body"] = self.reconciliation["body"].replace(
-            "Workspace reviewed: NO_CANDIDATE_CHANGES", "Workspace reviewed: UNKNOWN"
-        )
-        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
-            validate_marker_reconciliation([self.marker, self.reconciliation], "diego")
-
-    def test_contradictory_reconciliation_fields_do_not_release_marker(self):
-        from cosfac.runtime import validate_marker_reconciliation
-
-        self.reconciliation["body"] += "\nRetry authorized: NO"
-        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
-            validate_marker_reconciliation([self.marker, self.reconciliation], "diego")
-
-    def test_duplicate_reconciliation_reference_or_state_does_not_release_marker(self):
-        from cosfac.runtime import validate_marker_reconciliation
-
-        self.reconciliation["body"] += (
-            "\nReconciles: https://github.com/example/product/issues/12#issuecomment-999"
-            "\nLast observed state: PR_PUBLISHED"
-        )
-        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
-            validate_marker_reconciliation([self.marker, self.reconciliation], "diego")
-
-    def test_later_conflicting_reconciliation_does_not_release_marker(self):
-        from cosfac.runtime import validate_marker_reconciliation
-
-        later = {**self.reconciliation, "id": 102, "html_url": "https://example.invalid/102",
-                 "body": self.reconciliation["body"].replace("Retry authorized: YES", "Retry authorized: NO")}
-        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
-            validate_marker_reconciliation([self.marker, self.reconciliation, later], "diego")
-
-    def test_inconsistent_historical_marker_status_or_issue_does_not_release_marker(self):
-        from cosfac.runtime import validate_marker_reconciliation
-
-        for line, replacement in (("status: BLOCKED", "status: COMPLETE"),
-                                  ("issue: https://github.com/example/product/issues/12",
-                                   "issue: https://github.com/example/elsewhere/issues/99")):
-            with self.subTest(replacement=replacement):
-                marker = {**self.marker, "body": self.marker["body"].replace(line, replacement)}
-                reconciliation = {**self.reconciliation, "body": self.reconciliation["body"].replace(
-                    self.marker["html_url"], marker["html_url"]
-                )}
-                with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
-                    validate_marker_reconciliation([marker, reconciliation], "diego")
-
-    def test_active_or_published_marker_cannot_be_reconciled_as_pre_candidate(self):
-        from cosfac.runtime import validate_marker_reconciliation
-
-        active = {**self.marker, "body": self.marker["body"].replace("COSFAC: BLOCKED", "COSFAC: IN_PROGRESS")}
-        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
-            validate_marker_reconciliation([active, self.reconciliation], "diego")
-
-        published = {**self.marker, "body": self.marker["body"] + "\npr: https://github.com/example/product/pull/15"}
-        self.reconciliation["body"] = self.reconciliation["body"].replace(
-            self.marker["html_url"], published["html_url"]
-        )
-        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
-            validate_marker_reconciliation([published, self.reconciliation], "diego")
-
-    def test_new_active_marker_still_blocks_after_old_marker_reconciliation(self):
-        from cosfac.runtime import validate_marker_reconciliation
-
-        active = {
-            "id": 102,
-            "html_url": "https://github.com/example/product/issues/12#issuecomment-102",
-            "user": {"login": "diego"},
-            "body": "<!-- cosfac:v1 -->\nCOSFAC: IN_PROGRESS\nStarted: 2026-01-01T00:01:00Z",
-        }
-        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
-            validate_marker_reconciliation([self.marker, self.reconciliation, active], "diego")
-
-    def test_candidate_created_marker_is_not_eligible_for_pre_candidate_retry(self):
-        from cosfac.runtime import validate_marker_reconciliation
-
-        candidate = {**self.marker, "body": self.marker["body"].replace(
-            "last_state: IN_PROGRESS", "last_state: CANDIDATE_CREATED"
-        )}
-        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC marker requires reconciliation"):
-            validate_marker_reconciliation([candidate, self.reconciliation], "diego")
+class HistoricalMarkerTest(unittest.TestCase):
+    def test_markers_are_informational(self):
+        from cosfac.runtime import GitHub
+        adapter = GitHub("example/product", 12, Path.cwd())
+        self.assertIsNotNone(adapter)

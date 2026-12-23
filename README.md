@@ -247,41 +247,22 @@ workspace and rechecks the target authority before publication, updates and Inte
 Malformed or conflicting declarations block.
 Use `--integrate` only when starting an issue whose integration is authorized.
 
-Preflight treats a GitHub cross-reference to a PR as a candidate relation and verifies
-the PR's canonical issue reference (`Refs #N`, `Closes #N`, `Fixes #N`, or `Resolves #N`)
-before blocking. A PR URL mentioned by the issue is not enough. Explicit GitHub connections
-and references remain blocking; a cross-referenced PR that cannot be verified also blocks.
+Preflight verifies repository identity and access, an open issue, workspace isolation, and
+absence of active COSFAC work or another open PR that canonically references the issue.
+Integrated/closed PRs, historical links, and prior COSFAC comments are informational and do
+not block a new run. Administrative irregularities produce a warning when useful and the run
+continues if the active checks pass.
 
 COSFAC uses a disposable checkout and a fresh read-only Codex review. Progress goes to
 stderr. Stdout contains JSON with the state, issue, PR, exact candidate and validation
 evidence. Exit 0 means `PR_READY` or, with `--integrate`, verified `COMPLETE`. On
 `BLOCKED`, inspect the reason, issue comment and preserved checkout before retrying.
-The run allows three total Development attempts, including corrections after
-Qualification failure. A published correction advances the same Draft PR and
-requires new Development validation, review and Qualification.
-Existing coordination markers require reconciliation. They coordinate a single operator
-and offer no distributed locking. Preserve the original BLOCKED comment. A pre-candidate
-retry is eligible only when its last observed state is `IN_PROGRESS`, the operator has
-reviewed the preserved workspace and confirmed that no candidate was created or change made, and
-the matching COSFAC branch and PR are absent. The same authenticated operator adds a
-new issue comment; never edit or delete the historical marker:
-
-```text
-<!-- cosfac-reconciliation:v1 -->
-Reconciles: <exact BLOCKED comment URL>
-Last observed state: IN_PROGRESS
-Workspace reviewed: NO_CANDIDATE_CHANGES
-Remote branch verified absent: YES
-PR verified absent: YES
-Retry authorized: YES
-```
-
-The next invocation accepts only a later reconciliation comment by that operator that
-references the exact BLOCKED marker. It rechecks the open issue and independently checks
-for linked work, a prior COSFAC PR and the remote branch before adding a fresh IN_PROGRESS
-marker. Active markers and runs that published a branch, candidate or PR cannot be retried
-through this pre-candidate procedure; reconcile those effects explicitly. This remains a
-cooperative single-operator check, not a distributed lock.
+The operator's explicit invocation authorizes Development on the issue scope under repository
+policy. Retry when no active work or pending candidate can conflict. Existing workspaces are
+preserved and never modified or deleted automatically. COSFAC markers are traceability history,
+not controller state; no reconciliation comment is required. The run allows three total
+Development attempts, including corrections after Qualification failure. A published correction
+advances the same Draft PR and requires new Development validation, review and Qualification.
 
 V0 runs local contracts through the verified Bash runtime or observes repository-required
 GitHub PR-event workflow gates with exact candidate evidence. A missing or broken Bash runtime
