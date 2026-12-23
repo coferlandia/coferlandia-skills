@@ -37,6 +37,7 @@ class GitHub:
         self.remote_failure = False
         self.existing_pr = None
         self.interrupt_after_publish = False
+        self.development_failure = False
 
     def inspect(self):
         if not self.write:
@@ -207,6 +208,9 @@ class DeliveryTest(unittest.TestCase):
             self.github.events.append("development-review-" + context["review_phase"])
             self.assertEqual(context["candidate"], git(cwd, "rev-parse", "HEAD"))
             self.assertTrue(context["unrun_checks"])
+            if self.github.development_failure:
+                self.github.development_failure = False
+                return {"status": "fix", "detail": "Fix arca_mcp.py and service.py findings"}
             return {"status": "pass", "detail": "pre-submission review passed"}
         self.review_bases.append(context["base"])
         self.github.events.append("independent-review")
@@ -733,6 +737,38 @@ class DeliveryTest(unittest.TestCase):
         self.assertIn("State: READY_FOR_CI", self.github.events)
         resumed_events = self.github.events[self.github.events.index("draft") + 1:]
         self.assertLess(resumed_events.index("remote-development"), resumed_events.index("independent-review"))
+
+    def test_resumed_pr_development_review_finding_corrects_same_pr_then_requalifies(self):
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["required_services"].append("Docker"),
+            config["github"].__setitem__("runner_labels", ["self-hosted", "docker"]),
+            config["github"]["submission"].__setitem__("trigger", {
+                "kind": "pull-request-label", "label": "development:validate",
+                "rerun_on_synchronize": False, "base_branches": ["main"]}),
+        ))
+        from cosfac.cli import contract_module
+        contract_path = self.repo / ".coferlandia/development/validation.json"
+        contract = json.loads(contract_path.read_text(encoding="utf-8"))
+        contract["fingerprint"] = contract_module("development").development_fingerprint(contract)
+        contract_path.write_text(json.dumps(contract), encoding="utf-8")
+        git(self.repo, "add", ".coferlandia/development/validation.json")
+        git(self.repo, "commit", "--amend", "--no-edit")
+        self.github.base = git(self.repo, "rev-parse", "HEAD")
+        self.github.interrupt_after_publish = True
+        interrupted = self.delivery()
+        original = self.github.existing_pr["head"]
+        self.github.development_failure = True
+        from cosfac.cli import deliver
+        result = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(result["pr"], self.github.existing_pr["url"])
+        self.assertNotEqual(result["candidate"], original)
+        self.assertEqual(self.github.events.count("draft"), 1)
+        self.assertEqual(self.github.events.count("updated"), 1)
+        self.assertEqual(self.developments, 2)
+        self.assertIn("Fix arca_mcp.py and service.py findings", self.feedback[-1])
+        self.assertIn("State: READY_FOR_CI", self.github.events)
+        self.assertIn("State: READY_FOR_MERGE", self.github.events)
 
     def test_unverified_service_blocks_without_correction_or_publication(self):
         self.change_contract(".coferlandia/development/validation.json",

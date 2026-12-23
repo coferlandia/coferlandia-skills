@@ -448,7 +448,6 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
         strategy, environment, closeout, method = validate_qualification_decisions(
             work, context, result, assessment, integrate)
     branch = f"cosfac/issue-{number}"
-    result["stage"] = "PR publication"
     pr = result["pr"]
     if pr:
         # The PR head is the publication identity; the JSON field is only a report.
@@ -456,6 +455,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
         if published_head != candidate:
             github.update(work, pr, (published_head, published_base), candidate)
     else:
+        result["stage"] = "PR publication"
         pr = github.publish(work, branch, candidate, context["title"])
         result["pr"] = pr
     head, current_base = github.snapshot(pr)
@@ -605,6 +605,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                 git(work, "fetch", "--no-tags", git(checkout, "remote", "get-url", "origin"), base)
             git(work, "checkout", "--detach", base)
             prepare_base_ref(work, issue["branch"], base, github.fetch_base)
+        resumed_entry = bool(resumed)
         if resumed:
             if github.snapshot(resumed["url"]) != (resumed["head"], resumed["base"]):
                 raise RuntimeError("Existing COSFAC PR changed during recovery preflight")
@@ -649,25 +650,27 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                 prepare_workspace(work, validation, issue["branch"], base, runner,
                                   result["preparation"], head_sha=resumed["head"])
                 context["preparation"] = result["preparation"]
-            if validation["required_services"]:
-                result["validations"] = [
-                    f"{check['id']}: pending remote Development (not run locally)"
-                    for check in validation["commands"]
-                ]
-            assessment = None
-            if not validation["required_services"]:
-                result["stage"] = "Independent Review"
-                assessment = independent_review(work, root, worker, context, result, {}, 0)
-            qualify(work, root, github, worker, context, result, assessment, validation, config,
-                    fingerprint, runner, 0)
         for round_number in range(MAX_ROUNDS):
-            if resumed:
-                break
-            result["stage"] = "Development and independent review"
             try:
-                parent = result.get("published_candidate", base)
-                completed = develop(work, root, worker, github, context, result, validation, runner,
-                                    round_number, parent, feedback)
+                if resumed_entry:
+                    resumed_entry = False
+                    if validation["required_services"]:
+                        result["validations"] = [
+                            f"{check['id']}: pending remote Development (not run locally)"
+                            for check in validation["commands"]
+                        ]
+                        completed = {}
+                    else:
+                        check = root / f"validate-resumed-{round_number}"
+                        git(work, "worktree", "add", "--detach", str(check), result["candidate"])
+                        completed = validate(check, validation, "commands", result["candidate"], runner)
+                        result["validations"] = list(completed.values())
+                    result["stage"] = "Independent Review"
+                else:
+                    result["stage"] = "Development and independent review"
+                    parent = result.get("published_candidate", base)
+                    completed = develop(work, root, worker, github, context, result, validation, runner,
+                                        round_number, parent, feedback)
                 assessment = None
                 if not validation["required_services"]:
                     assessment = independent_review(work, root, worker, context, result, completed, round_number)
