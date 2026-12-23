@@ -240,6 +240,7 @@ class GitHub:
                     or not re.fullmatch(r"[0-9a-f]{40}", resumed_pr.get("head", {}).get("sha", ""))):
                 raise RuntimeError(f"Existing COSFAC PR identity conflicts with issue policy: {resumed_pr.get('html_url')}")
             self.published = resumed_pr["number"]
+            self.branch = resumed_pr["head"]["ref"]
             resumed_pr = {"url": resumed_pr["html_url"], "number": resumed_pr["number"],
                           "head": resumed_pr["head"]["sha"], "base": resumed_pr["base"]["sha"],
                           "branch": resumed_pr["head"]["ref"], "draft": True}

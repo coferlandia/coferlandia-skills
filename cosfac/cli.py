@@ -189,7 +189,7 @@ def validate_remote_runner_requirements(config):
                               "Use an authorized execution surface declared by the repository contract.")
 
 
-def prepare_workspace(work, validation, branch, base, runner, preparation):
+def prepare_workspace(work, validation, branch, base, runner, preparation, head_sha=None):
     entries = validation.get("workspace_setup", [])
     directory = (work / validation["working_directory"]).resolve()
     first_id = entries[0]["id"]
@@ -199,7 +199,7 @@ def prepare_workspace(work, validation, branch, base, runner, preparation):
 
     def require_clean_identity(identity):
         try:
-            workspace_identity(work, branch, base, base)
+            workspace_identity(work, branch, head_sha or base, base)
             if git(work, "status", "--porcelain"):
                 raise RuntimeError("workspace has tracked or untracked changes")
         except (RuntimeError, OSError, ProcessFailed) as error:
@@ -642,8 +642,22 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             context["preparation"] = result["preparation"]
         feedback = ""
         if resumed:
-            result["stage"] = "Independent Review"
-            assessment = independent_review(work, root, worker, context, result, {}, 0)
+            if not reusable and "workspace_setup" in validation:
+                result["stage"] = "workspace preparation"
+                result["preparation"] = {"base": base, "candidate": resumed["head"],
+                                         "working_directory": validation["working_directory"], "checks": []}
+                prepare_workspace(work, validation, issue["branch"], base, runner,
+                                  result["preparation"], head_sha=resumed["head"])
+                context["preparation"] = result["preparation"]
+            if validation["required_services"]:
+                result["validations"] = [
+                    f"{check['id']}: pending remote Development (not run locally)"
+                    for check in validation["commands"]
+                ]
+            assessment = None
+            if not validation["required_services"]:
+                result["stage"] = "Independent Review"
+                assessment = independent_review(work, root, worker, context, result, {}, 0)
             qualify(work, root, github, worker, context, result, assessment, validation, config,
                     fingerprint, runner, 0)
         for round_number in range(MAX_ROUNDS):

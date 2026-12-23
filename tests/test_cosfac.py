@@ -697,21 +697,42 @@ class DeliveryTest(unittest.TestCase):
     def test_interrupted_publication_resumes_candidate_and_compatible_workspace(self):
         from cosfac.cli import deliver
 
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["required_services"].append("Docker"),
+            config.__setitem__("workspace_setup", [{"id": "prepare", "purpose": "Prepare recovery checkout",
+                "command": "python -c \"print('prepared')\""}]),
+            config["github"].__setitem__("runner_labels", ["self-hosted", "docker"]),
+            config["github"]["submission"].__setitem__("trigger", {
+                "kind": "pull-request-label", "label": "development:validate",
+                "rerun_on_synchronize": False, "base_branches": ["main"]}),
+        ))
+        from cosfac.cli import contract_module
+        contract_path = self.repo / ".coferlandia/development/validation.json"
+        contract = json.loads(contract_path.read_text(encoding="utf-8"))
+        contract["fingerprint"] = contract_module("development").development_fingerprint(contract)
+        contract_path.write_text(json.dumps(contract), encoding="utf-8")
+        git(self.repo, "add", ".coferlandia/development/validation.json")
+        git(self.repo, "commit", "-m", "fixture remote Development contract")
+        self.github.base = git(self.repo, "rev-parse", "HEAD")
         self.github.interrupt_after_publish = True
         interrupted = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
         candidate = self.github.existing_pr["head"]
 
-        result = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
+        with patch("cosfac.cli.resumable_workspace", return_value=None):
+            result = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
 
         self.assertEqual(result["status"], "PR_READY", result)
         self.assertEqual(result["pr"], self.github.existing_pr["url"])
         self.assertEqual(result["candidate"], candidate)
-        self.assertEqual(result["workspace"], interrupted["workspace"])
+        self.assertNotEqual(result["workspace"], interrupted["workspace"])
+        self.assertEqual(result["preparation"]["candidate"], candidate)
         self.assertEqual(self.developments, 1)
         self.assertEqual(self.github.events.count("draft"), 1)
         self.assertEqual(self.github.events.count("updated"), 0)
         self.assertIn("independent-review", self.github.events)
         self.assertIn("State: READY_FOR_CI", self.github.events)
+        resumed_events = self.github.events[self.github.events.index("draft") + 1:]
+        self.assertLess(resumed_events.index("remote-development"), resumed_events.index("independent-review"))
 
     def test_unverified_service_blocks_without_correction_or_publication(self):
         self.change_contract(".coferlandia/development/validation.json",
@@ -1420,7 +1441,7 @@ class GitHubAdapterTest(unittest.TestCase):
 
 class GitHubTargetResolutionTest(unittest.TestCase):
     def inspect(self, caller_branch, comments=(), timeline=(), pulls=None, issue_body="Approved work.",
-                repo="example/product", number=12):
+                repo="example/product", number=12, return_adapter=False):
         adapter = GitHubAdapter(repo, number, Path.cwd())
         sha = {"main": "a" * 40, "dev": "b" * 40}
         issue_url = f"https://github.com/{repo}/issues/{number}"
@@ -1438,10 +1459,12 @@ class GitHubTargetResolutionTest(unittest.TestCase):
                 return [list(comments)]
             if path.endswith(f"/issues/{number}/timeline"):
                 return [list(timeline)]
+            if path.endswith(f"/pulls?state=all&head={repo.split('/')[0]}:cosfac/issue-{number}"):
+                return [pull for pull in pulls.values()
+                        if pull.get("state") == "open"
+                        and pull.get("head", {}).get("ref") == f"cosfac/issue-{number}"]
             if path.startswith(f"repos/{repo}/pulls/"):
                 return pulls[int(path.rsplit("/", 1)[1])]
-            if path.endswith(f"/pulls?state=all&head={repo.split('/')[0]}:cosfac/issue-{number}"):
-                return []
             if path.startswith(f"repos/{repo}/git/ref/heads/"):
                 branch = path.rsplit("/", 1)[1]
                 return {"object": {"sha": sha[branch]}}
@@ -1455,7 +1478,8 @@ class GitHubTargetResolutionTest(unittest.TestCase):
             raise AssertionError(args)
 
         with patch.object(adapter, "api", side_effect=api), patch("cosfac.runtime.git", side_effect=git):
-            return adapter.inspect()
+            issue = adapter.inspect()
+            return (issue, adapter) if return_adapter else issue
 
     def test_matching_default_and_integration_target_remains_supported(self):
         issue = self.inspect("main")
@@ -1523,6 +1547,29 @@ class GitHubTargetResolutionTest(unittest.TestCase):
                              repo="coferlandia/secretarIA", number=2955)
 
         self.assertEqual(issue["branch"], "main")
+
+    def test_secretaria_2871_existing_pr_sets_branch_identity_for_pull(self):
+        repo = "coferlandia/secretarIA"
+        number = 2871
+        url = f"https://github.com/{repo}/pull/2986"
+        candidate = "54808a8440720811e2560cd37aff41262f17401f"
+        base_sha = "b" * 40
+        pull = {"number": 2986, "html_url": url, "state": "open", "draft": True,
+                "body": "Refs #2871", "head": {"ref": "cosfac/issue-2871", "sha": candidate,
+                "repo": {"full_name": repo}}, "base": {"ref": "dev", "sha": base_sha,
+                "repo": {"full_name": repo}}}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/coferlandia/secretarIA/pulls/2986"}
+        }}}
+        approval = {"user": {"login": "diego"}, "body": "Approved.\nIntegration target: dev",
+                    "html_url": f"https://github.com/{repo}/issues/2871#issuecomment-1"}
+
+        issue, adapter = self.inspect("dev", [approval], [cross_reference], {2986: pull},
+                                      "Approved work.", repo, number, return_adapter=True)
+
+        self.assertEqual(issue["existing_pr"]["head"], candidate)
+        self.assertEqual(adapter.branch, "cosfac/issue-2871")
+        self.assertEqual(adapter.pull(url)["head"]["sha"], candidate)
 
     def test_historical_pr_reference_does_not_block(self):
         url = "https://github.com/example/product/pull/15"
