@@ -22,6 +22,7 @@ ALLOWED_TOP = {
     "documentation",
     "working_directory",
     "commands",
+    "workspace_setup",
     "required_services",
     "environment",
     "github",
@@ -55,16 +56,16 @@ def _validate_relative_path(value: str, label: str) -> None:
     _require(".." not in path.parts, f"{label} must not escape the repository")
 
 
-def _validate_commands(commands: object) -> None:
-    _require(isinstance(commands, list) and commands, "commands must be a non-empty list")
+def _validate_commands(commands: object, label: str = "commands") -> None:
+    _require(isinstance(commands, list) and commands, f"{label} must be a non-empty list")
     ids: list[str] = []
     for item in commands:
-        _require(isinstance(item, dict), "command entries must be objects")
-        _require(set(item) == {"id", "command", "purpose"}, "command fields are invalid")
+        _require(isinstance(item, dict), f"{label} entries must be objects")
+        _require(set(item) == {"id", "command", "purpose"}, f"{label} fields are invalid")
         for key in ("id", "command", "purpose"):
-            _require(isinstance(item[key], str) and item[key], f"command {key} must be a non-empty string")
+            _require(isinstance(item[key], str) and item[key], f"{label} {key} must be a non-empty string")
         ids.append(item["id"])
-    _require(len(ids) == len(set(ids)), "command ids must be unique")
+    _require(len(ids) == len(set(ids)), f"{label} ids must be unique")
 
 
 def _validate_setup(setup: object) -> None:
@@ -209,6 +210,8 @@ def validate_development_contract(contract: dict, *, verify_fingerprint: bool = 
     _require(len(docs) == len(set(docs)), "documentation entries must be unique")
     _validate_relative_path(contract.get("working_directory"), "working_directory")
     _validate_commands(contract.get("commands"))
+    if "workspace_setup" in contract:
+        _validate_commands(contract["workspace_setup"], "workspace_setup")
 
     services = contract.get("required_services")
     _require(

@@ -2,6 +2,72 @@
 
 ## Unreleased
 
+## v2.40.0 (2026-12-22)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| coferlandia-ci-adapter | 1.5.2 | 1.6.0 | Adds an optional fingerprinted Development workspace_setup contract and safely prepares repository-declared local runtimes before Developer dispatch. |
+| software-development | 4.20 | 4.21 | Defines a bounded technical-sufficiency assessment that preserves direct execution, blocks unavailable real evidence and inaccessible required sources, and applies decomposition gates only to decomposed work. |
+| coferlandia-project-manager | 0.11.0 | 0.12.0 | Clarifies that the PM may use technical-sufficiency criteria while retaining workflow selection and direct-plan execution. |
+
+### Repository and protocol
+
+- Adds COSFAC handling for optional workspace preparation, exact detached workspace identity checks, isolated terminal validation, and preparation context for Developer and Reviewer.
+- Aligns Chat Planner and Project Manager workflow selection with technical-sufficiency assessment and records six evaluation cases.
+
+### Plugin and packaging
+
+- Updates Chat Planner for worker-accessible source content, real evidence, and direct-plan routing.
+
+### Migration or compatibility
+
+- Existing Development contracts remain valid without workspace_setup; repository-declared preparation is an opt-in local operation and is not a test result.
+
+## v2.39.4 (2026-12-21)
+
+### Repository and protocol
+
+- Binds Developer and Reviewer dispatch to exact workspace paths and SHA identities while treating the approved development branch as a logical base and preserving intentional detached HEAD.
+
+## v2.39.3 (2026-12-21)
+
+### Repository and protocol
+
+- Resolves timeline PR cross-references against the PR's canonical issue references before classifying existing implementation.
+- Keeps explicit GitHub connections and unverifiable relations fail-closed while allowing references to unrelated issues.
+
+## v2.39.2 (2026-12-20)
+
+### Repository and protocol
+
+- Resolves the approved integration target independently from the GitHub default branch and pins its exact SHA before workspace creation.
+- Rechecks integration authority before publication and integration, and blocks ambiguous target declarations.
+- Documents a non-destructive, evidence-bound reconciliation path for eligible pre-candidate BLOCKED markers.
+
+## v2.39.1 (2026-12-20)
+
+### Repository and protocol
+
+- Runs Development and LOCAL Qualification commands directly under the local operator after a verified Bash probe, independent of Codex sandbox launch.
+- Binds GitHub PR-event Qualification to the source head, pull request, and exact base, and maps Integration methods to GitHub repository capability fields.
+- Refreshes the authorized target branch ref at candidate freeze so repository checks compare against the observed base.
+
+### Migration or compatibility
+
+- Local validation commands run with the invoking user's file, credential, and network access; use COSFAC only with trusted repositories and code.
+
+## v2.39.0 (2026-12-20)
+
+### Repository and protocol
+
+- Adds COSFAC V0, a locally installed Codex CLI controller for delivering one approved GitHub issue with independent review and repository Qualification. Integration is explicitly opt-in.
+
+### Migration or compatibility
+
+- Install COSFAC separately from a persistent Skills checkout with uv. The plugin remains a catalog of Agent Skills and Chat delivery controllers.
+
 ## v2.38.1 (2026-12-15)
 
 ### Skills

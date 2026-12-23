@@ -13,7 +13,7 @@ compatibility: >
   local `.agent/work-items/` contracts when GitHub is unavailable or local tracking is selected.
 metadata:
   author: coferlandia
-  version: "0.11.0"
+  version: "0.12.0"
   category: ops
   status: active
   tested: "2026-12-02 - Runtime-neutral execution-mode/controller selection and existing project-planning boundaries covered by workflow contract tests."
@@ -152,6 +152,10 @@ Project Orchestrator is the bundled implementation; an external authorized contr
 same shared SDLC contracts but is not required to implement Project Orchestrator internals. Selecting
 a controller never grants implicit Git, review, Qualification, Integration, or work-item-closeout
 authority. The selected execution authority must not silently redesign the approved strategy.
+
+When choosing between Direct-capable-agent execution and Analyst-decomposed execution, the PM may
+use the Analyst's technical-sufficiency criteria to choose whether analysis is needed, while the PM
+retains workflow selection. A sufficient direct plan does not require a separate Analyst invocation.
 
 ### Architecture Gate
 

@@ -11,7 +11,7 @@ compatibility: >
   for deterministic adapter tooling, and write access only after the adaptation scope is authorized.
 metadata:
   author: coferlandia
-  version: "1.5.2"
+  version: "1.6.0"
   category: meta
   status: active
   tested: "2026-10-31 - Development and publication renderer/tests cover Node 24-compatible first-party action majors, exact-head validation, evidence-cache compatibility, release publication rendering, and profile/development fingerprints."
@@ -119,6 +119,7 @@ A Development contract owns repository-specific facts:
 - repository identity and supporting documentation;
 - working directory;
 - ordered Development commands;
+- optional ordered `workspace_setup` commands for an explicitly approved COSFAC local workspace preparation;
 - required services and environment variable names;
 - GitHub submission as legacy Draft PR events, controller-owned pull-request-label events, or trusted primary exact-head dispatch, with the compatible exact-head fallback retained where declared;
 - exact `pull-request-head` candidate binding;
@@ -129,6 +130,8 @@ A Development contract owns repository-specific facts:
 - one Development gate whose only GREEN conclusion is `success`.
 
 Existing v1 contracts without `github.setup` remain valid. When setup is needed, declare only repository-approved static `owner/repo@ref` actions with flat scalar `with` inputs. The adapter rejects local/dynamic actions, nested or multiline inputs, dynamic expressions, sensitive-key inputs and per-step private-value transport.
+
+`workspace_setup` is a separate optional top-level list for COSFAC's local Developer workspace. It uses the same `id`, `command`, and `purpose` shape and `working_directory` as Development `commands`, with unique IDs. When absent, COSFAC performs no local setup and the existing Development contract behavior is unchanged. When present, the trusted repository maintainer opts this repository revision into executing its ordered recipes locally before Developer dispatch. COSFAC does not render these entries into the GitHub workflow; they are not Development validation checks or GREEN evidence. See `references/development-validation-contract.md` for the local execution and trust boundary.
 
 Validate/fingerprint an approved source:
 

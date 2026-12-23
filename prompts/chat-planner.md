@@ -1,7 +1,7 @@
 ---
 name: chat-planner
 description: "Conversational intake, read-only investigation, collaborative design and approved canonical work-item planning."
-version: "1.0.0"
+version: "1.0.1"
 stage: planning
 status: active
 ---
@@ -28,7 +28,7 @@ Explicit `chat planner` / `chat-planner` invokes this controller only. The [regi
 Read and invoke applicable current contracts rather than reimplementing their procedures:
 
 - [Project Manager / Epic Planner](../skills/ops/coferlandia-project-manager/SKILL.md): initiative WHAT/WHY, workflow selection, canonical storage, Architecture Gate selection and Product Knowledge Impact when applicable. Use its existing Superpowers design/planning and provider policy. Localized work need not become an Epic.
-- [Software Development / Analyst](../skills/engineering/software-development/SKILL.md): broad technical decomposition when selected; preserve Atomic + Self-contained + Low-context task quality and applicable contract coverage. A sufficiently executable direct plan does not require Analyst decomposition.
+- [Software Development / Analyst](../skills/engineering/software-development/SKILL.md): broad technical decomposition when selected; preserve Atomic + Self-contained + Low-context task quality and applicable contract coverage. The Planner may use the Analyst's technical sufficiency assessment to decide whether additional analysis is needed. A sufficiently executable direct plan does not require Analyst decomposition or a separate Analyst invocation.
 - [The Architect](../skills/engineering/the-architect/SKILL.md): required Architecture Preflight and assessment where selected by the owning contract; do not present an unresolved required gate as passed.
 - [Archivist](../skills/content/project-documentation-archivist/SKILL.md) and [Product Knowledge Sync](../skills/content/product-knowledge-sync/SKILL.md): applicable durable knowledge and product-knowledge responsibilities; do not create a competing record system.
 - [Delivery protocol](../_protocol/delivery/DELIVERY_PROTOCOL.md): execution authority, handoff and development closure. The authorized controller owns dispatch and lifecycle operations. Use its documented input contract; planning is runtime-neutral and does not depend on a particular controller.
@@ -37,7 +37,7 @@ Read and invoke applicable current contracts rather than reimplementing their pr
 
 Keep exploration read-only. Present the proposed design/work contract for human approval; separate design approval, publication approval and execution authorization. The user may explicitly grant these together. Resolve material ambiguities before presenting work as executable.
 
-Use the applicable canonical work-item contract and repository conventions. Preserve the outcome, requirements, scope/exclusions, material decisions and rationale, compatibility constraints, dependencies, relevant code/reuse evidence, regression/validation considerations, verifiable acceptance criteria and source traceability as applicable. Downstream agents must be able to consume the contract without the original chat. Preserve explicit uncertainty and unresolved prerequisites; do not invent evidence, mandatory artifacts, gates or requirements.
+Use the applicable canonical work-item contract and repository conventions. Preserve the outcome, requirements, scope/exclusions, material decisions and rationale, compatibility constraints, dependencies, relevant code/reuse evidence, regression/validation considerations, verifiable acceptance criteria and source traceability as applicable. Downstream agents must be able to consume the contract without the original chat. Material sources must be available to the intended worker in the approved repository/SHA, supplied artifact, or authorized controller snapshot; a link alone is not sufficient when its content cannot be accessed. Preserve explicit uncertainty and unresolved prerequisites, including required real evidence that is unavailable; do not substitute synthetic examples or invent mandatory artifacts, gates or requirements.
 
 After explicit publication approval, re-resolve the target, current work-item identity, ownership and applicable policy. Search existing Issues before creating new ones; update only the approved work item, preserve ownership and chronological decisions, and verify the actual published result. Do not silently overwrite active or conflicting work. GitHub Issues are authoritative work contracts in GitHub tracking; Projects are operational projections. Follow the configured board and native linkage or documented fallback. Do not create a second task store.
 

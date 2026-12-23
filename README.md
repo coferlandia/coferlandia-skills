@@ -196,16 +196,81 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.38.1 — 2026-12-15**
+**v2.40.0 — 2026-12-22**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| software-development | 4.20 | Defines platform-independent development, exact-byte artifact preservation and proportional host validation using native tooling. |
+| coferlandia-ci-adapter | 1.6.0 | Adds an optional fingerprinted Development workspace_setup contract and safely prepares repository-declared local runtimes before Developer dispatch. |
+| software-development | 4.21 | Defines a bounded technical-sufficiency assessment that preserves direct execution, blocks unavailable real evidence and inaccessible required sources, and applies decomposition gates only to decomposed work. |
+| coferlandia-project-manager | 0.12.0 | Clarifies that the PM may use technical-sufficiency criteria while retaining workflow selection and direct-plan execution. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
 
 ## Install
+
+### COSFAC local CLI
+
+COSFAC runs repository-declared local validation commands directly as the current user.
+The disposable checkout protects the caller's working tree; it is not a security sandbox.
+Commands and candidate code can access local files, persisted credentials and network.
+Use COSFAC only with repositories and code you control and trust. The Developer and Reviewer
+remain separate Codex sessions with `workspace-write` and `read-only` role sandboxes.
+
+A trusted repository may optionally declare `workspace_setup` in
+`.coferlandia/development/validation.json`. COSFAC runs those ordered commands once in the
+isolated checkout before Developer dispatch and passes a separate preparation summary to both
+roles. Setup is not candidate validation and does not add a green check. It executes as the
+current user; the disposable checkout does not isolate host files, credentials, or network.
+Declare it only in a repository revision you trust. Existing contracts without the field are
+unchanged.
+
+Install COSFAC from a persistent Coferlandia Skills checkout with Python 3.11+ and uv.
+The editable install lets it use that checkout's delivery contracts.
+
+```bash
+uv tool install --editable /path/to/coferlandia-skills
+cosfac --help
+cd /path/to/your-project
+cosfac https://github.com/OWNER/REPO/issues/123
+```
+
+Run from Git Bash with Git, authenticated `gh` and authenticated Codex CLI available.
+Use an existing, approved issue with executable acceptance criteria. The target must
+declare its Development Validation and Qualification contracts under `.coferlandia/`.
+The caller checkout's branch is the development base. When the repository's GitHub
+default branch is also the approved delivery target, no extra declaration is needed.
+For a different target, the issue body or an approval comment by the authenticated operator
+must contain one exact line, such as `Integration target: dev`; the caller checkout must be
+on that branch. COSFAC resolves that branch's exact remote SHA before creating the isolated
+workspace and rechecks the target authority before publication, updates and Integration.
+Malformed or conflicting declarations block.
+Use `--integrate` only when starting an issue whose integration is authorized.
+
+Preflight verifies repository identity and access, an open issue, workspace isolation, and
+absence of active COSFAC work or another open PR that canonically references the issue.
+Integrated/closed PRs, historical links, and prior COSFAC comments are informational and do
+not block a new run. Administrative irregularities produce a warning when useful and the run
+continues if the active checks pass.
+
+COSFAC uses a disposable checkout and a fresh read-only Codex review. Progress goes to
+stderr. Stdout contains JSON with the state, issue, PR, exact candidate and validation
+evidence. Exit 0 means `PR_READY` or, with `--integrate`, verified `COMPLETE`. On
+`BLOCKED`, inspect the reason, issue comment and preserved checkout before retrying.
+The operator's explicit invocation authorizes Development on the issue scope under repository
+policy. Retry when no active work or pending candidate can conflict. Existing workspaces are
+preserved and never modified or deleted automatically. COSFAC markers are traceability history,
+not controller state; no reconciliation comment is required. The run allows three total
+Development attempts, including corrections after Qualification failure. A published correction
+advances the same Draft PR and requires new Development validation, review and Qualification.
+
+V0 runs local contracts through the verified Bash runtime or observes repository-required
+GitHub PR-event workflow gates with exact candidate evidence. A missing or broken Bash runtime
+blocks validation; COSFAC does not switch to WSL or another shell.
+When the base advances during Qualification, V0 re-resolves the effective candidate if
+the repository allows it and its validation policy is unchanged. It stops on unresolved
+prerequisites, linkage or evidence. Integration also requires current source synchronization,
+an unambiguous repository-approved merge method and current issue-closeout authority.
 
 ### Claude Code
 
