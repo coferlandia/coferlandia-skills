@@ -430,7 +430,10 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
     result["stage"] = "PR publication"
     pr = result["pr"]
     if pr:
-        github.update(work, pr, (result["published_candidate"], base), candidate)
+        # The PR head is the publication identity; the JSON field is only a report.
+        published_head, published_base = github.snapshot(pr)
+        if published_head != candidate:
+            github.update(work, pr, (published_head, published_base), candidate)
     else:
         pr = github.publish(work, branch, candidate, context["title"])
         result["pr"] = pr

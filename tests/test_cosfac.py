@@ -653,6 +653,37 @@ class DeliveryTest(unittest.TestCase):
                             for note in self.github.notes))
         self.assertIn(self.reviews[1], self.github.notes[-1])
 
+    def test_correction_after_publication_uses_observed_pr_head_for_qualification(self):
+        from cosfac import cli
+
+        def qualification(config):
+            config["local"]["qualification_commands"].append({
+                "id": "qualification", "purpose": "Verify correction",
+                "command": "python -c \"from pathlib import Path; assert Path('round').read_text() == '2'\"",
+            })
+
+        self.change_contract(".coferlandia/ci/profile.json", qualification)
+        original_develop = cli.develop
+
+        def develop_with_stale_publication(*args, **kwargs):
+            candidate = original_develop(*args, **kwargs)
+            result = args[5]
+            if args[8] == 1:
+                # Reproduce the pilot: the report still names the first published SHA,
+                # while the PR already points at the current candidate.
+                result["published_candidate"] = self.reviews[0]
+                self.github.candidate = result["candidate"]
+            return candidate
+
+        with patch("cosfac.cli.develop", side_effect=develop_with_stale_publication):
+            result = self.delivery()
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(self.github.candidate, result["candidate"])
+        self.assertEqual(result["published_candidate"], result["candidate"])
+        self.assertEqual(self.github.events.count("updated"), 0)
+        self.assertTrue(any("qualification" in item for item in result["validations"]))
+
     def test_unverified_service_blocks_without_correction_or_publication(self):
         self.change_contract(".coferlandia/development/validation.json",
                              lambda config: config["required_services"].append("postgres"))
