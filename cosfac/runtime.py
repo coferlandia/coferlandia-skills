@@ -561,6 +561,9 @@ class GitHub:
                     continue
                 if issue.get("html_url", "").lower() != expected_url.lower():
                     raise RuntimeError("GitHub returned a different work-item identity")
+                metadata = self.api(f"repos/{repo}")
+                if metadata.get("private") is True and repo.casefold() != self.repo.casefold():
+                    raise RuntimeError("referenced issue is in a private repository")
                 comments = self.pages(f"repos/{repo}/issues/{number}/comments")
             except (RuntimeError, OSError, ValueError, KeyError, TypeError) as error:
                 raise RuntimeError(f"Cannot retrieve referenced issue {repo}#{number}: {error}") from error
@@ -717,6 +720,7 @@ class GitHub:
             self.default_branch, self.development_base, issue.get("body") or "", comments, self.login
         )
         target_sha = self.ref(self.integration_target)
+        referenced_issues = self.referenced_issues(self.approved_body)
         partial_followup = None
         followup_records = {}
         for comment in comments:
@@ -737,12 +741,18 @@ class GitHub:
                 continue
             followup_records.setdefault(ref, set()).add(candidate)
         followup_prefix = f"refs/heads/{branch_prefix}-followup"
+        known_followup_heads = {
+            ((pr.get("head") or {}).get("ref"), (pr.get("head") or {}).get("sha")) for pr in prs
+            if (pr.get("head") or {}).get("ref", "").startswith(f"{branch_prefix}-followup")
+        }
         remote_followups = git(self.checkout, "ls-remote", "origin", f"{followup_prefix}*")
         for line in remote_followups.splitlines():
             observed, remote_ref = line.split()[:2]
             if not remote_ref.startswith(followup_prefix):
                 continue
             ref = remote_ref.removeprefix("refs/heads/")
+            if (ref, observed) in known_followup_heads:
+                continue
             if observed not in followup_records.get(ref, set()):
                 raise RuntimeError(
                     "Remote follow-up candidate has no verified partial-publication evidence "
@@ -1122,7 +1132,6 @@ class GitHub:
                           "failed_qualification_base": failed_qualification_base,
                           "failed_qualification_strategy": failed_qualification_strategy,
                           "integration_started": integration_started}
-        referenced_issues = self.referenced_issues(self.approved_body)
         return {"title": issue["title"], "body": self.approved_body,
                 "default_branch": self.default_branch, "development_base": self.development_base,
                 "integration_target": self.integration_target, "branch": self.integration_target,
@@ -1341,7 +1350,14 @@ class GitHub:
             timeout = max(0.1, remaining / 2)
             remote = git(self.checkout, "ls-remote", target, f"refs/heads/{self.branch}", timeout=timeout)
             remote_head = remote.split()[0] if remote else None
-            pull = self.pull(pr, timeout=timeout)
+            try:
+                pull = self.pull(pr, timeout=timeout)
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError) as error:
+                if remote_head == candidate:
+                    error.published_branch = self.branch
+                    error.published_candidate = candidate
+                    error.published_pr = None
+                raise
             pr_head = pull["head"]["sha"]
             if pull["state"] != "open" or not pull["draft"]:
                 raise RuntimeError("PR closed or left Draft during publication reconciliation")
@@ -1630,21 +1646,30 @@ class GitHub:
                 current = self.api(attempt_path, timeout=remaining)
                 if (current.get("run_attempt") != run.get("run_attempt")
                         or current.get("head_sha") != candidate):
-                    return None
+                    return {**run, "_cosfac_exact": True, "_cosfac_gate_started": False,
+                            "_cosfac_inconclusive": True}
                 jobs = self.development_gate_jobs(run, gate, candidate, timeout=remaining)
                 current = self.api(attempt_path, timeout=max(0.1, deadline - time.monotonic()))
                 if (current.get("run_attempt") != run.get("run_attempt")
                         or current.get("head_sha") != candidate):
-                    return None
+                    return {**run, "_cosfac_exact": True, "_cosfac_gate_started": False,
+                            "_cosfac_inconclusive": True}
                 gate_started = any(job.get("status") != "completed" or job.get("conclusion") != "skipped"
                                    for job in jobs)
                 if gate_started:
-                    run = {**run, "_cosfac_gate_started": True, "_cosfac_jobs": jobs}
+                    run = {**run, "_cosfac_exact": True, "_cosfac_gate_started": True, "_cosfac_jobs": jobs}
                     return run
                 if not jobs:
+                    if run.get("status") == "completed":
+                        if run.get("conclusion") == "cancelled":
+                            return {**run, "_cosfac_exact": True, "_cosfac_gate_started": False,
+                                    "_cosfac_jobs": []}
+                        # A terminal run with no gate job is ineligible; keep searching
+                        # older exact runs before considering a fresh activation.
+                        continue
                     # Jobs may not exist yet for a queued Actions run. Keep observing it;
                     # never fall back to older green evidence while it is unresolved.
-                    return {**run, "_cosfac_gate_started": False, "_cosfac_jobs": jobs}
+                    return {**run, "_cosfac_exact": True, "_cosfac_gate_started": False, "_cosfac_jobs": jobs}
             return None
         return max(matching, key=lambda run: (run["id"], run["run_attempt"]), default=None)
 
@@ -1693,6 +1718,123 @@ class GitHub:
         label = trigger["label"]
         label_present = label in {item["name"] for item in pull.get("labels", [])}
         reuse_existing = bool(baseline and baseline.get("_cosfac_gate_started"))
+        if label_present and not reuse_existing:
+            raise DeliveryBlocked("Development activation label is present without verifiable COSFAC ownership",
+                                  "Reconcile the label owner before reusing the run or starting a correction.")
+        if (baseline and baseline.get("_cosfac_exact") and not reuse_existing
+                and (baseline.get("_cosfac_inconclusive") or baseline.get("status") != "completed")):
+            progress(f"[Development Validation] run {baseline['id']} is queued without gate evidence; observing")
+            last_notice = time.monotonic()
+            pending_runs = {(baseline["id"], baseline.get("run_attempt", 1)): baseline}
+            floor_run = baseline
+            while time.monotonic() < deadline:
+                timeout = min(10, max(0.1, remaining() / 3))
+                current_pull = self.pull(pr, timeout=timeout)
+                if (current_pull.get("state") != "open" or not current_pull["draft"]
+                        or (current_pull["head"]["sha"], current_pull["base"]["sha"]) != expected
+                        or self.snapshot(pr, timeout=timeout) != expected):
+                    raise RuntimeError("PR candidate, base, or Draft state changed while observing Development")
+                time.sleep(min(5, remaining()))
+                observed = self.development_run(contract, pull["number"], expected[0], expected[1],
+                                                fingerprint, "", timeout=timeout)
+                floor_key = (floor_run["id"], floor_run.get("run_attempt", 1))
+                if observed:
+                    key = (observed["id"], observed.get("run_attempt", 1))
+                    if key >= floor_key:
+                        floor_run = observed
+                    for prior_key in list(pending_runs):
+                        if prior_key[0] == key[0] and prior_key[1] <= key[1]:
+                            pending_runs.pop(prior_key)
+                    newer_pending = any(pending_key > key for pending_key in pending_runs)
+                    if observed.get("_cosfac_gate_started") and not newer_pending:
+                        baseline = observed
+                        reuse_existing = True
+                        break
+                    if observed.get("_cosfac_gate_started"):
+                        pending_runs[key] = observed
+                    if observed.get("status") != "completed":
+                        pending_runs[key] = observed
+
+                newest_pending_key = max(pending_runs, default=None)
+                for key, run in list(pending_runs.items()):
+                    if newest_pending_key is not None and key < newest_pending_key:
+                        continue
+                    current = self.api(f"{self.endpoint}/actions/runs/{run['id']}", timeout=remaining())
+                    current_attempt = current.get("run_attempt", run.get("run_attempt", 1))
+                    if (current.get("head_sha") != expected[0]
+                            or current_attempt < run.get("run_attempt", 1)):
+                        raise RuntimeError("Queued Development run identity changed during observation")
+                    if current_attempt > run.get("run_attempt", 1):
+                        pending_runs.pop(key, None)
+                    updated = {**run, "run_attempt": current_attempt,
+                               "status": current.get("status", run.get("status")),
+                               "conclusion": current.get("conclusion"), "_cosfac_exact": True,
+                               "_cosfac_gate_started": False}
+                    if current_attempt > run.get("run_attempt", 1):
+                        pending_runs[(updated["id"], current_attempt)] = updated
+                        if (updated["id"], current_attempt) >= floor_key:
+                            floor_run = updated
+                        continue
+                    if updated["status"] == "completed":
+                        gate_jobs = self.development_gate_jobs(
+                            updated, gate_name, expected[0], timeout=remaining())
+                        after_jobs = self.api(f"{self.endpoint}/actions/runs/{updated['id']}",
+                                              timeout=remaining())
+                        if (after_jobs.get("run_attempt") != current_attempt
+                                or after_jobs.get("head_sha") != expected[0]):
+                            changed_attempt = after_jobs.get("run_attempt", current_attempt)
+                            updated = {**updated, "run_attempt": changed_attempt,
+                                       "status": after_jobs.get("status", "queued"),
+                                       "conclusion": after_jobs.get("conclusion")}
+                            pending_runs[(updated["id"], changed_attempt)] = updated
+                            if (updated["id"], changed_attempt) >= floor_key:
+                                floor_run = updated
+                            continue
+                        if any(job.get("status") != "completed" or job.get("conclusion") != "skipped"
+                               for job in gate_jobs):
+                            baseline = {**updated, "_cosfac_gate_started": True,
+                                        "_cosfac_jobs": gate_jobs}
+                            reuse_existing = True
+                            break
+                        pending_runs.pop((updated["id"], current_attempt), None)
+                    else:
+                        pending_runs[(updated["id"], current_attempt)] = updated
+                    if (updated["id"], current_attempt) >= (floor_run["id"], floor_run.get("run_attempt", 1)):
+                        floor_run = updated
+                if reuse_existing:
+                    break
+                if not pending_runs:
+                    refreshed = self.development_run(
+                        contract, pull["number"], expected[0], expected[1], fingerprint, "",
+                        timeout=remaining())
+                    if refreshed and refreshed.get("_cosfac_gate_started"):
+                        baseline = refreshed
+                        reuse_existing = True
+                        break
+                    if (refreshed and refreshed.get("_cosfac_exact")
+                            and (refreshed.get("_cosfac_inconclusive")
+                                 or refreshed.get("status") != "completed")):
+                        pending_runs[(refreshed["id"], refreshed.get("run_attempt", 1))] = refreshed
+                        floor_run = refreshed
+                    else:
+                        baseline = refreshed or floor_run
+                        break
+                baseline = max(pending_runs.values(),
+                               key=lambda item: (item["id"], item.get("run_attempt", 1)))
+                if time.monotonic() - last_notice >= 30:
+                    progress(f"[Development Validation] still observing {len(pending_runs)} exact run(s)")
+                    last_notice = time.monotonic()
+            if pending_runs and not reuse_existing:
+                raise DeliveryBlocked("Exact Development run remained queued without gate evidence",
+                                      "Inspect the existing GitHub Actions run before starting another validation.")
+            pull = self.pull(pr, timeout=remaining())
+            if (pull.get("state") != "open" or not pull["draft"]
+                    or (pull["head"]["sha"], pull["base"]["sha"]) != expected):
+                raise RuntimeError("PR candidate or Draft state changed while observing a queued Development run")
+            label_present = label in {item.get("name") for item in pull.get("labels", [])}
+            if label_present:
+                raise DeliveryBlocked("Development activation label appeared while observing an existing run",
+                                      "Reconcile the label owner and exact Actions run before continuing.")
         if label_present:
             if not reuse_existing:
                 raise DeliveryBlocked("Development activation label is present without matching candidate evidence",
@@ -1718,8 +1860,7 @@ class GitHub:
                      timeout=remaining())
             reuse_existing = True
             rerun_requested = True
-        baseline_identity = ((baseline["id"], baseline["run_attempt"])
-                             if reuse_existing and baseline else (0, 0))
+        baseline_identity = ((baseline["id"], baseline["run_attempt"]) if baseline else (0, 0))
         if rerun_requested:
             baseline_identity = (baseline["id"], baseline["run_attempt"] + 1)
         if not reuse_existing and label_present:
@@ -1756,7 +1897,8 @@ class GitHub:
                 if check_counts[1] and check_counts != last_check_counts:
                     progress(f"[Development Validation] checks {check_counts[0]}/{check_counts[1]} completed")
                 last_check_counts = check_counts
-            is_current_attempt = (latest and ((latest["id"], latest["run_attempt"]) >= baseline_identity
+            is_current_attempt = (latest and not latest.get("_cosfac_inconclusive")
+                                  and ((latest["id"], latest["run_attempt"]) >= baseline_identity
                                               if reuse_existing else
                                               (latest["id"], latest["run_attempt"]) > baseline_identity))
             if is_current_attempt and latest["status"] == "completed":
@@ -1821,7 +1963,8 @@ class GitHub:
         remaining = lambda: max(0.1, deadline - time.monotonic())
         current = self.development_run(contract, identity[1], expected[0], identity[5], fingerprint, "",
                                        timeout=remaining())
-        if (not current or (current["id"], current["run_attempt"]) != (identity[2], identity[3])
+        if (not current or current.get("_cosfac_inconclusive")
+                or (current["id"], current["run_attempt"]) != (identity[2], identity[3])
                 or current["status"] != "completed" or current.get("conclusion") != "success"):
             raise RuntimeError("Development Validation evidence changed before READY_FOR_CI")
         gate_name = contract["github"]["gate"]["name"]
@@ -2128,6 +2271,13 @@ class GitHub:
                     raise RuntimeError("PR changed before the authorized ready-for-review activation")
                 if self.ref(self.integration_target, timeout=remaining()) != expected[1]:
                     raise RuntimeError("Integration target changed before the authorized ready-for-review activation")
+                self.require_ready_for_ci(pr, expected, timeout=remaining())
+                self.require_issue(expected[1], timeout=remaining())
+                final_ready_check = self.pull(pr, timeout=remaining())
+                if (final_ready_check.get("state") != "open" or not final_ready_check["draft"]
+                        or (final_ready_check["head"]["sha"], final_ready_check["base"]["sha"]) != expected
+                        or self.ref(self.integration_target, timeout=remaining()) != expected[1]):
+                    raise RuntimeError("PR or base changed after the final readiness evidence check")
                 self.require_ready_for_ci(pr, expected, timeout=remaining())
                 command(["gh", "pr", "ready", pr], cwd=self.checkout, timeout=remaining())
                 after_ready = self.pull(pr, timeout=remaining())

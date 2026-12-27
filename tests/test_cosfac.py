@@ -3272,7 +3272,7 @@ class GitHubAdapterTest(unittest.TestCase):
                  "conclusion": "success"}]) as jobs:
             found = self.adapter.development_run(
                 contract, 15, self.head, self.base, "f" * 64, "2026-12-25T00:00:00Z")
-        self.assertIsNone(found)
+        self.assertTrue(found["_cosfac_inconclusive"])
         jobs.assert_called_once()
         self.assertEqual(api.call_count, 3)
 
@@ -3287,6 +3287,17 @@ class GitHubAdapterTest(unittest.TestCase):
                  "status": "completed", "conclusion": "success", "steps": []}]):
             with self.assertRaisesRegex(RuntimeError, "lacks successful declared gate and steps"):
                 self.adapter.confirm_development_remote(contract, (self.head, self.base), "f" * 64)
+
+    def test_remote_development_confirmation_rejects_inconclusive_attempt(self):
+        self.adapter.development_evidence_identity = (self.head, 15, 3, 2, "f" * 64, self.base)
+        contract = {"github": {"gate": {"name": "Development Validation / Gate"}}}
+        inconclusive = {"id": 3, "run_attempt": 2, "status": "completed", "conclusion": "success",
+                        "_cosfac_inconclusive": True}
+        with patch.object(self.adapter, "development_run", return_value=inconclusive), \
+             patch.object(self.adapter, "development_gate_jobs") as jobs:
+            with self.assertRaisesRegex(RuntimeError, "evidence changed before READY_FOR_CI"):
+                self.adapter.confirm_development_remote(contract, (self.head, self.base), "f" * 64)
+        jobs.assert_not_called()
 
     def test_remote_development_confirmation_rejects_attempt_superseded_after_jobs(self):
         identity = (self.head, 15, 3, 2, "f" * 64, self.base)
@@ -3440,6 +3451,7 @@ class GitHubAdapterTest(unittest.TestCase):
         self.adapter.qualification_baselines = {}
         with patch.object(self.adapter, "pull", side_effect=[
                  {**self.pull, "draft": True}, {**self.pull, "draft": True},
+                 {**self.pull, "draft": True},
                  {**self.pull, "draft": False}, {**self.pull, "draft": False},
                  {**self.pull, "draft": False}]), \
              patch.object(self.adapter, "effective", return_value=self.effective), \
@@ -3559,17 +3571,57 @@ class GitHubAdapterTest(unittest.TestCase):
              patch.object(self.adapter, "pages", return_value=[]), \
              patch.object(self.adapter, "workflow_run", return_value=None), \
              patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "require_ready_for_ci"), \
              patch.object(self.adapter, "evidence"), \
              patch("cosfac.runtime.command") as command:
-            with self.assertRaisesRegex(RuntimeError, "before the authorized ready-for-review activation"):
+            with self.assertRaisesRegex(RuntimeError, "changed before the authorized ready-for-review activation"):
                 self.adapter.qualify(self.pr, profile, (self.head, self.base), ready_authorized=True)
+        command.assert_not_called()
+
+    def test_ready_activation_rechecks_exact_candidate_after_readiness_evidence(self):
+        profile = json.loads(json.dumps(self.profile))
+        profile["github"]["submission"]["activation"] = {"kind": "ready-for-review"}
+        draft = {**self.pull, "draft": True}
+        changed = {**draft, "base": {**draft["base"], "sha": "e" * 40}}
+        with patch.object(self.adapter, "pull", side_effect=[draft, draft, changed]), \
+             patch.object(self.adapter, "effective", return_value=self.effective), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "ref", return_value=self.base), \
+             patch.object(self.adapter, "pages", return_value=[]), \
+             patch.object(self.adapter, "workflow_run", return_value=None), \
+             patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "require_ready_for_ci") as handoff, \
+             patch.object(self.adapter, "evidence"), \
+             patch("cosfac.runtime.command") as command:
+            with self.assertRaisesRegex(RuntimeError, "after the final readiness evidence check"):
+                self.adapter.qualify(self.pr, profile, (self.head, self.base), ready_authorized=True)
+        self.assertEqual(handoff.call_count, 1)
+        command.assert_not_called()
+
+    def test_ready_activation_rechecks_handoff_at_mutation_boundary(self):
+        profile = json.loads(json.dumps(self.profile))
+        profile["github"]["submission"]["activation"] = {"kind": "ready-for-review"}
+        with patch.object(self.adapter, "pull", return_value={**self.pull, "draft": True}), \
+             patch.object(self.adapter, "effective", return_value=self.effective), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "ref", return_value=self.base), \
+             patch.object(self.adapter, "pages", return_value=[]), \
+             patch.object(self.adapter, "workflow_run", return_value=None), \
+             patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "require_ready_for_ci",
+                          side_effect=[None, RuntimeError("handoff revoked")]) as handoff, \
+             patch.object(self.adapter, "evidence"), \
+             patch("cosfac.runtime.command") as command:
+            with self.assertRaisesRegex(RuntimeError, "handoff revoked"):
+                self.adapter.qualify(self.pr, profile, (self.head, self.base), ready_authorized=True)
+        self.assertEqual(handoff.call_count, 2)
         command.assert_not_called()
 
     def test_ready_activation_stops_if_pr_returns_to_draft_while_gate_runs(self):
         profile = json.loads(json.dumps(self.profile))
         profile["github"]["submission"]["activation"] = {"kind": "ready-for-review"}
         draft = {**self.pull, "draft": True}
-        with patch.object(self.adapter, "pull", side_effect=[draft, draft, draft]), \
+        with patch.object(self.adapter, "pull", side_effect=[draft, draft, draft, draft]), \
              patch.object(self.adapter, "effective", return_value=self.effective), \
              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
              patch.object(self.adapter, "ref", return_value=self.base), \
@@ -3656,7 +3708,7 @@ class GitHubAdapterTest(unittest.TestCase):
         with (patch.object(self.adapter, "pull", return_value=pull),
               patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
               patch.object(self.adapter, "development_run", return_value=None)):
-            with self.assertRaisesRegex(DeliveryBlocked, "without matching candidate evidence"):
+            with self.assertRaisesRegex(DeliveryBlocked, "without verifiable COSFAC ownership"):
                 self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
         self.assertIsNone(self.adapter.development_label_owner)
 
@@ -3922,6 +3974,342 @@ class GitHubAdapterTest(unittest.TestCase):
             {"name": "Run checks", "conclusion": "skipped"},
         ]}
         self.assertFalse(self.adapter.development_gate_passed(contract, [job], self.head))
+
+    def test_queued_exact_development_run_is_reused_without_reactivation(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow": ".github/workflows/ci.yml",
+                           "trigger": {"kind": "pull-request-label", "label": "development:validate",
+                                       "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        queued = {**self.run, "id": 9, "status": "queued", "conclusion": None, "_cosfac_exact": True,
+                  "_cosfac_gate_started": False}
+        started = {**self.run, "id": 9, "status": "in_progress", "conclusion": None,
+                   "_cosfac_gate_started": True}
+        passed = {**self.run, "id": 9, "status": "completed", "conclusion": "success",
+                  "_cosfac_gate_started": True}
+        labels = []
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_label", side_effect=lambda *a, **k: labels.append(a)), \
+             patch.object(self.adapter, "development_run", side_effect=[queued, started, passed]), \
+             patch.object(self.adapter, "api", return_value=[{"jobs": [{
+                 "name": "Development Validation / Gate", "head_sha": self.head, "status": "completed",
+                 "conclusion": "success", "steps": [{"name": "Run development checks",
+                                                        "conclusion": "success"}]}]}]), \
+             patch("cosfac.runtime.time.sleep"):
+            self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertEqual(labels, [])
+
+    def test_label_added_while_observing_queued_run_blocks_without_ownership(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        labeled = {**pull, "labels": [{"name": "development:validate"}]}
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow": ".github/workflows/ci.yml",
+                           "trigger": {"kind": "pull-request-label", "label": "development:validate",
+                                       "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        queued = {**self.run, "id": 9, "status": "queued", "conclusion": None,
+                  "_cosfac_exact": True, "_cosfac_gate_started": False}
+        started = {**queued, "status": "in_progress", "_cosfac_gate_started": True}
+        with patch.object(self.adapter, "pull", side_effect=[pull, pull, labeled]), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_label") as activate, \
+             patch.object(self.adapter, "development_run", side_effect=[queued, started]), \
+             patch("cosfac.runtime.time.sleep"):
+            with self.assertRaisesRegex(DeliveryBlocked, "appeared while observing"):
+                self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        activate.assert_not_called()
+
+    def test_existing_unowned_activation_label_blocks_before_waiting_for_queued_run(self):
+        pull = dict(self.pull, draft=True, labels=[{"name": "development:validate"}])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow": ".github/workflows/ci.yml",
+                           "trigger": {"kind": "pull-request-label", "label": "development:validate",
+                                       "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        queued = {**self.run, "id": 9, "status": "queued", "conclusion": None,
+                  "_cosfac_exact": True, "_cosfac_gate_started": False}
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_run", return_value=queued), \
+             patch("cosfac.runtime.time.sleep") as sleep:
+            with self.assertRaisesRegex(DeliveryBlocked, "present without verifiable COSFAC ownership"):
+                self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        sleep.assert_not_called()
+
+    def test_completed_queued_run_without_gate_evidence_allows_fresh_activation(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow": ".github/workflows/ci.yml",
+                           "trigger": {"kind": "pull-request-label", "label": "development:validate",
+                                       "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        queued = {**self.run, "id": 9, "status": "queued", "conclusion": None,
+                  "head_sha": self.head, "_cosfac_exact": True, "_cosfac_gate_started": False}
+        skipped = {**queued, "status": "completed", "conclusion": "success"}
+        passed = {**self.run, "id": 10, "status": "completed", "conclusion": "success",
+                  "_cosfac_gate_started": True}
+        labels = []
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_label", side_effect=lambda *args, **kw:
+                          labels.append(args[2])), \
+             patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "development_run", side_effect=[queued, skipped, skipped, passed]), \
+             patch.object(self.adapter, "api", return_value=[{"jobs": [{
+                 "name": "Development Validation / Gate", "head_sha": self.head, "status": "completed",
+                 "conclusion": "success", "steps": [{"name": "Run development checks",
+                                                        "conclusion": "success"}]}]}]), \
+             patch("cosfac.runtime.time.sleep"):
+            self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertEqual(labels, [True])
+
+    def test_inconclusive_queued_run_attempt_lookup_does_not_start_duplicate(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow": ".github/workflows/ci.yml",
+                           "trigger": {"kind": "pull-request-label", "label": "development:validate",
+                                       "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        queued = {**self.run, "id": 9, "status": "pending", "conclusion": None, "head_sha": self.head,
+                  "_cosfac_exact": True, "_cosfac_gate_started": False}
+        attempt = {**queued, "run_attempt": 2, "status": "in_progress"}
+        passed = {**self.run, "id": 9, "run_attempt": 2, "head_sha": self.head,
+                  "status": "completed", "conclusion": "success",
+                  "_cosfac_gate_started": True}
+        labels = []
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_label", side_effect=lambda *args, **kwargs:
+                          labels.append(args[2])), \
+             patch.object(self.adapter, "development_run", side_effect=[queued, None, passed, passed]), \
+             patch.object(self.adapter, "api", side_effect=[attempt, [{"jobs": [{
+                 "name": "Development Validation / Gate", "head_sha": self.head, "status": "completed",
+                 "conclusion": "success", "steps": [{"name": "Run development checks",
+                                                        "conclusion": "success"}]}]}]]), \
+             patch("cosfac.runtime.time.sleep"):
+            self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertEqual(labels, [])
+
+    def test_inconclusive_queued_lookup_reuses_completed_gate_attempt(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow": ".github/workflows/ci.yml",
+                           "trigger": {"kind": "pull-request-label", "label": "development:validate",
+                                       "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        queued = {**self.run, "id": 9, "status": "queued", "conclusion": None, "head_sha": self.head,
+                  "_cosfac_exact": True, "_cosfac_gate_started": False}
+        completed = {**queued, "run_attempt": 2, "status": "completed", "conclusion": "success"}
+        passed = {**completed, "_cosfac_gate_started": True}
+        jobs = [{"jobs": [{"name": "Development Validation / Gate", "head_sha": self.head,
+                           "status": "completed", "conclusion": "success",
+                           "steps": [{"name": "Run development checks", "conclusion": "success"}]}]}]
+        labels = []
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_label", side_effect=lambda *args, **kwargs:
+                          labels.append(args[2])), \
+             patch.object(self.adapter, "development_run", side_effect=[queued, None, passed]), \
+             patch.object(self.adapter, "api", side_effect=[completed, jobs, completed, jobs]), \
+             patch("cosfac.runtime.time.sleep"):
+            self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertEqual(labels, [])
+
+    def test_attempt_change_during_gate_read_is_reobserved_before_reuse(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow": ".github/workflows/ci.yml",
+                           "trigger": {"kind": "pull-request-label", "label": "development:validate",
+                                       "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        queued = {**self.run, "id": 9, "status": "queued", "conclusion": None, "head_sha": self.head,
+                  "_cosfac_exact": True, "_cosfac_gate_started": False}
+        completed_two = {**queued, "run_attempt": 2, "status": "completed", "conclusion": "success"}
+        active_three = {**completed_two, "run_attempt": 3, "status": "in_progress", "conclusion": None}
+        passed_three = {**active_three, "status": "completed", "conclusion": "success",
+                        "_cosfac_gate_started": True}
+        jobs = [{"jobs": [{"name": "Development Validation / Gate", "head_sha": self.head,
+                           "status": "completed", "conclusion": "success",
+                           "steps": [{"name": "Run development checks", "conclusion": "success"}]}]}]
+        labels = []
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_label", side_effect=lambda *args, **kwargs:
+                          labels.append(args[2])), \
+             patch.object(self.adapter, "development_run", side_effect=[queued, None, passed_three, passed_three]), \
+             patch.object(self.adapter, "api", side_effect=[completed_two, [{"jobs": []}], active_three, jobs]), \
+             patch("cosfac.runtime.time.sleep"):
+            self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertEqual(labels, [])
+
+    def test_older_exact_run_with_started_gate_is_reused_after_newer_run_skips(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow": ".github/workflows/ci.yml",
+                           "trigger": {"kind": "pull-request-label", "label": "development:validate",
+                                       "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        queued = {**self.run, "id": 10, "status": "queued", "conclusion": None, "head_sha": self.head,
+                  "_cosfac_exact": True, "_cosfac_gate_started": False}
+        older = {**self.run, "id": 9, "status": "queued", "conclusion": None, "head_sha": self.head,
+                 "_cosfac_exact": True, "_cosfac_gate_started": False}
+        older_started = {**older, "status": "in_progress", "_cosfac_gate_started": True}
+        passed = {**older_started, "status": "completed", "conclusion": "success"}
+        newer_completed = {**queued, "status": "completed", "conclusion": "success"}
+        skipped_jobs = [{"jobs": [{"name": "Development Validation / Gate", "head_sha": self.head,
+                                    "status": "completed", "conclusion": "skipped"}]}]
+        passed_jobs = [{"jobs": [{"name": "Development Validation / Gate", "head_sha": self.head,
+                                   "status": "completed", "conclusion": "success",
+                                   "steps": [{"name": "Run development checks",
+                                              "conclusion": "success"}]}]}]
+        labels = []
+
+        def api_response(path, *args, **kwargs):
+            if "/runs/10/attempts/" in path:
+                return skipped_jobs
+            if "/runs/9/attempts/" in path:
+                return passed_jobs
+            if "/runs/10" in path:
+                return newer_completed
+            if "/runs/9" in path:
+                return older_started
+            self.fail(f"Unexpected GitHub API request: {path}")
+
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_label", side_effect=lambda *args, **kwargs:
+                          labels.append(args[2])), \
+             patch.object(self.adapter, "development_run",
+                          side_effect=[queued, older, older_started, older_started, passed]), \
+             patch.object(self.adapter, "api", side_effect=api_response), \
+             patch("cosfac.runtime.time.sleep"):
+            self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertEqual(labels, [])
+
+    def test_completed_run_without_gate_jobs_does_not_hide_older_successful_run(self):
+        title = f"Development Validation / PR #15 candidate:{self.head} fingerprint:{'f' * 64}"
+        run_fields = {"name": "Coferlandia Development Validation", "display_title": title,
+                      "head_sha": self.head, "run_attempt": 1, "event": "pull_request",
+                      "created_at": "2026-12-26T00:00:00Z",
+                      "pull_requests": [{"number": 15, "head": {"sha": self.head},
+                                         "base": {"sha": self.base}}]}
+        newer = {**self.run, **run_fields, "id": 10, "status": "completed", "conclusion": "success"}
+        older = {**self.run, **run_fields, "id": 9, "status": "completed", "conclusion": "success"}
+        successful_job = {"name": "Development Validation / Gate", "head_sha": self.head,
+                          "status": "completed", "conclusion": "success", "steps": [
+                              {"name": "Run development checks", "conclusion": "success"}]}
+
+        def api_response(path, *args, **kwargs):
+            if "/actions/workflows/ci.yml/runs?" in path:
+                return {"workflow_runs": [newer, older]}
+            if "/runs/10/attempts/1/jobs" in path:
+                return [{"jobs": []}]
+            if "/runs/9/attempts/1/jobs" in path:
+                return [{"jobs": [successful_job]}]
+            if "/runs/10" in path:
+                return newer
+            if "/runs/9" in path:
+                return older
+            self.fail(f"Unexpected GitHub API request: {path}")
+
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"workflow": ".github/workflows/ci.yml"},
+            "gate": {"name": "Development Validation / Gate"}}}
+        with patch.object(self.adapter, "api", side_effect=api_response):
+            result = self.adapter.development_run(contract, 15, self.head, self.base, "f" * 64, "")
+        self.assertEqual(result["id"], 9)
+        self.assertTrue(result["_cosfac_gate_started"])
+
+    def test_attempt_mismatch_is_inconclusive_instead_of_absent(self):
+        title = f"Development Validation / PR #15 candidate:{self.head} fingerprint:{'f' * 64}"
+        run = {**self.run, "id": 10, "name": "Coferlandia Development Validation",
+               "display_title": title, "head_sha": self.head, "run_attempt": 1,
+               "pull_requests": [{"number": 15, "head": {"sha": self.head},
+                                  "base": {"sha": self.base}}]}
+        contract = {"github": {"submission": {"workflow": ".github/workflows/ci.yml"},
+                               "gate": {"name": "Development Validation / Gate"}}}
+        with patch.object(self.adapter, "api", side_effect=[
+                {"workflow_runs": [run]}, {"run_attempt": 2, "head_sha": self.head}]) as api:
+            result = self.adapter.development_run(contract, 15, self.head, self.base, "f" * 64, "")
+        self.assertEqual(result["id"], 10)
+        self.assertTrue(result["_cosfac_inconclusive"])
+        self.assertEqual(api.call_count, 2)
+
+    def test_newer_queued_run_is_observed_before_older_completed_attempt(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow": ".github/workflows/ci.yml",
+                           "trigger": {"kind": "pull-request-label", "label": "development:validate",
+                                       "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        older = {**self.run, "id": 9, "status": "queued", "conclusion": None, "head_sha": self.head,
+                 "_cosfac_exact": True, "_cosfac_gate_started": False}
+        newer = {**older, "id": 10}
+        latest = {**newer, "status": "queued"}
+
+        development_run_calls = []
+
+        def development_run(*args, **kwargs):
+            development_run_calls.append(args)
+            if len(development_run_calls) == 1:
+                return older
+            if len(development_run_calls) == 2:
+                return newer
+            raise DeliveryBlocked("stop test after observing the newer run", "End the regression observation.")
+
+        api_calls = []
+
+        def api_response(path, *args, **kwargs):
+            api_calls.append(path)
+            self.assertIn("/runs/10", path)
+            return latest
+
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_run", side_effect=development_run), \
+             patch.object(self.adapter, "api", side_effect=api_response), \
+             patch("cosfac.runtime.time.sleep"):
+            with self.assertRaisesRegex(DeliveryBlocked, "stop test"):
+                self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertEqual(len(api_calls), 1)
+        self.assertEqual(len(development_run_calls), 3)
+
+    def test_rescans_older_compatible_run_after_newest_queued_run_is_ineligible(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow": ".github/workflows/ci.yml",
+                           "trigger": {"kind": "pull-request-label", "label": "development:validate",
+                                       "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        queued = {**self.run, "id": 9, "status": "queued", "conclusion": None, "head_sha": self.head,
+                  "_cosfac_exact": True, "_cosfac_gate_started": False}
+        skipped = {**queued, "status": "completed", "conclusion": "success"}
+        older_green = {**self.run, "id": 8, "status": "completed", "conclusion": "success",
+                       "head_sha": self.head, "_cosfac_exact": True, "_cosfac_gate_started": True}
+        passed = {**older_green, "_cosfac_jobs": [{"name": "Development Validation / Gate",
+                                                    "head_sha": self.head, "status": "completed",
+                                                    "conclusion": "success", "steps": [
+                                                        {"name": "Run development checks",
+                                                         "conclusion": "success"}]}]}
+        jobs = [
+            {"jobs": [{"name": "Development Validation / Gate", "head_sha": self.head,
+                       "status": "completed", "conclusion": "skipped"}]},
+            {"jobs": [{"name": "Development Validation / Gate", "head_sha": self.head,
+                       "status": "completed", "conclusion": "success", "steps": [
+                           {"name": "Run development checks", "conclusion": "success"}]}]},
+        ]
+        labels = []
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_label",
+                          side_effect=lambda *args, **kwargs: labels.append(args[2])), \
+             patch.object(self.adapter, "development_run", side_effect=[queued, queued, older_green, passed]), \
+             patch.object(self.adapter, "api", side_effect=[skipped, [jobs[0]], skipped, [jobs[1]]]), \
+             patch("cosfac.runtime.time.sleep"):
+            self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertEqual(labels, [])
 
     def test_unrelated_label_run_does_not_suppress_development_activation(self):
         pull = dict(self.pull, draft=True, labels=[])
@@ -4267,6 +4655,39 @@ class GitHubAdapterTest(unittest.TestCase):
                 adapter.update(Path.cwd(), self.pr, (old, self.base), candidate)
         self.assertEqual(sum(args[:1] == ("push",) for args in commands), 1)
 
+    def test_update_preserves_confirmed_branch_when_pr_read_fails(self):
+        from cosfac.runtime import GitHub
+        old, candidate = self.head, "f" * 40
+        pull = {**self.pull, "draft": True}
+        commands = []
+
+        def fake_git(path, *args, **kwargs):
+            commands.append(args)
+            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+                return args[1].split("=", 1)[1]
+            if args == ("remote", "get-url", "--push", "--all", "origin"):
+                return "https://github.com/example/product.git"
+            if args[:1] == ("push",):
+                return ""
+            if args[:2] == ("rev-parse", f"{candidate}^"):
+                return old
+            if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
+                return f"{candidate}\trefs/heads/{self.adapter.branch}"
+            raise AssertionError(args)
+
+        with patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "pull", side_effect=[pull, pull, RuntimeError("API unavailable")]), \
+             patch.object(self.adapter, "snapshot", return_value=(old, self.base)), \
+             patch.object(GitHub, "ref", return_value=self.base), \
+             patch("cosfac.runtime.git", side_effect=fake_git), \
+             patch("cosfac.runtime.time.monotonic", side_effect=[0, 0]):
+            with self.assertRaisesRegex(RuntimeError, "API unavailable") as failure:
+                self.adapter.update(Path.cwd(), self.pr, (old, self.base), candidate)
+        self.assertEqual(failure.exception.published_branch, self.adapter.branch)
+        self.assertEqual(failure.exception.published_candidate, candidate)
+        self.assertIsNone(failure.exception.published_pr)
+        self.assertEqual(sum(args[:1] == ("push",) for args in commands), 1)
+
     def test_update_timeout_preserves_confirmed_branch_without_claiming_pr_head(self):
         from cosfac.runtime import GitHub
 
@@ -4502,6 +4923,12 @@ class GitHubTargetResolutionTest(unittest.TestCase):
         def api(path, *args):
             if api_calls is not None:
                 api_calls.append(path)
+            if path == "repos/coferlandia/private":
+                return {"private": True}
+            if path.startswith("repos/coferlandia/private/issues/"):
+                reference_number = int(path.rsplit("/", 1)[1])
+                return {"html_url": f"https://github.com/coferlandia/private/issues/{reference_number}",
+                        "title": "Private issue", "body": "Restricted context"}
             if path == f"repos/{repo}":
                 return {"permissions": {"push": True}, "default_branch": "main"}
             if path == "user":
@@ -5227,6 +5654,51 @@ class GitHubTargetResolutionTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Existing linked PR"):
             self.inspect("main", timeline=[event], pulls={44: linked})
 
+    def test_known_followup_pr_is_excluded_from_partial_publication_scan(self):
+        candidate = "d" * 40
+        branch = "cosfac/issue-12-followup"
+        marker = {"user": {"login": "diego"}, "html_url": ISSUE + "#issuecomment-99", "body": (
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: {ISSUE}\nIssue authority: {self.authority()}\n"
+            f"Base ref: main\nBranch: {branch}\nCandidate SHA: {candidate}")}
+        pull = {"number": 16, "html_url": "https://github.com/example/product/pull/16",
+                "body": "Refs #12", "state": "open", "draft": True,
+                "head": {"repo": {"full_name": "example/product"}, "ref": branch, "sha": candidate},
+                "base": {"repo": {"full_name": "example/product"}, "ref": "main", "sha": "a" * 40}}
+        result = self.inspect("main", comments=[marker], pulls={16: pull},
+                              followup_head=candidate)
+        self.assertEqual(result["existing_pr"]["url"], pull["html_url"])
+        self.assertEqual(result["publication_branch"], branch)
+
+    def test_known_followup_pr_does_not_hide_a_different_remote_tip(self):
+        candidate = "d" * 40
+        branch = "cosfac/issue-12-followup"
+        marker = {"user": {"login": "diego"}, "html_url": ISSUE + "#issuecomment-99", "body": (
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: {ISSUE}\nIssue authority: {self.authority()}\n"
+            f"Base ref: main\nBranch: {branch}\nCandidate SHA: {candidate}")}
+        pull = {"number": 16, "html_url": "https://github.com/example/product/pull/16",
+                "body": "Refs #12", "state": "closed", "draft": True,
+                "head": {"repo": {"full_name": "example/product"}, "ref": branch, "sha": candidate},
+                "base": {"repo": {"full_name": "example/product"}, "ref": "main", "sha": "a" * 40}}
+        with self.assertRaisesRegex(RuntimeError, "exact recovery record missing"):
+            self.inspect("main", comments=[marker], pulls={16: pull}, followup_head="e" * 40)
+
+    def test_private_reference_blocks_before_recovery_draft_creation(self):
+        body = "Approved work; see coferlandia/private#44"
+        branch = "cosfac/issue-12-followup-aaaaaaaa"
+        candidate = "d" * 40
+        marker = {"user": {"login": "diego"}, "html_url": ISSUE + "#issuecomment-99", "body": (
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: {ISSUE}\nBranch: {branch}\nCandidate SHA: {candidate}\n"
+            f"Issue authority: {self.authority(body)}\nBase ref: main\n"
+            f"Base SHA studied: {'a' * 40}\nBase SHA observed: {'a' * 40}")}
+        calls = []
+        with self.assertRaisesRegex(RuntimeError, "private repository"):
+            self.inspect("main", comments=[marker], issue_body=body, followup_head=candidate,
+                         api_calls=calls)
+        self.assertNotIn("repos/example/product/pulls", calls)
+
     def test_deleted_fork_historical_pr_does_not_break_preflight(self):
         orphan = {"number": 99, "state": "closed", "head": {"repo": None, "ref": "feature"},
                   "body": "Unrelated PR"}
@@ -5243,7 +5715,7 @@ class GitHubTargetResolutionTest(unittest.TestCase):
 
 
 class GitHubReferencedIssueTest(unittest.TestCase):
-    def inspect(self, body, referenced_issues=None, fetch_error=None):
+    def inspect(self, body, referenced_issues=None, fetch_error=None, private_repos=()):
         adapter = GitHubAdapter("example/product", 12, Path.cwd())
         main_issue = {"html_url": ISSUE, "state": "open", "body": body, "title": "Change"}
         referenced_issues = referenced_issues or {}
@@ -5251,6 +5723,10 @@ class GitHubReferencedIssueTest(unittest.TestCase):
 
         def api(path, *args):
             calls.append((path, args))
+            if path.startswith("repos/") and path.count("/") == 2:
+                repo = path.removeprefix("repos/")
+                return {"private": repo in private_repos, "permissions": {"push": True},
+                        "default_branch": "main"}
             if path == "repos/example/product":
                 return {"permissions": {"push": True}, "default_branch": "main"}
             if path == "user":
@@ -5351,10 +5827,27 @@ class GitHubReferencedIssueTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"Cannot retrieve referenced issue example/product#44.*different work-item identity"):
             self.inspect("Required context #44", {("example/product", 44): wrong_issue})
 
+    def test_private_cross_repository_issue_is_not_loaded_into_public_worker_context(self):
+        with self.assertRaisesRegex(RuntimeError, "private repository"):
+            self.inspect("Required coferlandia/secret#44", {
+                ("coferlandia/secret", 44): {"html_url": "https://github.com/coferlandia/secret/issues/44",
+                                               "body": "restricted"}},
+                private_repos={"coferlandia/secret"})
+
+
     def test_shorthand_pull_request_reference_is_not_treated_as_missing_issue(self):
         pull = {"html_url": "https://github.com/example/product/pull/44",
                 "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/44"}}
         result, calls = self.inspect("Prior implementation #44", {("example/product", 44): pull})
+        self.assertEqual(result["referenced_issues"], [])
+        self.assertFalse(any(path.endswith("/issues/44/comments") for path, _ in calls))
+
+    def test_private_cross_repository_pull_reference_is_ignored_before_privacy_check(self):
+        pull = {"html_url": "https://github.com/coferlandia/private/pull/44",
+                "pull_request": {"url": "https://api.github.com/repos/coferlandia/private/pulls/44"}}
+        result, calls = self.inspect("Related PR coferlandia/private#44",
+                                     {("coferlandia/private", 44): pull},
+                                     private_repos={"coferlandia/private"})
         self.assertEqual(result["referenced_issues"], [])
         self.assertFalse(any(path.endswith("/issues/44/comments") for path, _ in calls))
 

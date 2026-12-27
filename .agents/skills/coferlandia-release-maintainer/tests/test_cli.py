@@ -239,6 +239,78 @@ class ReleaseMaintainerCliTests(unittest.TestCase):
         with zipfile.ZipFile(output) as archive:
             self.assertNotIn("skills/meta/sample-skill/.env", archive.namelist())
 
+    def test_package_rejects_tracked_file_under_symlinked_parent(self) -> None:
+        self.init_git_fixture()
+        outside = self.repo / "private-target"
+        outside.mkdir()
+        (outside / "leak.md").write_text("restricted", encoding="utf-8")
+        tracked = self.repo / "skills/meta/sample-skill/nested/leak.md"
+        tracked.parent.mkdir(parents=True)
+        tracked.write_text("inside", encoding="utf-8")
+        run_git_fixture(self.repo, "add", "skills/meta/sample-skill/nested/leak.md")
+        run_git_fixture(self.repo, "commit", "-m", "nested source")
+        tracked.unlink()
+        tracked.parent.rmdir()
+        if sys.platform == "win32":
+            junction = subprocess.run(["cmd", "/c", "mklink", "/J", str(tracked.parent), str(outside)],
+                                      capture_output=True, text=True)
+            if junction.returncode:
+                self.skipTest(f"directory junction unavailable: {junction.stderr or junction.stdout}")
+        else:
+            try:
+                tracked.parent.symlink_to(outside, target_is_directory=True)
+            except OSError as error:
+                self.skipTest(f"directory symlinks unavailable: {error}")
+        try:
+            result = run_cli(self.repo, "package", "--output", str(self.repo / "dist/leak.plugin"))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue("symlink" in (result.stdout + result.stderr).lower()
+                            or "outside repository root" in (result.stdout + result.stderr).lower(),
+                            result.stdout + result.stderr)
+        finally:
+            if sys.platform == "win32":
+                os.rmdir(tracked.parent)
+            else:
+                tracked.parent.unlink()
+            import shutil
+            shutil.rmtree(outside)
+
+    def test_package_skips_excluded_plugin_artifact_under_symlinked_parent(self) -> None:
+        self.init_git_fixture()
+        target = self.repo / "private-target"
+        target.mkdir()
+        (target / "latest.plugin").write_bytes(b"excluded")
+        artifact = self.repo / "skills/meta/sample-skill/nested/latest.plugin"
+        artifact.parent.mkdir(parents=True)
+        artifact.write_bytes(b"local placeholder")
+        run_git_fixture(self.repo, "add", "skills/meta/sample-skill/nested/latest.plugin")
+        run_git_fixture(self.repo, "commit", "-m", "plugin placeholder")
+        artifact.unlink()
+        artifact.parent.rmdir()
+        if sys.platform == "win32":
+            junction = subprocess.run(["cmd", "/c", "mklink", "/J", str(artifact.parent), str(target)],
+                                      capture_output=True, text=True)
+            if junction.returncode:
+                self.skipTest(f"directory junction unavailable: {junction.stderr or junction.stdout}")
+        else:
+            try:
+                artifact.parent.symlink_to(target, target_is_directory=True)
+            except OSError as error:
+                self.skipTest(f"directory symlinks unavailable: {error}")
+        try:
+            output = self.repo / "dist/excluded.plugin"
+            result = run_cli(self.repo, "package", "--output", str(output), "--verify")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            with zipfile.ZipFile(output) as archive:
+                self.assertNotIn("skills/meta/sample-skill/nested/latest.plugin", archive.namelist())
+        finally:
+            if sys.platform == "win32":
+                os.rmdir(artifact.parent)
+            else:
+                artifact.parent.unlink()
+            import shutil
+            shutil.rmtree(target)
+
     def test_package_bytes_are_stable_when_source_timestamps_change(self) -> None:
         self.init_git_fixture()
         output = self.repo / "dist/demo.plugin"

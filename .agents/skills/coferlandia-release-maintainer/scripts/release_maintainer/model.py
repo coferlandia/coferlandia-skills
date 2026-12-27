@@ -436,7 +436,30 @@ def iter_package_files(root: Path) -> Iterable[Path]:
         ):
             continue
         path = root / relative
-        if (path.is_file() and not path.is_symlink() and "__pycache__" not in path.parts
-                and path.suffix not in {".pyc", ".pyo", ".plugin"}):
+        if "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo", ".plugin"}:
+            continue
+        components = [path]
+        for parent in path.parents:
+            if parent == root.parent:
+                break
+            components.append(parent)
+        if any(_is_symlink_or_reparse_point(component) for component in components):
+            raise ValueError(f"Package input traverses a symlink: {relative}")
+        try:
+            resolved_root = root.resolve()
+            resolved_path = path.resolve()
+        except (OSError, RuntimeError) as error:
+            raise ValueError(f"Package input cannot be safely resolved: {relative}") from error
+        if not resolved_path.is_relative_to(resolved_root):
+            raise ValueError(f"Package input resolves outside repository root: {relative}")
+        if path.is_file():
             files.append(path)
     yield from sorted(files, key=lambda item: item.relative_to(root).as_posix())
+
+
+def _is_symlink_or_reparse_point(path: Path) -> bool:
+    try:
+        metadata = path.lstat()
+    except OSError:
+        return path.is_symlink()
+    return path.is_symlink() or bool(getattr(metadata, "st_file_attributes", 0) & 0x400)
