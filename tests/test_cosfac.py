@@ -2104,7 +2104,8 @@ class CodexRoleTest(unittest.TestCase):
                         json.dumps({"status": "pass", "detail": "reviewed"}), encoding="utf-8"
                     )
 
-                with patch("cosfac.runtime.command", side_effect=run):
+                with patch("cosfac.runtime._is_windows", return_value=True), \
+                     patch("cosfac.runtime.command", side_effect=run):
                     worker("review", Path(folder), {"integrate": False})
 
                 for flag in expected:
@@ -2363,6 +2364,7 @@ class RuntimeCommandTest(unittest.TestCase):
                 return self.returncode
         process = FakeProcess()
         with patch("cosfac.runtime.os.name", "nt"), \
+             patch("cosfac.runtime.WindowsProcessJob", return_value=None), \
              patch("cosfac.runtime.subprocess.CREATE_NEW_PROCESS_GROUP", 0x200, create=True), \
              patch("cosfac.runtime.subprocess.run", return_value=subprocess.CompletedProcess("taskkill", 0)), \
              patch("cosfac.runtime.subprocess.Popen", return_value=process) as popen:
@@ -2382,6 +2384,7 @@ class RuntimeCommandTest(unittest.TestCase):
                 pass
         process = StuckProcess()
         with patch("cosfac.runtime.os.name", "nt"), \
+             patch("cosfac.runtime.WindowsProcessJob", return_value=None), \
              patch("cosfac.runtime.subprocess.CREATE_NEW_PROCESS_GROUP", 0x200, create=True), \
              patch("cosfac.runtime.subprocess.run", return_value=subprocess.CompletedProcess("taskkill", 0)), \
              patch("cosfac.runtime.subprocess.Popen", return_value=process):
@@ -2491,6 +2494,7 @@ class RuntimeCommandTest(unittest.TestCase):
 
         process = FakeProcess()
         with patch("cosfac.runtime.os.name", "nt"), \
+             patch("cosfac.runtime.WindowsProcessJob", return_value=None), \
              patch("cosfac.runtime.subprocess.CREATE_NEW_PROCESS_GROUP", 0x200, create=True), \
              patch("cosfac.runtime.subprocess.run", return_value=subprocess.CompletedProcess("taskkill", 0)), \
              patch("cosfac.runtime.subprocess.Popen", return_value=process):
