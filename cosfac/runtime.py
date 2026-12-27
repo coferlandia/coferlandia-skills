@@ -298,8 +298,8 @@ def command(args, *, cwd=None, stdin=None, allow_failure=False, validation=False
         "stderr": subprocess.PIPE if wait_for_output else stderr_file,
         "text": True, "encoding": "utf-8", "errors": "replace",
     }
-    windows_job = WindowsProcessJob() if os.name == "nt" else None
-    if os.name == "nt":
+    windows_job = WindowsProcessJob() if _is_windows() else None
+    if _is_windows():
         process_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         if windows_job and windows_job.handle:
             process_options["creationflags"] |= 0x00000004
@@ -323,7 +323,7 @@ def command(args, *, cwd=None, stdin=None, allow_failure=False, validation=False
         try:
             captured_stdout, captured_stderr = process.communicate(timeout=timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
-            if os.name == "nt":
+            if _is_windows():
                 try:
                     tree_stopped = bool(windows_job and windows_job.terminate())
                     if not tree_stopped:
@@ -341,7 +341,7 @@ def command(args, *, cwd=None, stdin=None, allow_failure=False, validation=False
             try:
                 process.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                if os.name == "nt" and windows_job:
+                if _is_windows() and windows_job:
                     windows_job.terminate()
                 else:
                     process.kill()

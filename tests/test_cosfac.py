@@ -2363,7 +2363,7 @@ class RuntimeCommandTest(unittest.TestCase):
             def wait(self, timeout=None):
                 return self.returncode
         process = FakeProcess()
-        with patch("cosfac.runtime.os.name", "nt"), \
+        with patch("cosfac.runtime._is_windows", return_value=True), \
              patch("cosfac.runtime.WindowsProcessJob", return_value=None), \
              patch("cosfac.runtime.subprocess.CREATE_NEW_PROCESS_GROUP", 0x200, create=True), \
              patch("cosfac.runtime.subprocess.run", return_value=subprocess.CompletedProcess("taskkill", 0)), \
@@ -2383,7 +2383,7 @@ class RuntimeCommandTest(unittest.TestCase):
             def kill(self):
                 pass
         process = StuckProcess()
-        with patch("cosfac.runtime.os.name", "nt"), \
+        with patch("cosfac.runtime._is_windows", return_value=True), \
              patch("cosfac.runtime.WindowsProcessJob", return_value=None), \
              patch("cosfac.runtime.subprocess.CREATE_NEW_PROCESS_GROUP", 0x200, create=True), \
              patch("cosfac.runtime.subprocess.run", return_value=subprocess.CompletedProcess("taskkill", 0)), \
@@ -2493,7 +2493,7 @@ class RuntimeCommandTest(unittest.TestCase):
             waited = False
 
         process = FakeProcess()
-        with patch("cosfac.runtime.os.name", "nt"), \
+        with patch("cosfac.runtime._is_windows", return_value=True), \
              patch("cosfac.runtime.WindowsProcessJob", return_value=None), \
              patch("cosfac.runtime.subprocess.CREATE_NEW_PROCESS_GROUP", 0x200, create=True), \
              patch("cosfac.runtime.subprocess.run", return_value=subprocess.CompletedProcess("taskkill", 0)), \
