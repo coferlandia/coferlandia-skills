@@ -132,10 +132,10 @@ class RemoteDevelopmentAdapterTests(unittest.TestCase):
                     with self.assertRaises(jsonschema.ValidationError):
                         jsonschema.validate(contract, schema)
 
-    def test_repository_contract_without_workspace_setup_keeps_legacy_fingerprint(self):
+    def test_frozen_legacy_contract_without_workspace_setup_keeps_legacy_fingerprint(self):
         module = load_module()
-        root = SKILL_ROOT.parents[2]
-        contract = json.loads((root / ".coferlandia/development/validation.json").read_text(encoding="utf-8"))
+        fixture = Path(__file__).parent / "fixtures/legacy-development-validation-v1.json"
+        contract = json.loads(fixture.read_text(encoding="utf-8"))
         self.assertNotIn("workspace_setup", contract)
         self.assertEqual(module.development_fingerprint(contract),
                          "28fd45a6c2d2ad564a9688520bfec757228f81b4de82e0ff38d57853bb9510b3")

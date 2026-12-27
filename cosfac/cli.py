@@ -1,16 +1,20 @@
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from uuid import uuid4
 
 from .runtime import (
-    CandidateFailure, Codex, DeliveryBlocked, GitHub, ProcessFailed, command, git, progress,
+    CandidateFailure, Codex, DeliveryBlocked, GitHub, ProcessFailed, command, git, issue_identity_matches,
+    command_environment, progress, verify_checkout,
 )
 
 
@@ -19,6 +23,130 @@ REMOTE_URL = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@git
 PROFILE = ".coferlandia/ci/profile.json"
 DEVELOPMENT = ".coferlandia/development/validation.json"
 MAX_ROUNDS = 3
+
+
+class LocalValidationUnavailable(DeliveryBlocked):
+    pass
+
+
+def recovery_round(rounds, failed_candidate=False):
+    round_number = int(rounds) if failed_candidate else int(rounds) - 1
+    if not 1 <= int(rounds) <= MAX_ROUNDS or round_number >= MAX_ROUNDS:
+        raise DeliveryBlocked("Correction limit exhausted after the recovered candidate",
+                              "Reconcile the failed candidate before starting another round.")
+    return max(0, round_number)
+
+
+def require_recovery_base(qualified_base, candidate_base, current_base):
+    if qualified_base != candidate_base or candidate_base != current_base:
+        raise RuntimeError("DEVELOPMENT_RECONCILIATION_REQUIRED: failed candidate needs the current base")
+
+
+def require_recovered_candidate_lineage(work, candidate_base, candidate):
+    try:
+        git(work, "merge-base", "--is-ancestor", candidate_base, candidate)
+    except ProcessFailed as error:
+        if error.code != 1:
+            raise
+        raise RuntimeError("Recovered candidate does not descend from its recorded base SHA") from None
+
+
+def record_qualification_base_revalidation(github, pr, candidate, current_base):
+    advance = getattr(github, "qualification_base_advance", None)
+    if advance and advance[1] == current_base:
+        github.evidence(pr, (
+            "<!-- cosfac-qualification-base-revalidated:v1 -->\nState: QUALIFICATION_BASE_REVALIDATED\n"
+            f"Issue: {github.url}\nPR: {pr.rsplit('/', 1)[1]}\nCandidate SHA: {candidate}\n"
+            f"Previous Qualification base SHA: {advance[0]}\nQualified base SHA: {current_base}"
+        ))
+        github.qualification_revalidated = True
+
+
+def preserve_activation_handoff(result):
+    return bool(result.get("resume_pending_qualification")
+                and result.get("resume_activation_base") == result.get("qualification_base"))
+
+
+def normalize_recovery_fields(fields):
+    normalized = dict(fields)
+    if "Base SHA observed" not in normalized and normalized.get("Base SHA synchronized"):
+        normalized["Base SHA observed"] = normalized["Base SHA synchronized"]
+    return normalized
+
+
+def require_resumed_qualification_strategy(result, strategy):
+    authorized = result.get("qualification_strategy")
+    if ((result.get("resume_pending_qualification") or authorized == "GITHUB_NATIVE")
+            and strategy != "GITHUB_NATIVE"):
+        raise DeliveryBlocked(
+            "Pending GitHub Qualification cannot resume with a different strategy",
+            "Preserve the activated GITHUB_NATIVE gate strategy and its exact candidate evidence.")
+
+
+def require_recovered_workspace_setup(historical, current):
+    fields = ("commands", "working_directory", "required_services", "environment")
+    if (historical.get("workspace_setup", []) != current.get("workspace_setup", [])
+            or any(historical.get(field, []) != current.get(field, []) for field in fields)
+            or historical.get("github", {}) != current.get("github", {})):
+        raise DeliveryBlocked(
+            "Recovered workspace setup differs from the current target policy",
+            "Do not execute historical preparation commands; reconcile the PR with current repository policy.")
+
+
+def require_resumed_closeout(result, closeout):
+    authorized = result.get("resume_work_item_closeout")
+    if authorized and closeout != authorized:
+        raise DeliveryBlocked(
+            "Qualification closeout differs from the authorized READY_FOR_CI",
+            "Resume Qualification with the exact authorized work-item closeout or reconcile the issue authority.")
+
+
+def safe_progress_detail(value):
+    value = re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|.)", "", value)
+    value = "".join(character if character.isprintable() else " " for character in value)
+    return " ".join(value.split())[:180]
+
+
+def validate_resumed_local_development_evidence(evidence, commands, development_evidence, candidate):
+    if not isinstance(evidence, list) or not isinstance(development_evidence, str):
+        raise RuntimeError("Pending Qualification has no exact Development evidence")
+    if f"candidate:{candidate}" not in development_evidence:
+        raise RuntimeError("Pending Qualification Development evidence does not identify the exact candidate")
+    expected = {check["id"]: check["command"] for check in commands}
+    expected_entries = {f"{identity}: {command} (exit 0)": identity
+                        for identity, command in expected.items()}
+    completed = {}
+    for item in evidence:
+        identity = expected_entries.get(item) if isinstance(item, str) else None
+        if identity not in expected or identity in completed:
+            raise RuntimeError("Pending Qualification has unexpected or duplicate local Development validation evidence")
+        completed[identity] = item
+    if set(completed) != set(expected) or len(completed) != len(expected):
+        raise RuntimeError("Pending Qualification is missing local Development validation evidence")
+    return completed
+
+
+def require_recovered_instruction_policy(work, candidate_base, candidate, current_base, documentation=()):
+    protected = {"agents.md", *(Path(item).as_posix().casefold() for item in documentation)}
+    for left, right in ((candidate_base, current_base), (candidate_base, candidate)):
+        changed = git(work, "diff", "--name-only", "--no-renames", "-z", left, right)
+        if any(Path(path).as_posix().casefold() in protected
+               or Path(path).name.casefold() == "agents.md"
+               for path in changed.split("\0") if path):
+            raise DeliveryBlocked(
+                "Recovered repository policy documentation changed since workspace setup was authorized",
+                "Review the current repository policy and reconcile the recovered candidate before running local commands.")
+
+
+def resumed_development_run_base(handoff):
+    evidence = handoff.get("Development evidence", "")
+    match = re.search(
+        r"run (\d+), attempt (\d+), candidate:([0-9a-f]{40}), fingerprint:([0-9a-f]{64})"
+        r"(?:, base:([0-9a-f]{40}))?", evidence)
+    base = (handoff.get("Development run base SHA")
+            or (match.group(5) if match else None)
+            or handoff.get("Base SHA observed"))
+    return base, match
 
 
 def create_workspace(number, parent):
@@ -30,15 +158,65 @@ def create_workspace(number, parent):
     return root.resolve()
 
 
-def resumable_workspace(number, parent, branch, candidate, base):
+def acquire_workspace_lock(root, name="cosfac.lock"):
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    handle = (root / name).open("a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"\0")
+                handle.flush()
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (OSError, BlockingIOError) as error:
+        handle.close()
+        raise RuntimeError("Another COSFAC execution owns the preserved workspace") from error
+    return handle
+
+
+def release_workspace_lock(handle):
+    if not handle:
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
+def workspace_lock_name(repository, number):
+    digest = hashlib.sha256(repository.casefold().encode("utf-8")).hexdigest()[:16]
+    return f"cosfac-{digest}-{number}.lock"
+
+
+def resumable_workspace(number, parent, branch, candidate, base, checkout):
     parent = Path(parent or tempfile.gettempdir())
+    expected_origin = Path(checkout).resolve()
     matches = []
     for root in parent.glob(f"cosfac-{number}-*"):
+        if root.resolve().parent != parent.resolve():
+            continue
         work = root / "work"
         if not work.exists():
             continue
+        resolved_root = root.resolve()
+        if work.is_symlink() or work.resolve() != resolved_root / "work":
+            continue
         try:
-            if (git(work, "rev-parse", "HEAD") == candidate and not git(work, "status", "--porcelain")
+            origin = Path(git(work, "remote", "get-url", "origin")).resolve()
+            if (origin == expected_origin and git(work, "rev-parse", "HEAD") == candidate
+                    and not git(work, "status", "--porcelain")
                     and workspace_identity(work, branch, candidate, base)):
                 matches.append((root.resolve(), work.resolve()))
         except (RuntimeError, OSError, ValueError):
@@ -99,7 +277,8 @@ def validation_shell(runner, directory):
             raise DeliveryBlocked("Bash resolved to a Windows shell launcher",
                                   "Run COSFAC from Git Bash; WSL and Windows app aliases are not supported.")
     try:
-        output = runner([bash, "-c", "printf COSFAC_BASH_OK"], cwd=directory, validation=True)
+        output = runner([bash, "-c", "printf COSFAC_BASH_OK"], cwd=directory, validation=True,
+                        wait_for_output=True)
     except ProcessFailed as error:
         raise DeliveryBlocked(f"Could not start the local Bash validation runtime (exit {error.code})",
                               "Restore the Git Bash runtime on PATH before retrying.") from None
@@ -130,7 +309,8 @@ def validate(work, config, key, candidate, runner, reused=()):
     bash = validation_shell(runner, directory)
     for name in config["environment"]:
         try:
-            runner([bash, "-c", 'name=$1; [[ -n "${!name}" ]]', "cosfac", name], cwd=directory, validation=True)
+            runner([bash, "-c", 'name=$1; [[ -n "${!name}" ]]', "cosfac", name], cwd=directory,
+                   validation=True, wait_for_output=True)
         except ProcessFailed as error:
             if error.code == 1:
                 raise DeliveryBlocked(f"Missing required validation environment in the local runtime: {name}",
@@ -142,16 +322,24 @@ def validate(work, config, key, candidate, runner, reused=()):
         shell = check["command"]
         identity = check["id"]
         if identity in reused:
+            progress(f"[{identity}] REUSED - candidate {candidate[:8]}")
             completed[identity] = f"{identity}: accepted candidate-bound Development evidence"
             continue
         if git(work, "status", "--porcelain") or git(work, "rev-parse", "HEAD") != candidate:
             raise RuntimeError("Candidate changed before validation")
-        progress(f"Validating {check['id']} at {candidate[:12]}")
+        started = time.monotonic()
+        progress(f"[Validation] {check['id']} - candidate {candidate[:8]} - started")
         # These commands come from the repository's approved validation contract.
         try:
-            runner([bash, "-c", shell], cwd=directory, validation=True)
+            activity = {"activity": f"Validation {identity} / {candidate[:8]}"} if runner is command else {}
+            runner([bash, "-euo", "pipefail", "-c", validation_script(shell)], cwd=directory, validation=True,
+                   wait_for_output=True, **activity)
         except ProcessFailed as error:
-            if error.code in {126, 127} or error.code >= 128 or error.code < 0:
+            if error.code in {126, 127}:
+                raise LocalValidationUnavailable(
+                    f"Validation {identity} could not run (exit {error.code})",
+                    "Restore the required validation tools or use the declared remote Development gate.") from None
+            if error.code >= 128 or error.code < 0:
                 raise DeliveryBlocked(f"Validation {identity} could not run (exit {error.code})",
                                       "Restore the required validation tools or runtime before retrying.") from None
             raise CandidateFailure(f"Validation {identity} failed on {candidate}: {shell} (exit {error.code}). "
@@ -161,7 +349,27 @@ def validate(work, config, key, candidate, runner, reused=()):
         if git(work, "status", "--porcelain") or git(work, "rev-parse", "HEAD") != candidate:
             raise RuntimeError(f"Validation {check['id']} modified the candidate")
         completed[identity] = f"{identity}: {shell} (exit 0)"
+        progress(f"[Validation] {check['id']} OK - {int(time.monotonic() - started)}s")
     return completed
+
+
+def validation_script(shell):
+    return (
+        "cosfac_finish() {\n"
+        "  cosfac_status=$?\n"
+        "  set +e\n"
+        "  while IFS= read -r cosfac_pid; do\n"
+        "    wait \"$cosfac_pid\"\n"
+        "    cosfac_child_status=$?\n"
+        "    if (( cosfac_status == 0 && cosfac_child_status != 0 )); then\n"
+        "      cosfac_status=$cosfac_child_status\n"
+        "    fi\n"
+        "  done < <(jobs -p)\n"
+        "  exit \"$cosfac_status\"\n"
+        "}\n"
+        "trap cosfac_finish EXIT\n"
+        f"{shell}\n"
+    )
 
 
 def require_supported_services(config):
@@ -174,19 +382,75 @@ def require_supported_services(config):
 def validate_remote_runner_requirements(config):
     if not config["required_services"]:
         return
-    github = config["github"]
-    labels = [label.casefold() for label in github["runner_labels"]]
-    missing = [service for service in config["required_services"]
-               if not any(service.casefold() in label for label in labels)]
-    if missing:
-        raise DeliveryBlocked(
-            f"Declared remote runner labels do not advertise required services: {', '.join(missing)}",
-            "Reconcile the repository-owned Development contract and runner labels before submission.")
-    submission = github["submission"]
-    trigger = submission.get("trigger")
-    if submission["mode"] != "existing-pr-events" or not trigger or trigger.get("kind") != "pull-request-label":
-        raise DeliveryBlocked("Required Development services have no supported remote validation trigger",
+    if not remote_development_available(config):
+        requirements = ", ".join(config["required_services"] or config.get("environment", []))
+        raise DeliveryBlocked(f"Required Development prerequisites ({requirements}) have no supported remote validation trigger",
                               "Use an authorized execution surface declared by the repository contract.")
+
+
+def remote_development_available(config):
+    submission = config["github"]["submission"]
+    trigger = submission.get("trigger")
+    return bool(submission.get("mode") == "existing-pr-events"
+                and isinstance(trigger, dict) and trigger.get("kind") == "pull-request-label")
+
+
+def remote_development_required(config):
+    validation_env = command_environment(validation=True)
+    missing_environment = any(not validation_env.get(name) for name in config.get("environment", []))
+    return bool(config["required_services"] or (missing_environment and remote_development_available(config)))
+
+
+def require_remote_development_target(config, target):
+    trigger = config.get("github", {}).get("submission", {}).get("trigger")
+    if trigger and trigger.get("kind") == "pull-request-label" and target not in trigger.get("base_branches", []):
+        raise DeliveryBlocked("Authorized delivery target is not allowed by the remote Development trigger",
+                              "Reconcile the target branch and Development route before publishing a PR.")
+
+
+def require_ready_action_run_name(work, config, base):
+    activation = config.get("github", {}).get("submission", {}).get("activation")
+    if not activation or activation.get("kind") != "ready-for-review":
+        return
+    workflows = {gate.get("workflow") for gate in config["github"]["gates"]}
+    if any(not path or str(path).isdecimal() for path in workflows):
+        raise DeliveryBlocked("Ready activation cannot bind a GitHub run to its triggering PR action",
+                              "Declare a workflow run-name containing the exact PR action before activation.")
+    for path in workflows:
+        try:
+            content = git(work, "show", f"{base}:{path}")
+        except (RuntimeError, OSError, ProcessFailed):
+            content = ""
+        if not re.search(r"(?m)^run-name:\s*.*action:\$\{\{\s*github\.event\.action\b", content):
+            raise DeliveryBlocked("Ready activation workflow has no action-bound run name",
+                                  "Add a run-name containing action:${{ github.event.action }} before activation.")
+
+
+def remote_development_enabled(config, result=None):
+    if result and "remote_development" in result:
+        return result["remote_development"] is True
+    return remote_development_required(config)
+
+
+def resumed_remote_development(config, run_identity, recorded_mode=None):
+    required = bool(config["required_services"])
+    if recorded_mode is not None:
+        if recorded_mode not in {"LOCAL", "GITHUB_ACTIONS"}:
+            raise DeliveryBlocked("Pending Qualification has an unknown Development route",
+                                  "Restore its exact local or GitHub Actions Development evidence.")
+        remote = recorded_mode == "GITHUB_ACTIONS"
+        if remote != bool(run_identity):
+            raise DeliveryBlocked("Pending Qualification Development route and run evidence disagree",
+                                  "Reconcile the exact candidate-bound Development run before resuming.")
+        if required and not remote:
+            raise DeliveryBlocked("Pending Qualification lacks its required remote Development route",
+                                  "Restore the exact candidate-bound GitHub Actions evidence.")
+        return remote
+    if required and not run_identity:
+        raise DeliveryBlocked(
+            "Pending Qualification is missing its required remote Development run identity",
+            "Restore the candidate-bound Development run evidence before resuming Qualification.")
+    return bool(run_identity)
 
 
 def prepare_workspace(work, validation, branch, base, runner, preparation, head_sha=None):
@@ -215,11 +479,14 @@ def prepare_workspace(work, validation, branch, base, runner, preparation, head_
     for entry in entries:
         identity = entry["id"]
         require_clean_identity(identity)
+        started = time.monotonic()
         progress(f"Preparing workspace: {identity}")
         exit_code = None
         failed = False
         try:
-            runner([bash, "-c", entry["command"]], cwd=directory, validation=True)
+            activity = {"activity": f"Workspace preparation {identity}"} if runner is command else {}
+            runner([bash, "-euo", "pipefail", "-c", validation_script(entry["command"])],
+                   cwd=directory, validation=True, wait_for_output=True, **activity)
         except (ProcessFailed, RuntimeError, OSError, KeyboardInterrupt) as error:
             failed = True
             exit_code = getattr(error, "code", None)
@@ -229,9 +496,57 @@ def prepare_workspace(work, validation, branch, base, runner, preparation, head_
             raise DeliveryBlocked(f"Workspace preparation {identity} failed{detail}",
                                   "Resolve the declared local workspace preparation failure before retrying.")
         preparation["checks"].append({"id": identity, "exit_code": 0})
+        progress(f"[Workspace preparation] {identity} OK - {int(time.monotonic() - started)}s")
 
 
-def reusable_checks(development, qualification, approved):
+def prepare_recovered_workspace(work, root, validation, branch, base, head_sha, runner, preparation):
+    if git(work, "status", "--porcelain"):
+        raise DeliveryBlocked("Recovery workspace is dirty before trusted preparation",
+                              "Reconcile the preserved candidate workspace before recovery.")
+    git(work, "reset", "--hard", base)
+    prepare_workspace(work, validation, branch, base, runner, preparation)
+    git(work, "reset", "--hard", head_sha)
+    workspace_identity(work, branch, head_sha, base)
+    if git(work, "status", "--porcelain"):
+        raise DeliveryBlocked("Recovery artifacts make the candidate workspace dirty",
+                              "Reconcile ignored workspace outputs before recovery.")
+
+
+def workspace_preparation_key(validation, base, candidate):
+    contract = {"base": base, "candidate": candidate,
+                "working_directory": validation["working_directory"],
+                "workspace_setup": validation.get("workspace_setup", [])}
+    return hashlib.sha256(json.dumps(contract, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def workspace_preparation_record(root, validation, base, candidate):
+    path = Path(root) / ".cosfac-workspace-preparation.json"
+    expected = {"status": "completed", "key": workspace_preparation_key(validation, base, candidate)}
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) == expected
+    except (OSError, ValueError):
+        return False
+
+
+def workspace_preparation_summary(validation, base, candidate):
+    return {"base": base, "candidate": candidate,
+            "working_directory": validation["working_directory"],
+            "checks": [{"id": entry["id"], "exit_code": 0}
+                       for entry in validation.get("workspace_setup", [])]}
+
+
+def save_workspace_preparation_record(root, validation, base, candidate):
+    path = Path(root) / ".cosfac-workspace-preparation.json"
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"status": "completed",
+                                     "key": workspace_preparation_key(validation, base, candidate)},
+                                    sort_keys=True) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def reusable_checks(development, qualification, approved, development_remote=False):
+    if development_remote:
+        return set()
     keys = ("working_directory", "environment", "required_services")
     if any(development[key] != qualification[key] for key in keys):
         return set()
@@ -242,8 +557,14 @@ def reusable_checks(development, qualification, approved):
 
 
 def worker_result(worker, role, work, context):
-    progress(f"Codex {role}")
-    data = worker(role, work, context)
+    model, effort = getattr(worker, "ROLE_MODELS", {}).get(role, ("configured", "configured"))
+    label = context.get("agent_role") or {
+        "development": "Developer", "development_review": "Development Review", "review": "Independent Reviewer"
+    }[role]
+    started = time.monotonic()
+    progress(f"[{label}] Codex {model} / {effort} - started")
+    data = worker(role, work, {**context, "execution_role": label,
+                               "execution_model": model, "reasoning_effort": effort})
     if (not isinstance(data, dict) or data.get("status") not in {"pass", "fix", "blocked"}
             or not isinstance(data.get("detail"), str) or not data["detail"].strip()):
         raise RuntimeError(f"Invalid structured {role} result")
@@ -251,6 +572,16 @@ def worker_result(worker, role, work, context):
         checks = data.get("not_run_checks")
         if not isinstance(checks, list) or any(not isinstance(item, str) for item in checks):
             raise RuntimeError("Developer must explicitly identify checks not run locally")
+    duration = int(time.monotonic() - started)
+    # Model-authored prose can accidentally contain secrets or private context.
+    # Keep terminal progress to the fixed status vocabulary and exact SHA only.
+    candidate = context.get("candidate") or context.get("base")
+    sha = f" - {candidate[:8]}" if isinstance(candidate, str) and re.fullmatch(r"[0-9a-f]{40}", candidate) else ""
+    progress(f"[{label}] {data['status'].upper()} - {duration}s{sha}")
+    data["_cosfac_execution"] = {"role": label, "model": model, "reasoning_effort": effort,
+                                 "model_selection": "explicit Codex CLI arguments",
+                                 "duration_seconds": duration,
+                                 "candidate": context.get("candidate") or context.get("base")}
     return data
 
 
@@ -266,16 +597,53 @@ def workspace_identity(work, logical_branch, head_sha, logical_base_sha):
             "logical_branch": logical_branch, "logical_base_sha": logical_base_sha}
 
 
+def recovered_candidate_base(work, candidate, issue_number):
+    commit = candidate
+    expected_subject = f"Implement #{issue_number}"
+    for _ in range(MAX_ROUNDS):
+        subject = git(work, "show", "-s", "--format=%s", commit)
+        if subject != expected_subject:
+            return commit
+        parents = git(work, "show", "-s", "--format=%P", commit).split()
+        if len(parents) != 1:
+            raise RuntimeError("Cannot verify the original base of the recovered COSFAC candidate")
+        commit = parents[0]
+    if git(work, "show", "-s", "--format=%s", commit) == expected_subject:
+        raise RuntimeError("Recovered COSFAC candidate exceeds the supported correction history")
+    return commit
+
+
+def recovered_candidate_rounds(work, candidate, issue_number):
+    commit = candidate
+    expected_subject = f"Implement #{issue_number}"
+    rounds = 0
+    while git(work, "show", "-s", "--format=%s", commit) == expected_subject:
+        rounds += 1
+        if rounds > MAX_ROUNDS:
+            raise RuntimeError("Recovered COSFAC candidate exceeds the supported correction history")
+        parents = git(work, "show", "-s", "--format=%P", commit).split()
+        if len(parents) != 1:
+            raise RuntimeError("Cannot verify the original base of the recovered COSFAC candidate")
+        commit = parents[0]
+    return rounds
+
+
 def develop(work, root, worker, github, context, result, validation, runner, round_number, parent, feedback):
+    result.pop("remote_development", None)
+    if hasattr(github, "development_evidence_identity"):
+        github.development_evidence_identity = None
     base = context["base"]
     previous = git(work, "rev-parse", "HEAD")
     identity = workspace_identity(work, context["branch"], previous, base)
-    remote_pending = bool(validation["required_services"])
+    remote_pending = remote_development_required(validation)
     development = worker_result(worker, "development", work,
-                                {**context, "feedback": feedback, "workspace_identity": identity,
+                                {**context, "feedback": feedback,
+                                 "agent_role": "Fix Agent" if feedback else "Developer",
+                                 "workspace_identity": identity,
                                  "remote_development_pending": remote_pending,
                                  "unrun_development_checks": [item["id"] for item in validation["commands"]]
                                  if remote_pending else []})
+    result.setdefault("agent_runs", []).append(development["_cosfac_execution"])
     if development["status"] != "pass":
         raise RuntimeError(development["detail"])
     if git(work, "rev-parse", "HEAD") != previous:
@@ -286,15 +654,30 @@ def develop(work, root, worker, github, context, result, validation, runner, rou
     git(work, "reset", "--soft", parent)
     git(work, "commit", "-m", f"Implement #{context['number']}")
     candidate = git(work, "rev-parse", "HEAD")
+    development["_cosfac_execution"]["candidate"] = candidate
     result["candidate"] = candidate
     result["last_state"] = "CANDIDATE_CREATED"
     result["validations"] = []
+    result.pop("development_evidence", None)
+    result.pop("development_run_base", None)
     observed_base = github.ref(context["branch"])
     prepare_base_ref(work, context["branch"], observed_base, github.fetch_base)
+    policy_paths = sorted({"AGENTS.md", PROFILE, DEVELOPMENT, ".github/workflows",
+                           *validation.get("documentation", [])})
+    if git(work, "diff", "--name-only", base, observed_base, "--", *policy_paths):
+        raise DeliveryBlocked("Target validation policy changed while Development was running",
+                              "Reconcile the current target's validation policy before running local checks.")
     result["base_observed"] = observed_base
+    result["development_freeze_base"] = observed_base
     if git(work, "diff", "--name-only", base, candidate, "--", PROFILE, DEVELOPMENT):
         raise RuntimeError("Candidate changed the validation contracts. Reconcile with repository authority.")
-    remote = bool(validation["required_services"])
+    if git(work, "diff", "--name-only", base, candidate, "--", ".github/workflows"):
+        raise RuntimeError("Candidate changed GitHub Actions workflows. Reconcile with repository authority.")
+    if validation.get("workspace_setup"):
+        save_workspace_preparation_record(root, validation, base, candidate)
+    remote = remote_development_required(validation)
+    if remote:
+        result["remote_development"] = True
     if remote:
         trigger = validation["github"]["submission"].get("trigger")
         if validation["github"]["submission"]["mode"] != "existing-pr-events" or not trigger or trigger.get("kind") != "pull-request-label":
@@ -306,23 +689,39 @@ def develop(work, root, worker, github, context, result, validation, runner, rou
                                   "Report exact executed and unrun checks without claiming a pass.")
         completed = {check["id"]: line for check, line in zip(validation["commands"], pending)}
     else:
-        check = root / f"validate-{round_number}"
+        check = root / f"validate-{round_number}-{uuid4().hex}"
         git(work, "worktree", "add", "--detach", str(check), candidate)
-        completed = validate(check, validation, "commands", candidate, runner)
+        try:
+            completed = validate(check, validation, "commands", candidate, runner)
+        except LocalValidationUnavailable:
+            if not remote_development_available(validation):
+                raise
+            remote = True
+            result["remote_development"] = True
+            progress(f"[Development Validation] Local prerequisites unavailable; using declared GitHub Actions gate")
+            pending = [f"{item['id']}: pending remote Development (not run locally)"
+                       for item in validation["commands"]]
+            completed = {item["id"]: line for item, line in zip(validation["commands"], pending)}
     result["validations"] = list(completed.values())
+    if remote:
+        require_remote_development_target(validation, context["branch"])
     return completed
 
 
 def independent_review(work, root, worker, context, result, completed, round_number):
     candidate = result["candidate"]
     observed_base = result["base_observed"]
-    review = root / f"review-{round_number}"
+    review = root / f"review-{round_number}-{uuid4().hex}"
     git(work, "worktree", "add", "--detach", str(review), candidate)
-    identity = workspace_identity(review, context["branch"], candidate, observed_base)
+    logical_base = git(work, "rev-parse", f"refs/heads/{context['branch']}")
+    candidate_diff_base = git(work, "merge-base", observed_base, candidate)
+    identity = workspace_identity(review, context["branch"], candidate, logical_base)
     assessment = worker_result(worker, "review", review, {
-        **context, "base": observed_base, "candidate": candidate, "validation": list(completed.values()),
+        **context, "base": observed_base, "candidate": candidate, "candidate_diff_base": candidate_diff_base,
+        "validation": list(completed.values()),
         "workspace_identity": identity,
     })
+    result.setdefault("agent_runs", []).append(assessment["_cosfac_execution"])
     if git(review, "status", "--porcelain") or git(review, "rev-parse", "HEAD") != candidate:
         raise RuntimeError("Reviewer modified the frozen candidate")
     git(work, "worktree", "remove", str(review))
@@ -352,15 +751,20 @@ def independent_review(work, root, worker, context, result, completed, round_num
 def development_review(work, root, worker, context, result, validation, round_number, phase):
     candidate = result["candidate"]
     observed_base = result["base_observed"]
-    review = root / f"development-review-{phase}-{round_number}"
+    review = root / f"development-review-{phase}-{round_number}-{uuid4().hex}"
     git(work, "worktree", "add", "--detach", str(review), candidate)
-    identity = workspace_identity(review, context["branch"], candidate, observed_base)
+    logical_base = git(work, "rev-parse", f"refs/heads/{context['branch']}")
+    identity = workspace_identity(review, context["branch"], candidate, logical_base)
     verdict = worker_result(worker, "development_review", review, {
         **context, "base": observed_base, "candidate": candidate,
-        "development_fingerprint": validation["fingerprint"],
-        "workspace_identity": identity, "unrun_checks": list(result["validations"]),
+        "development_fingerprint": validation.get("fingerprint")
+        or contract_module("development").development_fingerprint(validation),
+        "workspace_identity": identity, "validation": list(result["validations"]),
+        "unrun_checks": (list(result["validations"])
+                         if phase == "pre-submission" and remote_development_enabled(validation, result) else []),
         "review_phase": phase,
     })
+    result.setdefault("agent_runs", []).append(verdict["_cosfac_execution"])
     if git(review, "status", "--porcelain") or git(review, "rev-parse", "HEAD") != candidate:
         raise RuntimeError("Development reviewer modified the frozen candidate")
     git(work, "worktree", "remove", str(review))
@@ -375,7 +779,11 @@ def qualification_base(work, github, source, observed, basis, assessment, valida
     if assessment.get("base_sync") != "NOT_REQUIRED":
         raise RuntimeError("DEVELOPMENT_RECONCILIATION_REQUIRED: repository source synchronization is required or unresolved")
     if not git(work, "cat-file", "-t", observed, allow_failure=True):
-        github.fetch_base(work, observed)
+        try:
+            github.fetch_base(work, observed)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            raise DeliveryBlocked("DEVELOPMENT_RECONCILIATION_REQUIRED: authoritative base is unavailable",
+                                  "Reconcile the authoritative target ref before Qualification.") from error
     try:
         git(work, "merge-base", "--is-ancestor", basis, observed)
     except ProcessFailed as error:
@@ -396,7 +804,10 @@ def qualification_base(work, github, source, observed, basis, assessment, valida
     submission = config["github"]["submission"].get("workflow")
     if submission:
         policies.add(submission)
-    policies.update(gate["workflow"] for gate in config["github"]["gates"] if gate.get("workflow"))
+    for gate in config["github"]["gates"]:
+        workflow = gate.get("workflow")
+        if workflow:
+            policies.add(".github/workflows" if str(workflow).isdecimal() else workflow)
     if git(work, "--literal-pathspecs", "diff", "--name-only", basis, observed, "--", *sorted(policies)):
         raise RuntimeError("Requalification blocked: authoritative base changed the repository validation policy")
     if not config["identity"]["base_sensitive"]:
@@ -410,6 +821,35 @@ def qualification_base(work, github, source, observed, basis, assessment, valida
     except ProcessFailed as error:
         raise DeliveryBlocked("DEVELOPMENT_RECONCILIATION_REQUIRED: cannot construct the effective candidate",
                               "Reconcile the candidate with the authoritative base before Qualification.") from error
+
+
+def verify_policy_before_activation(work, github, observed, basis, validation, config):
+    if observed == basis:
+        return
+    if not git(work, "cat-file", "-t", observed, allow_failure=True):
+        try:
+            github.fetch_base(work, observed)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            raise DeliveryBlocked("DEVELOPMENT_RECONCILIATION_REQUIRED: authoritative base is unavailable",
+                                  "Reconcile the authoritative target ref before Qualification.") from error
+    try:
+        git(work, "merge-base", "--is-ancestor", basis, observed)
+    except ProcessFailed as error:
+        if error.code != 1:
+            raise
+        raise DeliveryBlocked("DEVELOPMENT_RECONCILIATION_REQUIRED: authoritative base was rewritten",
+                              "Reconcile the base before activating remote Development.") from None
+    policies = {PROFILE, DEVELOPMENT, "AGENTS.md", *validation["documentation"], *config["documentation"],
+                validation["github"]["submission"]["workflow"]}
+    submission = config["github"]["submission"].get("workflow")
+    if submission:
+        policies.add(submission)
+    for gate in config["github"]["gates"]:
+        workflow = gate.get("workflow")
+        if workflow:
+            policies.add(".github/workflows" if str(workflow).isdecimal() else workflow)
+    if git(work, "--literal-pathspecs", "diff", "--name-only", basis, observed, "--", *sorted(policies)):
+        raise RuntimeError("Repository validation policy changed before remote Development activation")
 
 
 def validate_qualification_decisions(work, context, result, assessment, integrate):
@@ -444,47 +884,116 @@ def validate_qualification_decisions(work, context, result, assessment, integrat
 def qualify(work, root, github, worker, context, result, assessment, validation, config, fingerprint, runner, round_number):
     url, number, base, integrate = (context[key] for key in ("url", "number", "base", "integrate"))
     candidate = result["candidate"]
+    development_identity = getattr(github, "development_evidence_identity", None)
+    matching_identity = (development_identity if development_identity and development_identity[0] == candidate
+                         else None)
+    development_freeze_base = (result.get("development_freeze_base") or result.get("base_observed")
+                               or (matching_identity[5] if matching_identity else base))
     if assessment is not None:
         strategy, environment, closeout, method = validate_qualification_decisions(
             work, context, result, assessment, integrate)
-    branch = f"cosfac/issue-{number}"
+        require_resumed_qualification_strategy(result, strategy)
+        require_resumed_closeout(result, closeout)
+    branch = context.get("publication_branch", f"cosfac/issue-{number}")
     pr = result["pr"]
+    github.candidate_evidence(
+        branch, candidate, base, round_number + 1,
+        result.get("development_freeze_base") or result.get("base_observed") or base,
+        [entry for entry in result.get("agent_runs", []) if entry.get("candidate") == candidate])
+    progress(f"[Qualification] starting - round {round_number + 1}/{MAX_ROUNDS} - candidate {candidate[:8]}")
     if pr:
         # The PR head is the publication identity; the JSON field is only a report.
         published_head, published_base = github.snapshot(pr)
         if published_head != candidate:
-            github.update(work, pr, (published_head, published_base), candidate)
+            try:
+                if isinstance(github, GitHub):
+                    github.update(work, pr, (published_head, published_base), candidate, validation)
+                else:
+                    github.update(work, pr, (published_head, published_base), candidate)
+            except RuntimeError as error:
+                if getattr(error, "published_candidate", None) == candidate:
+                    result.update(pr=pr, published_branch=branch,
+                                  published_candidate=candidate, last_state="PR_PUBLISHED")
+                raise
     else:
         result["stage"] = "PR publication"
         pr = github.publish(work, branch, candidate, context["title"])
         result["pr"] = pr
+    result.update(published_branch=branch, published_candidate=candidate, last_state="PR_PUBLISHED")
+    github.evidence(pr, (
+        "<!-- cosfac-candidate:v1 -->\n"
+        f"Issue: {url}\nPR: {pr.rsplit('/', 1)[1]}\nCandidate SHA: {candidate}\n"
+        f"Issue authority: {github.approved_authority}\nBase ref: {context['branch']}\n"
+        f"Base SHA studied: {base}\nRounds: {round_number + 1}"
+    ))
     head, current_base = github.snapshot(pr)
     if head != candidate:
         raise RuntimeError("Candidate changed before Qualification")
     expected = (candidate, current_base)
-    result.update(published_branch=branch, published_candidate=candidate, last_state="PR_PUBLISHED")
     completed = {item.split(":", 1)[0]: item for item in result["validations"]}
-    remote = bool(validation["required_services"])
-    if remote:
+    if assessment is not None and result.get("base_observed") != current_base:
+        prior_base = result["base_observed"]
+        verify_policy_before_activation(work, github, current_base, prior_base, validation, config)
+        prepare_base_ref(work, context["branch"], current_base, github.fetch_base)
+        context = {**context, "base": current_base}
+        result["base_observed"] = current_base
+        progress(f"[Independent Review] base advanced - rechecking candidate {candidate[:8]} at {current_base[:8]}")
+        refreshed = development_review(work, root, worker, context, result, validation,
+                                       round_number, "terminal-after-base-advance")
+        if refreshed["status"] != "pass":
+            raise DeliveryBlocked("A base advance changed the Development Review result",
+                                  "Reconcile the candidate against the current base before another review.")
+        result.update(stage="Independent Review", qualification_base=current_base)
+        assessment = independent_review(work, root, worker, context, result, completed, round_number)
+        strategy, environment, closeout, method = validate_qualification_decisions(
+            work, context, result, assessment, integrate)
+        require_resumed_qualification_strategy(result, strategy)
+        require_resumed_closeout(result, closeout)
+    elif assessment is None:
+        prepare_base_ref(work, context["branch"], current_base, github.fetch_base)
+        result["base_observed"] = current_base
+    if not result.get("development_freeze_base"):
+        result["development_freeze_base"] = result.get("base_observed", current_base)
+    context = {**context, "pr": pr, "candidate": candidate,
+               "development_fingerprint": validation.get("fingerprint")}
+    result.update(published_branch=branch, published_candidate=candidate, last_state="PR_PUBLISHED")
+    remote = remote_development_enabled(validation, result)
+    if result.get("resume_pending_qualification"):
+        require_resumed_qualification_strategy(result, strategy)
+    if remote and result.get("resume_pending_qualification"):
+        github.require_issue(current_base)
+        github.confirm_development_remote(validation, expected, validation["fingerprint"])
+        completed = {"remote-development": result.get("development_evidence", "verified candidate-bound run")}
+    elif remote:
+        github.require_issue(current_base)
+        verify_policy_before_activation(work, github, current_base, base, validation, config)
         pre_review = development_review(work, root, worker, context, result, validation,
                                         round_number, "pre-submission")
         if pre_review["status"] == "fix":
             raise CandidateFailure(pre_review["detail"], "Address the Development pre-submission findings before activation.")
         if pre_review["status"] == "blocked":
             raise DeliveryBlocked(pre_review["detail"], "Resolve the Development pre-submission blocker before activation.")
+        github.require_issue(current_base)
         result["stage"] = "remote Development Validation"
+        progress(f"[Development Validation] GitHub Actions - candidate {candidate[:8]} - starting")
         try:
             evidence = github.validate_development_remote(
                 pr, validation, validation["fingerprint"], expected)
-        except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError, KeyboardInterrupt) as error:
             # A failed or timed-out one-shot activation must not remain armed.
             try:
-                github.development_label(pr, validation["github"]["submission"]["trigger"]["label"], False)
-            except (RuntimeError, OSError):
-                pass
+                github.development_label(pr, validation["github"]["submission"]["trigger"]["label"],
+                                        False, timeout=30)
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError) as cleanup_error:
+                raise DeliveryBlocked(
+                    f"Remote Development failed and activation cleanup could not be verified: {cleanup_error}",
+                    "Verify the Development activation label is removed before retrying or correcting the candidate.",
+                ) from error
             raise
         result["validations"] = [evidence]
         result["development_evidence"] = evidence
+        identity = getattr(github, "development_evidence_identity", None)
+        result["development_run_base"] = identity[5] if identity else None
         completed = {"remote-development": evidence}
         try:
             terminal = development_review(work, root, worker, context, result, validation,
@@ -494,20 +1003,34 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
             if terminal["status"] == "blocked":
                 raise DeliveryBlocked(terminal["detail"], "Resolve the terminal Development blocker before READY_FOR_CI.")
         finally:
-            github.development_label(pr, validation["github"]["submission"]["trigger"]["label"], False)
+            github.development_label(pr, validation["github"]["submission"]["trigger"]["label"],
+                                    False, timeout=30)
     if assessment is None:
         result["stage"] = "Independent Review"
+        progress(f"[Independent Review] candidate {candidate[:8]} - starting")
         assessment = independent_review(work, root, worker, context, result, completed, round_number)
         strategy, environment, closeout, method = validate_qualification_decisions(
             work, context, result, assessment, integrate)
-    qualification_base(work, github, candidate, current_base, base, assessment, validation, config)
+        require_resumed_closeout(result, closeout)
+    qualification_base(work, github, candidate, current_base, base,
+                       assessment, validation, config)
 
     def require_current():
+        github.require_issue(expected[1])
         if github.snapshot(pr) != expected:
             raise RuntimeError("Candidate or base changed. Reconcile and requalify the observed PR before integration.")
 
     require_current()
     github.require_link(pr)
+    if remote:
+        github.confirm_development_remote(validation, expected, validation["fingerprint"], timeout=30)
+    development_identity = getattr(github, "development_evidence_identity", None)
+    matching_identity = (development_identity if development_identity and development_identity[0] == candidate
+                         else None)
+    development_run_base = (result.get("development_run_base") or
+                            (matching_identity[5] if matching_identity else None))
+    development_run_field = (f"Development run base SHA: {development_run_base}\n"
+                             if remote and development_run_base else "")
     pr_number = pr.rsplit("/", 1)[1]
     disposition = f"\nWork-item closeout: {closeout}"
     if closeout == "KEEP_OPEN":
@@ -517,36 +1040,115 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
         f"<!-- independent-review:v1 -->\nTarget: PR #{pr_number}\nHead reviewed: {candidate}\n"
         f"Base reviewed: {context['branch']}@{result['base_observed']}\nCritical: {assessment['critical']}\n"
         f"Important: {assessment['important']}\nMinor: {assessment['minor']}\n"
+        f"Reviewer model: {assessment['_cosfac_execution']['model']} / "
+        f"{assessment['_cosfac_execution']['reasoning_effort']}\n"
         f"Completeness: {assessment['completeness']}\nReady: YES\n\n"
         f"Findings:\n{findings}"
     ))
-    github.evidence(pr, (
-        "<!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI\nSchema: 1\n"
+    require_current()
+    if not preserve_activation_handoff(result):
+        github.evidence(pr, (
+            "<!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI\nSchema: 1\n"
         f"Issue: {url}\nPR: {pr_number}\nBranch: {branch}\nCandidate SHA: {candidate}\nBase ref: {context['branch']}\n"
-        f"Base SHA studied: {base}\nBase SHA observed: {result['base_observed']}\nImplementation: COMPLETE\n"
+        f"Issue authority: {github.approved_authority}\n"
+        f"Base SHA studied: {base}\nBase SHA observed: {development_freeze_base}\n"
+        f"Qualification base SHA: {result['base_observed']}\n"
+        f"Rounds: {round_number + 1}\nImplementation: COMPLETE\n"
         f"Development validation: {json.dumps(result['validations'])}\n"
+        f"Development mode: {'GITHUB_ACTIONS' if remote else 'LOCAL'}\n"
+        f"Agent model evidence: {json.dumps(result.get('agent_runs', []))}\n"
         f"Development evidence: {result.get('development_evidence', 'fresh read-only Codex review')}; candidate:{candidate}\n"
+        f"{development_run_field}"
         f"Review Critical: 0\nReview Important: 0\nEnvironment change: {environment}\nEnvironment evidence: NONE\n"
-        f"Next stage: Qualification{disposition}"
-    ))
+            f"Next stage: Qualification{disposition}"
+        ))
+        record_qualification_base_revalidation(github, pr, candidate, result["base_observed"])
+    result.pop("resume_pending_qualification", None)
     result.update(stage=f"{strategy} Qualification", last_state="READY_FOR_CI")
     for attempt in range(2):
         head, current_base = github.snapshot(pr)
         if head != candidate:
             raise RuntimeError("Candidate changed before Qualification")
         expected = (candidate, current_base)
+        if current_base != result["base_observed"]:
+            prior_base = result["base_observed"]
+            verify_policy_before_activation(work, github, current_base, prior_base, validation, config)
+            activation_base = getattr(github, "qualification_activation_base", None)
+            if activation_base:
+                github.qualification_base_advance = (activation_base, current_base)
+            prepare_base_ref(work, context["branch"], current_base, github.fetch_base)
+            result["base_observed"] = current_base
+            refreshed = development_review(work, root, worker, context, result, validation,
+                                           round_number, "qualification-base-advance")
+            if refreshed["status"] != "pass":
+                raise DeliveryBlocked("A base advance changed the Development Review result",
+                                      "Reconcile the candidate against the current base before another review.")
+            result.update(stage="Independent Review", qualification_base=current_base)
+            assessment = independent_review(work, root, worker, context, result, completed, round_number)
+            require_current()
+            github.require_link(pr)
+            strategy, environment, closeout, method = validate_qualification_decisions(
+                work, context, result, assessment, integrate)
+            require_resumed_qualification_strategy(result, strategy)
+            require_resumed_closeout(result, closeout)
+            result["stage"] = f"{strategy} Qualification"
+            disposition = f"\nWork-item closeout: {closeout}"
+            if closeout == "KEEP_OPEN":
+                disposition += f"\nCloseout authority: {url}"
+            if github.snapshot(pr) != expected:
+                raise RuntimeError("Candidate or base changed before refreshed READY_FOR_CI evidence")
+            if remote:
+                github.confirm_development_remote(validation, expected, validation["fingerprint"], timeout=30)
+            qualification_base(work, github, candidate, current_base, base,
+                               assessment, validation, config)
+            refreshed_findings = "\n".join(
+                f"> {line.replace('<', '&lt;')}" for line in assessment["detail"].splitlines())
+            github.evidence(pr, (
+                f"<!-- independent-review:v1 -->\nTarget: PR #{pr.rsplit('/', 1)[1]}\n"
+                f"Head reviewed: {candidate}\nBase reviewed: {context['branch']}@{current_base}\n"
+                f"Critical: {assessment['critical']}\nImportant: {assessment['important']}\n"
+                f"Minor: {assessment['minor']}\nReviewer model: {assessment['_cosfac_execution']['model']} / "
+                f"{assessment['_cosfac_execution']['reasoning_effort']}\n"
+                f"Completeness: {assessment['completeness']}\nReady: YES\n\nFindings:\n{refreshed_findings}"
+            ))
+            require_current()
+            github.require_link(pr)
+            if github.snapshot(pr) != expected:
+                raise RuntimeError("Candidate or base changed before refreshed READY_FOR_CI evidence")
+            github.evidence(pr, (
+                "<!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI\nSchema: 1\n"
+                f"Issue: {url}\nPR: {pr.rsplit('/', 1)[1]}\nBranch: {branch}\n"
+                f"Candidate SHA: {candidate}\nBase ref: {context['branch']}\n"
+                f"Issue authority: {github.approved_authority}\n"
+                f"Base SHA studied: {base}\nBase SHA observed: {development_freeze_base}\n"
+                f"Qualification base SHA: {current_base}\n"
+                f"Rounds: {round_number + 1}\nImplementation: COMPLETE\n"
+                f"Development validation: {json.dumps(result['validations'])}\n"
+                f"Development mode: {'GITHUB_ACTIONS' if remote else 'LOCAL'}\n"
+                f"Agent model evidence: {json.dumps(result.get('agent_runs', []))}\n"
+                f"Development evidence: {result.get('development_evidence', 'fresh read-only Codex review')}; candidate:{candidate}\n"
+                f"{development_run_field}"
+                f"Review Critical: 0\nReview Important: 0\nEnvironment change: {environment}\n"
+                f"Environment evidence: NONE\nNext stage: Qualification{disposition}"
+            ))
+            record_qualification_base_revalidation(github, pr, candidate, current_base)
         prepare_base_ref(work, context["branch"], current_base, github.fetch_base)
         effective = qualification_base(work, github, candidate, current_base, base, assessment, validation, config)
         result["qualification_base"] = current_base
+        require_current()
+        github.require_link(pr)
         try:
             if strategy == "LOCAL":
-                check = root / f"qualify-{round_number}-{attempt}"
+                check = root / f"qualify-{round_number}-{attempt}-{uuid4().hex}"
                 git(work, "worktree", "add", "--detach", str(check), effective)
                 local = config["local"]
-                reused = reusable_checks(validation, local, assessment["equivalent_checks"]) if effective == candidate else ()
+                reused = (reusable_checks(validation, local, assessment["equivalent_checks"], remote)
+                          if effective == candidate else ())
                 qualification = list(validate(check, local, "qualification_commands", effective, runner, reused).values())
             else:
-                effective, qualification = github.qualify(pr, config, expected)
+                require_ready_action_run_name(work, config, current_base)
+                effective, qualification = github.qualify(pr, config, expected,
+                                                          ready_authorized=True)
         except RuntimeError:
             refreshed = github.snapshot(pr)
             if refreshed[0] != candidate or refreshed[1] == current_base:
@@ -557,11 +1159,16 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
     else:
         raise RuntimeError("Candidate or base changed repeatedly during Qualification. Reconcile before retrying.")
     require_current()
+    if remote:
+        github.confirm_development_remote(validation, expected, validation["fingerprint"], timeout=30)
+    if strategy == "GITHUB_NATIVE":
+        github.confirm_qualification(pr, config, expected, effective)
     result["validations"] = qualification
     result["qualified_against"] = current_base
     github.evidence(pr, (
         "<!-- coferlandia-ready-for-merge:v1 -->\nState: READY_FOR_MERGE\nSchema: 1\n"
         f"Issue: {url}\nPR: {pr_number}\nCandidate SHA: {candidate}\nQualified base SHA: {current_base}\n"
+        f"Issue authority: {github.approved_authority}\n"
         f"Effective candidate: {effective}\nQualification strategy: {strategy}\n"
         f"CI profile fingerprint: {fingerprint}\nQualification evidence: {json.dumps(qualification)}\n"
         f"Review Critical: 0\nReview Important: 0\nNext stage: Merge{disposition}"
@@ -572,58 +1179,182 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
         result["stage"] = "Integration and issue closeout"
         if current_base != base:
             raise RuntimeError("Integration requires source synchronization with the qualified base")
-        if strategy == "GITHUB_NATIVE":
-            github.confirm_qualification(pr, config, expected, effective)
-        github.integrate(pr, expected, closeout, method)
+        if remote:
+            github.confirm_development_remote(validation, expected, validation["fingerprint"], timeout=30)
+        integration_evidence = github.integrate(
+            pr, expected, closeout, method, config if strategy == "GITHUB_NATIVE" else None,
+            validation if remote_development_enabled(validation, result) else None)
+        if integration_evidence is not None:
+            result["validations"] = integration_evidence
     result["status"] = "COMPLETE" if integrate else "PR_READY"
 
 
 def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=None):
+    started = time.monotonic()
     result = {"status": "BLOCKED", "issue": url, "pr": None, "candidate": None, "validations": []}
     claim = None
+    workspace_lock = None
     result.update(stage="repository preflight", last_state="NOT_STARTED")
+    progress(f"[COSFAC] {url} - {'integration authorized' if integrate else 'PR_READY target'}")
+    progress("[Preflight] Running")
     try:
         checkout = Path(git(checkout, "rev-parse", "--show-toplevel"))
         repository, number = checked_repo(url, checkout)
+        workspace_parent = Path(workspace_root or tempfile.gettempdir())
+        workspace_lock = acquire_workspace_lock(workspace_parent, workspace_lock_name(repository, number))
         github = github or GitHub(repository, number, checkout)
+        if isinstance(github, GitHub):
+            github.push_target = git(checkout, "remote", "get-url", "--push", "origin")
         issue = github.inspect()
+        resumed = issue.get("existing_pr")
+        if resumed:
+            result.update(pr=resumed["url"], candidate=resumed["head"], observed_pr=resumed["url"],
+                          observed_candidate=resumed["head"])
+        if resumed and resumed.get("qualification_activation_at"):
+            result["qualification_strategy"] = "GITHUB_NATIVE"
+        if resumed and resumed.get("failed_qualification_strategy"):
+            result["qualification_strategy"] = resumed["failed_qualification_strategy"]
+        if resumed and not resumed.get("failed_qualification") and not resumed["draft"] \
+                and not resumed.get("pending_qualification"):
+            progress(f"[Recovery] PR #{resumed['number']} - restoring Draft after interrupted integration")
+            github.restore_draft(resumed["url"], (resumed["head"], resumed["base"]))
+            resumed["draft"] = True
+        progress(f"[Preflight] OK - {repository} #{number} - target {issue['integration_target']}")
         worker = worker or Codex()
         runner = command
         base = issue["base"]
-        result.update(base=base, default_branch=issue["default_branch"],
+        result.update(base=base, base_observed=base, default_branch=issue["default_branch"],
                       development_base=issue["development_base"],
                       integration_target=issue["integration_target"])
-        reusable = resumable_workspace(number, workspace_root, issue["branch"],
-                                       issue["existing_pr"]["head"], base) if issue.get("existing_pr") else None
+        reusable = resumable_workspace(number, workspace_parent, issue["branch"],
+                                       issue["existing_pr"]["head"], base, checkout) if issue.get("existing_pr") else None
         root, work = reusable if reusable else (create_workspace(number, workspace_root), None)
         work = work or root / "work"
         progress(f"Preparing isolated checkout at {work}")
-        resumed = issue.get("existing_pr")
+        progress(f"[COSFAC] {'resumption' if resumed else 'new execution'} - {repository} #{number} - "
+                 f"target {issue['integration_target']}"
+                 + (f" - PR #{resumed['number']} - candidate {resumed['head'][:8]}" if resumed else ""))
         if not reusable:
             git(checkout, "clone", "--no-hardlinks", "--no-checkout", "--", str(checkout), str(work))
+            verify_checkout(work)
             if not git(work, "cat-file", "-t", base, allow_failure=True):
                 git(work, "fetch", "--no-tags", git(checkout, "remote", "get-url", "origin"), base)
             git(work, "checkout", "--detach", base)
             prepare_base_ref(work, issue["branch"], base, github.fetch_base)
-        resumed_entry = bool(resumed)
+        resumed_entry = bool(resumed) and not bool(resumed and resumed.get("failed_qualification"))
+        starting_round = 0
+        context_base = base
         if resumed:
             if github.snapshot(resumed["url"]) != (resumed["head"], resumed["base"]):
                 raise RuntimeError("Existing COSFAC PR changed during recovery preflight")
             if not reusable:
-                git(work, "fetch", "--no-tags", "origin", resumed["head"])
+                github.fetch_base(work, resumed["head"])
                 git(work, "checkout", "--detach", resumed["head"])
+            recovery = None
+            legacy_publication = None
+            legacy_ready_handoff = None
+            for note in resumed.get("comments", []):
+                body = note.get("body") or ""
+                fields = normalize_recovery_fields(
+                    dict(line.split(": ", 1) for line in body.splitlines() if ": " in line))
+                if body.startswith("<!-- coferlandia-ready-for-ci:v1 -->\n"):
+                    if (fields.get("State") == "READY_FOR_CI"
+                            and issue_identity_matches(fields.get("Issue"), url)
+                            and fields.get("PR") == str(resumed["number"])
+                            and fields.get("Branch") == resumed["branch"]
+                            and fields.get("Candidate SHA") == resumed["head"]
+                            and fields.get("Issue authority") == github.approved_authority
+                            and fields.get("Base ref") == issue["branch"]
+                            and fields.get("Base SHA studied")
+                            and (not fields.get("Rounds") or fields["Rounds"].isdecimal())):
+                        legacy_ready_handoff = fields
+                if body.startswith("<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"):
+                    fields = dict(line.split(": ", 1) for line in body.splitlines() if ": " in line)
+                    if (fields.get("published_branch") == resumed["branch"]
+                            and fields.get("published_candidate") == resumed["head"]
+                            and fields.get("Issue authority") == github.approved_authority
+                            and fields.get("Base ref") == issue["branch"]):
+                        legacy_publication = fields
+                if not body.startswith(("<!-- cosfac-candidate-recovery:v1 -->\n",
+                                        "<!-- cosfac-candidate:v1 -->\n")):
+                    continue
+                exact_candidate_evidence = (
+                    fields.get("PR", str(resumed["number"])) == str(resumed["number"])
+                    and fields.get("Branch", resumed["branch"]) == resumed["branch"]
+                    and fields.get("Candidate SHA") == resumed["head"]
+                    and issue_identity_matches(fields.get("Issue"), url))
+                if exact_candidate_evidence and (
+                        fields.get("Issue authority") != github.approved_authority
+                        or fields.get("Base ref") != issue["branch"]):
+                    raise RuntimeError("Recovered candidate evidence does not match the current Issue authority or Base ref")
+                if (exact_candidate_evidence and fields.get("Base SHA studied") and fields.get("Rounds")):
+                    if recovery and (recovery["Base SHA studied"], recovery["Rounds"]) != (
+                            fields["Base SHA studied"], fields["Rounds"]):
+                        raise RuntimeError("Conflicting recovery evidence for the exact PR candidate")
+                    recovery = fields
+            if recovery:
+                candidate_base = recovery["Base SHA studied"]
+                starting_round = recovery_round(recovery["Rounds"], resumed.get("failed_qualification"))
+                if recovery.get("Agent model evidence"):
+                    try:
+                        result["agent_runs"] = json.loads(recovery["Agent model evidence"])
+                    except (TypeError, ValueError):
+                        raise RuntimeError("Recovered candidate has malformed agent model evidence") from None
+                    if not isinstance(result["agent_runs"], list):
+                        raise RuntimeError("Recovered candidate has malformed agent model evidence")
+            elif legacy_ready_handoff or legacy_publication:
+                candidate_base = (legacy_ready_handoff.get("Base SHA studied") if legacy_ready_handoff else
+                                  git(work, "merge-base", resumed["head"], base))
+                committed_rounds = int(git(work, "rev-list", "--first-parent", "--count",
+                                           f"{candidate_base}..{resumed['head']}"))
+                if not 1 <= committed_rounds <= MAX_ROUNDS:
+                    raise RuntimeError("Legacy PR recovery cannot verify its bounded correction history")
+                if (legacy_ready_handoff and legacy_ready_handoff.get("Rounds")
+                        and int(legacy_ready_handoff["Rounds"]) != committed_rounds):
+                    raise RuntimeError("Legacy READY_FOR_CI rounds do not match the candidate commit history")
+                starting_round = recovery_round(committed_rounds, resumed.get("failed_qualification"))
+            else:
+                raise RuntimeError("Recovered PR has no exact candidate and round evidence")
+            if legacy_ready_handoff and legacy_ready_handoff.get("Base SHA observed"):
+                result["development_freeze_base"] = legacy_ready_handoff["Base SHA observed"]
+            elif recovery and recovery.get("Base SHA observed"):
+                result["development_freeze_base"] = recovery["Base SHA observed"]
+            if resumed.get("failed_qualification"):
+                result["qualification_base"] = (resumed.get("failed_qualification_base")
+                                                 or resumed["base"])
+                require_recovery_base(result["qualification_base"], candidate_base, base)
+            try:
+                git(work, "merge-base", "--is-ancestor", candidate_base, base)
+            except ProcessFailed as error:
+                if error.code != 1:
+                    raise
+                raise RuntimeError("Recovered candidate base is outside the authorized target history") from None
+            require_recovered_candidate_lineage(work, candidate_base, resumed["head"])
+            if git(work, "diff", "--name-only", candidate_base, resumed["head"], "--",
+                   PROFILE, DEVELOPMENT, ".github/workflows"):
+                raise RuntimeError("Recovered candidate changed validation contracts or GitHub Actions workflows")
+            prepare_base_ref(work, issue["branch"], candidate_base, github.fetch_base)
+            context_base = candidate_base
+            result["base"] = candidate_base
             result.update(pr=resumed["url"], candidate=resumed["head"],
                           published_candidate=resumed["head"], published_branch=resumed["branch"],
                           base_observed=base, last_state="PR_PUBLISHED")
-        for key in ("user.name", "user.email"):
-            value = git(checkout, "config", "--get", key, allow_failure=True)
-            if value:
-                git(work, "config", key, value)
+            progress(f"[Recovery] PR #{resumed['number']} - HEAD {resumed['head'][:8]}")
         result["workspace"] = str(work)
-        validation = configuration(work, DEVELOPMENT, base if resumed else None)
-        config = configuration(work, PROFILE, base if resumed else None)
+        if resumed:
+            github.fetch_base(work, base)
+            historical_validation = configuration(work, DEVELOPMENT, context_base)
+            current_validation = configuration(work, DEVELOPMENT, base)
+            require_recovered_instruction_policy(
+                work, context_base, resumed["head"], base,
+                (*historical_validation.get("documentation", []),
+                 *current_validation.get("documentation", [])))
+            require_recovered_workspace_setup(historical_validation, current_validation)
+        validation = configuration(work, DEVELOPMENT, context_base if resumed else None)
+        config = configuration(work, PROFILE, context_base if resumed else None)
         development_contract = contract_module("development")
         development_contract.validate_development_contract(validation, verify_fingerprint=True)
+        validation.setdefault("fingerprint", development_contract.development_fingerprint(validation))
         profile_contract = contract_module("profile")
         fingerprint = profile_contract.profile_fingerprint(config)
         profile_contract.validate_profile(config, verify_fingerprint=True)
@@ -632,39 +1363,126 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         # Re-read before the cooperative claim. A different base must be inspected afresh.
         if github.inspect() != issue:
             raise RuntimeError("Issue or base changed during checkout preparation")
+        if resumed and resumed.get("failed_qualification") and not resumed["draft"]:
+            progress(f"[Recovery] PR #{resumed['number']} - restoring Draft after validated failed Qualification")
+            github.restore_failed_qualification_draft(resumed["url"], (resumed["head"], resumed["base"]))
+            resumed["draft"] = True
         validate_remote_runner_requirements(validation)
         claim = github.start()
         result["last_state"] = "IN_PROGRESS"
-        context = {**issue, "url": url, "number": number, "integrate": integrate}
+        context = {**issue, "base": context_base, "url": url, "number": number, "integrate": integrate}
+        pending_qualification = bool(resumed and resumed.get("pending_qualification"))
+        if pending_qualification:
+            github.qualification_activation_at = resumed.get("qualification_activation_at")
+            github.qualification_activation_candidate = resumed.get("qualification_activation_candidate")
+            github.qualification_activation_base = resumed.get("qualification_activation_base")
+            github.qualification_timeline_baseline = resumed.get("qualification_timeline_baseline")
+            github.qualification_baselines = resumed.get("qualification_baselines", {})
+            if not github.qualification_activation_at:
+                raise RuntimeError("Pending Qualification has no verified activation timestamp")
+            result["resume_activation_base"] = github.qualification_activation_base
+            result["qualification_base"] = resumed["base"]
         if "workspace_setup" in validation and not resumed:
             result["stage"] = "workspace preparation"
             result["preparation"] = {"base": base, "working_directory": validation["working_directory"], "checks": []}
             prepare_workspace(work, validation, issue["branch"], base, runner, result["preparation"])
+            save_workspace_preparation_record(root, validation, base, base)
             context["preparation"] = result["preparation"]
-        feedback = ""
+        feedback = (resumed.get("failed_qualification_summary")
+                    or resumed.get("failed_qualification_detail", "")) if resumed else ""
         if resumed:
-            if not reusable and "workspace_setup" in validation:
-                result["stage"] = "workspace preparation"
-                result["preparation"] = {"base": base, "candidate": resumed["head"],
-                                         "working_directory": validation["working_directory"], "checks": []}
-                prepare_workspace(work, validation, issue["branch"], base, runner,
-                                  result["preparation"], head_sha=resumed["head"])
+            prepared = ("workspace_setup" not in validation
+                        or workspace_preparation_record(root, validation, context_base, resumed["head"]))
+            if "workspace_setup" in validation and prepared:
+                result["preparation"] = workspace_preparation_summary(validation, context_base, resumed["head"])
                 context["preparation"] = result["preparation"]
-        for round_number in range(MAX_ROUNDS):
+            if not prepared:
+                if reusable:
+                    root = create_workspace(number, workspace_parent)
+                    work = root / "work"
+                    git(checkout, "clone", "--no-hardlinks", "--no-checkout", "--", str(checkout), str(work))
+                    verify_checkout(work)
+                    github.fetch_base(work, resumed["head"])
+                    git(work, "checkout", "--detach", resumed["head"])
+                    prepare_base_ref(work, issue["branch"], context_base, github.fetch_base)
+                    result["workspace"] = str(work)
+                    progress(f"[Recovery] preserved prior workspace; preparing a fresh checkout at {resumed['head'][:8]}")
+                result["stage"] = "workspace preparation"
+                result["preparation"] = {"base": context_base, "candidate": resumed["head"],
+                                         "working_directory": validation["working_directory"], "checks": []}
+                prepare_recovered_workspace(work, root, validation, issue["branch"], context_base,
+                                            resumed["head"], runner, result["preparation"])
+                save_workspace_preparation_record(root, validation, context_base, resumed["head"])
+                context["preparation"] = result["preparation"]
+        for key in ("user.name", "user.email"):
+            value = git(checkout, "config", "--get", key, allow_failure=True)
+            if value:
+                git(work, "config", key, value)
+        for round_number in range(starting_round, MAX_ROUNDS):
+            result["rounds"] = round_number + 1
             try:
-                if resumed_entry:
+                prepare_base_ref(work, issue["branch"], context_base, github.fetch_base)
+                if pending_qualification:
+                    pending_qualification = False
                     resumed_entry = False
-                    if validation["required_services"]:
+                    ready_for_ci = resumed["ready_for_ci"]
+                    result["resume_work_item_closeout"] = ready_for_ci.get("Work-item closeout")
+                    try:
+                        result["validations"] = json.loads(ready_for_ci["Development validation"])
+                    except (KeyError, TypeError, ValueError):
+                        raise RuntimeError("Pending Qualification has no exact Development evidence") from None
+                    result["development_evidence"] = ready_for_ci.get("Development evidence", "")
+                    development_base, match = resumed_development_run_base(ready_for_ci)
+                    result["remote_development"] = resumed_remote_development(
+                        validation, match, ready_for_ci.get("Development mode"))
+                    if not remote_development_enabled(validation, result):
+                        completed = validate_resumed_local_development_evidence(
+                            result["validations"], validation["commands"],
+                            result["development_evidence"], result["candidate"])
+                    result["development_freeze_base"] = ready_for_ci["Base SHA observed"]
+                    result["resume_pending_qualification"] = True
+                    if match:
+                        github.development_evidence_identity = (
+                            match.group(3), resumed["number"], int(match.group(1)),
+                            int(match.group(2)), match.group(4), development_base)
+                    if remote_development_enabled(validation, result):
+                        github.confirm_development_remote(
+                            validation, (result["candidate"], resumed["base"]), validation["fingerprint"])
+                    if remote_development_enabled(validation, result):
+                        completed = {check["id"]: result["development_evidence"]
+                                     for check in validation["commands"]}
+                    result["stage"] = "Development Review"
+                    verdict = development_review(work, root, worker, context, result, validation,
+                                                 round_number, "qualification-resume")
+                    if verdict["status"] == "fix":
+                        raise CandidateFailure(verdict["detail"], "Correct the resumed candidate before Qualification.")
+                    if verdict["status"] == "blocked":
+                        raise DeliveryBlocked(verdict["detail"], "Resolve the Development Review blocker before Qualification.")
+                    assessment = independent_review(work, root, worker, context, result, completed, round_number)
+                    qualify(work, root, github, worker, context, result, assessment, validation, config,
+                            fingerprint, runner, round_number)
+                    break
+                elif resumed_entry:
+                    resumed_entry = False
+                    if remote_development_enabled(validation, result):
                         result["validations"] = [
                             f"{check['id']}: pending remote Development (not run locally)"
                             for check in validation["commands"]
                         ]
                         completed = {}
                     else:
-                        check = root / f"validate-resumed-{round_number}"
+                        check = root / f"validate-resumed-{round_number}-{uuid4().hex}"
                         git(work, "worktree", "add", "--detach", str(check), result["candidate"])
-                        completed = validate(check, validation, "commands", result["candidate"], runner)
-                        result["validations"] = list(completed.values())
+                        try:
+                            completed = validate(check, validation, "commands", result["candidate"], runner)
+                            result["validations"] = list(completed.values())
+                        except LocalValidationUnavailable:
+                            if not remote_development_available(validation):
+                                raise
+                            result["remote_development"] = True
+                            completed = {item["id"]: f"{item['id']}: pending remote Development (not run locally)"
+                                         for item in validation["commands"]}
+                            result["validations"] = list(completed.values())
                     result["stage"] = "Independent Review"
                 else:
                     result["stage"] = "Development and independent review"
@@ -672,21 +1490,61 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                     completed = develop(work, root, worker, github, context, result, validation, runner,
                                         round_number, parent, feedback)
                 assessment = None
-                if not validation["required_services"]:
+                if not remote_development_enabled(validation, result):
+                    result["stage"] = "Development Review"
+                    progress(f"[Development Review] candidate {result['candidate'][:8]} - round "
+                             f"{round_number + 1}/{MAX_ROUNDS}")
+                    verdict = development_review(work, root, worker, context, result, validation,
+                                                 round_number, "terminal-local")
+                    if verdict["status"] == "fix":
+                        raise CandidateFailure(verdict["detail"], "Address Development Review findings before Qualification.")
+                    if verdict["status"] == "blocked":
+                        raise DeliveryBlocked(verdict["detail"], "Resolve the Development Review blocker before Qualification.")
                     assessment = independent_review(work, root, worker, context, result, completed, round_number)
                 qualify(work, root, github, worker, context, result, assessment, validation, config,
                         fingerprint, runner, round_number)
                 break
             except CandidateFailure as error:
                 feedback = str(error)
-                if result["stage"].endswith(" Qualification"):
-                    if github.snapshot(result["pr"]) != (result["candidate"], result["qualification_base"]):
+                qualification_failure = (result["stage"].endswith(" Qualification")
+                                         or result["stage"] == "Integration and issue closeout")
+                review_after_base_advance = (
+                    result["stage"] == "Independent Review"
+                    and result.get("qualification_base") is not None
+                    and result.get("qualification_base") != context["base"])
+                resumed_review_failure = bool(
+                    resumed and resumed.get("pending_qualification")
+                    and result["stage"] in {"Development Review", "Independent Review"})
+                if qualification_failure or resumed_review_failure or review_after_base_advance:
+                    expected = (result["candidate"], result["qualification_base"])
+                    if github.snapshot(result["pr"]) != expected:
                         raise RuntimeError("Candidate or base changed while Qualification was running") from None
                     evidence = json.dumps(error.evidence).replace("<", "&lt;")
-                    github.evidence(result["pr"], f"Qualification failed\nCandidate SHA: {result['candidate']}\n"
+                    failure_summary = " ".join(
+                        str(getattr(error, "public_reason", "Inspect the recorded failure evidence.")).split())
+                    marker = "Qualification failed" if qualification_failure else "Candidate failed"
+                    github.evidence(result["pr"], f"{marker}\nCandidate SHA: {result['candidate']}\n"
+                                                  f"Issue authority: {github.approved_authority}\n"
+                                                  f"Qualification base SHA: {result.get('qualification_base', '')}\n"
+                                                  f"Qualification strategy: {result.get('qualification_strategy', '')}\n"
+                                                  f"Failure summary: {failure_summary}\n"
                                                   f"Evidence: {evidence}")
-                    if result["qualification_base"] != base:
-                        raise RuntimeError("DEVELOPMENT_RECONCILIATION_REQUIRED: correction needs the current base") from None
+                    if isinstance(github, GitHub) and not github.pull(result["pr"])["draft"]:
+                        github.restore_failed_qualification_draft(result["pr"], expected)
+                    if resumed_review_failure:
+                        resumed["pending_qualification"] = False
+                        result.pop("resume_pending_qualification", None)
+                    if result["qualification_base"] != context["base"]:
+                        raise RuntimeError(
+                            f"DEVELOPMENT_RECONCILIATION_REQUIRED: correction needs the current base; "
+                            f"review finding requires candidate reconciliation: {feedback}") from None
+                if round_number + 1 < MAX_ROUNDS and remote_development_enabled(validation, result) and result.get("pr"):
+                    expected = github.snapshot(result["pr"])
+                    if expected[0] != result.get("candidate"):
+                        raise RuntimeError("Candidate changed before Development correction") from None
+                    label = validation["github"]["submission"]["trigger"]["label"]
+                    progress(f"[Development Validation] disarming {label} before correction")
+                    github.disarm_development_label(result["pr"], label, expected)
                 if round_number + 1 == MAX_ROUNDS:
                     raise DeliveryBlocked(f"Correction limit exhausted: {feedback}",
                                           "Review the last failed check or review before starting another run.") from None
@@ -697,25 +1555,36 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             f"Reconcile the last observed state before retrying {result['stage']}.")
         result["last_state"] = getattr(error, "last_state", result["last_state"])
         if hasattr(error, "published_branch"):
+            published_pr = getattr(error, "published_pr", None)
             result.update(published_branch=error.published_branch,
-                          published_candidate=error.published_candidate, last_state="BRANCH_PUBLISHED")
+                          published_candidate=error.published_candidate,
+                          last_state="PR_PUBLISHED" if published_pr else "BRANCH_PUBLISHED")
+            if published_pr:
+                result["pr"] = published_pr
     if result["status"] != "BLOCKED":
         result["last_state"] = result["status"]
     result.pop("stage")
     if claim is not None:
         try:
             github.finish(claim, result)
-        except (RuntimeError, OSError, KeyboardInterrupt) as error:
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError, KeyboardInterrupt) as error:
             result["coordination"] = "UPDATE_FAILED"
             result["status"] = "BLOCKED"
             result["reason"] = f"{result.get('reason', 'Delivery reached its goal')}; cannot update issue marker: {error}"
+    release_workspace_lock(workspace_lock)
+    progress(f"[COSFAC] {result['status']} - {repository if 'repository' in locals() else url}"
+             f" #{number if 'number' in locals() else '?'} - PR {result.get('pr') or 'none'}"
+             f" - candidate {str(result.get('candidate') or '')[:8]}"
+             f" - rounds {result.get('rounds', 0)} - validations {len(result.get('validations', []))}"
+             f" - total {int(time.monotonic() - started)}s")
     return result
 
 
 def main():
     parser = argparse.ArgumentParser(description="Deliver one approved GitHub issue")
     parser.add_argument("issue", help="https://github.com/OWNER/REPO/issues/NUMBER")
-    parser.add_argument("--integrate", action="store_true", help="Integrate under repository policy after qualification")
+    parser.add_argument("--integrate", action="store_true",
+                        help="Request Integration; blocked until GitHub can bind exact head and base SHAs")
     args = parser.parse_args()
     result = deliver(args.issue, args.integrate, Path.cwd())
     print(json.dumps(result, ensure_ascii=True))

@@ -72,6 +72,8 @@ def run_git(
     process = subprocess.run(
         ["git", "-C", str(root), *arguments],
         text=True,
+        encoding="utf-8",
+        errors="surrogateescape",
         capture_output=True,
         check=False,
     )
@@ -261,17 +263,40 @@ def unreleased_body(text: str) -> str | None:
     return text[match.end():end].strip()
 
 
+def comparison_base(root: Path, base: str) -> str:
+    reference = base
+    resolved = run_git(root, "rev-parse", "--verify", "--quiet", f"{reference}^{{commit}}", check=False)
+    if resolved.returncode != 0:
+        remote_reference = f"origin/{base}"
+        resolved = run_git(root, "rev-parse", "--verify", "--quiet", f"{remote_reference}^{{commit}}", check=False)
+        if resolved.returncode == 0:
+            reference = remote_reference
+        else:
+            raise ReleaseError(f"cannot resolve comparison base {base} (or {remote_reference})")
+    merge = run_git(root, "merge-base", reference, "HEAD", check=False)
+    if merge.returncode != 0 or not merge.stdout.strip():
+        raise ReleaseError(merge.stderr.strip() or f"cannot establish merge base between {reference} and HEAD")
+    return merge.stdout.strip()
+
+
 def diff_files(root: Path, base: str) -> list[str]:
-    process = run_git(root, "diff", "--name-only", f"{base}...HEAD", check=False)
-    if process.returncode != 0:
-        process = run_git(root, "diff", "--name-only", base, "HEAD", check=False)
+    merge = comparison_base(root, base)
+    process = run_git(root, "diff", "--name-only", "-z", merge, check=False)
     if process.returncode != 0:
         raise ReleaseError(process.stderr.strip() or f"cannot diff against {base}")
-    return [line.strip() for line in process.stdout.splitlines() if line.strip()]
+    staged = run_git(root, "diff", "--cached", "--name-only", "-z", merge, check=False)
+    if staged.returncode != 0:
+        raise ReleaseError(staged.stderr.strip() or f"cannot inspect staged changes against {base}")
+    untracked = run_git(root, "ls-files", "--others", "--exclude-standard", "-z", check=False)
+    if untracked.returncode != 0:
+        raise ReleaseError(untracked.stderr.strip() or "cannot list untracked files")
+    return sorted({path for path in (*process.stdout.split("\0"), *staged.stdout.split("\0"),
+                                     *untracked.stdout.split("\0")) if path})
 
 
 def base_file(root: Path, base: str, path: str) -> str | None:
-    process = run_git(root, "show", f"{base}:{path}", check=False)
+    merge = comparison_base(root, base)
+    process = run_git(root, "show", f"{merge}:{path}", check=False)
     return process.stdout if process.returncode == 0 else None
 
 
@@ -402,19 +427,16 @@ def iter_package_files(root: Path) -> Iterable[Path]:
         "RELEASE-NOTES.md",
         "LICENSE",
     ]
-    for name in includes:
-        path = root / name
-        if not path.exists():
+    listing = run_git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+    files = []
+    for relative in listing.stdout.split("\0"):
+        if not relative or not any(
+            relative == name or ((root / name).is_dir() and relative.startswith(f"{name.rstrip('/')}/"))
+            for name in includes
+        ):
             continue
-        if path.is_file():
-            yield path
-            continue
-        for child in sorted(path.rglob("*")):
-            if child.is_symlink():
-                continue
-            if (
-                child.is_file()
-                and "__pycache__" not in child.parts
-                and child.suffix not in {".pyc", ".pyo", ".plugin"}
-            ):
-                yield child
+        path = root / relative
+        if (path.is_file() and not path.is_symlink() and "__pycache__" not in path.parts
+                and path.suffix not in {".pyc", ".pyo", ".plugin"}):
+            files.append(path)
+    yield from sorted(files, key=lambda item: item.relative_to(root).as_posix())

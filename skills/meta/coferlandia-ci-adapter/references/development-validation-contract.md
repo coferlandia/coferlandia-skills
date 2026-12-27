@@ -133,6 +133,6 @@ This surface is Development-only. Do not encode Qualification gates, merge-group
 
 ## Optional controller-owned label trigger
 
-An `existing-pr-events` submission may declare `trigger` with `kind: pull-request-label`, `label`, boolean `rerun_on_synchronize`, and unique nonempty `base_branches`. Trigger and fallback are mutually exclusive. Legacy unlabelled PR events and dispatch contracts retain their behavior. See the shared protocol for controller reentry and bounded retry rules.
+An `existing-pr-events` submission may declare `trigger` with `kind: pull-request-label`, `label`, boolean `rerun_on_synchronize`, and unique nonempty `base_branches`. Trigger and fallback are mutually exclusive. Legacy unlabelled PR events and dispatch contracts retain their cancellation behavior. See the shared protocol for controller reentry and bounded retry rules.
 
-The generated eligible validation job owns PR-scoped concurrency, so unrelated metadata cannot cancel active work or displace queued work. The generated run title binds PR number, exact candidate SHA and contract fingerprint; consumers must verify that title against the validated current contract as well as the current successful attempt and gate.
+The generated eligible validation job owns PR-scoped concurrency and does not cancel an in-flight run when a later eligible event arrives; queued work remains candidate-bound and is verified against the current successful attempt and gate. This applies to eligible label-triggered runs, while legacy unlabelled and dispatch contracts keep their existing cancellation behavior. The generated run title binds PR number, exact candidate SHA and contract fingerprint; consumers must verify that title against the validated current contract.

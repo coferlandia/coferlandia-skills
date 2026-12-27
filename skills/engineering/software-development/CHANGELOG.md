@@ -1,5 +1,11 @@
 # Changelog — software-development
 
+## 4.22 — 2026-12-25
+
+### Changed
+
+- Defines bounded technical-sufficiency assessment and preserves direct execution while requiring real evidence for validation and review decisions.
+
 ## 4.21 — 2026-12-22
 
 ### Changed

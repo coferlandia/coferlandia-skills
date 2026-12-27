@@ -11,7 +11,7 @@ compatibility: >
   for deterministic adapter tooling, and write access only after the adaptation scope is authorized.
 metadata:
   author: coferlandia
-  version: "1.6.0"
+  version: "1.7.0"
   category: meta
   status: active
   tested: "2026-10-31 - Development and publication renderer/tests cover Node 24-compatible first-party action majors, exact-head validation, evidence-cache compatibility, release publication rendering, and profile/development fingerprints."

@@ -43,11 +43,20 @@ class PromptPackagingTests(unittest.TestCase):
                 "  version: \"1.0\"\n  category: meta\n  status: active\n---\n",
                 encoding="utf-8",
             )
+            (repo / "skills/meta/sample-skill/niño.md").write_text(
+                "UTF-8 package path\n", encoding="utf-8"
+            )
             (repo / "prompts/INDEX.md").write_text("# Prompts\n", encoding="utf-8")
             for name in ("chat-planner.md", "chat-coder.md", "ci.md", "merge.md", "registry.json"):
                 (repo / "prompts" / name).write_text(name + "\n", encoding="utf-8")
             for name in ("README.md", "AGENTS.md", "SKILLS-GUIDE.md", "RELEASE-NOTES.md", "LICENSE"):
                 (repo / name).write_text(name + "\n", encoding="utf-8")
+
+            for args in (("init", "-b", "main"), ("config", "user.name", "Test"),
+                         ("config", "user.email", "test@example.com"), ("add", "."),
+                         ("commit", "-m", "package fixture")):
+                subprocess.run(["git", "-C", str(repo), *args], check=True,
+                               capture_output=True, text=True)
 
             output = repo / "dist/demo.plugin"
             result = run_cli(repo, "package", "--output", str(output), "--verify")
@@ -57,6 +66,7 @@ class PromptPackagingTests(unittest.TestCase):
                 names = set(archive.namelist())
 
             self.assertIn("prompts/INDEX.md", names)
+            self.assertIn("skills/meta/sample-skill/niño.md", names)
             self.assertIn("prompts/chat-planner.md", names)
             self.assertIn("prompts/chat-coder.md", names)
             self.assertIn("prompts/ci.md", names)

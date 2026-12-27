@@ -1,4 +1,5 @@
 name: CI
+run-name: CI / action:${{ github.event.action || github.event_name }}
 
 on:
   push:
@@ -137,4 +138,12 @@ jobs:
         shell: bash
         run: >-
           python .agents/skills/coferlandia-release-maintainer/scripts/coferlandia-release-maintainer-cli.py
-          package --output "${{ runner.temp }}/coferlandia-skills.plugin" --verify
+          package --output coferlandia-skills.plugin --verify
+
+      - name: Require checked-in plugin archive in reviewed commit
+        shell: bash
+        run: git cat-file -e HEAD:coferlandia-skills.plugin
+
+      - name: Verify checked-in plugin package matches source
+        shell: bash
+        run: git diff --exit-code -- coferlandia-skills.plugin

@@ -2,6 +2,7 @@ __pycache__/
 /coferlandia_cosfac.egg-info/
 *.py[cod]
 .test-tmp/
+build/
 /docs/superpowers
 .worktrees/
 .zcode/

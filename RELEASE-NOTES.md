@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## v2.41.0 (2026-12-25)
+
+### Skills
+
+| Skill | Previous | Current | Summary |
+|---|---:|---:|---|
+| coferlandia-ci-adapter | 1.6.0 | 1.7.0 | Adds workspace preparation, tightens candidate-bound resumption and review handoffs, and keeps eligible label-triggered validation runs from canceling in-flight runs. |
+| software-development | 4.21 | 4.22 | Defines bounded technical sufficiency and preserves direct execution while requiring real evidence for validation and review decisions. |
+| coferlandia-project-manager | 0.12.0 | 0.13.0 | Applies technical-sufficiency criteria while retaining explicit workflow selection and direct-plan execution. |
+
+### Repository and protocol
+
+- Adds explicit COSFAC V0 role models, bounded publication reconciliation, candidate-bound evidence, and operator progress on stderr. Detailed Codex activity streaming remains a future improvement.
+- Keeps READY_FOR_CI evidence and local versus GitHub Actions Development resumption bound to exact candidate identities.
+- Blocks COSFAC Integration until a server operation can bind the exact qualified PR head and base SHAs.
+
+### Plugin and packaging
+
+- Updates Chat Planner to allow bounded technical-sufficiency assessment without requiring a separate Analyst invocation; rebuilds the public plugin archive from the reviewed branch state.
+
+### Migration or compatibility
+
+- Development and Qualification JSON schemas remain compatible. Existing `ready-for-review` workflow profiles must include `action:${{ github.event.action }}` in the workflow `run-name` so Qualification can identify the activation run. COSFAC `--integrate` now fails closed until GitHub provides exact head-and-base binding; V0 reports `PR_READY` while that operation is unavailable.
+
 ## v2.40.0 (2026-12-22)
 
 ### Skills

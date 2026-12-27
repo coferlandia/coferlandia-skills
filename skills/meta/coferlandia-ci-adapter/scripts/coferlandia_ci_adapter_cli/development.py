@@ -432,7 +432,7 @@ def render_development_workflow(contract: dict) -> str:
             # cancel-in-progress false at workflow level replaces a pending run.
             "    concurrency:",
             f"      group: coferlandia-development-{concurrency_pr}",
-            "      cancel-in-progress: true",
+            "      cancel-in-progress: false",
         ])
     elif primary_dispatch:
         lines.append("    if: github.event_name == 'workflow_dispatch'")

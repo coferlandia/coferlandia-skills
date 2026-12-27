@@ -1,5 +1,11 @@
 # Changelog — coferlandia-ci-adapter
 
+## 1.7.0 — 2026-12-25
+
+### Changed
+
+- Adds optional fingerprinted workspace preparation, tightens candidate-bound Development Validation and review handoffs for COSFAC-compatible GitHub Actions resumption, and prevents eligible label-triggered events from canceling active validation runs.
+
 ## 1.6.0 — 2026-12-22
 
 ### Changed

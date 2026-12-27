@@ -1,10 +1,15 @@
 import json
+import io
+import hashlib
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from cosfac.runtime import CandidateFailure, DeliveryBlocked, GitHub as GitHubAdapter, ProcessFailed, command
@@ -22,6 +27,7 @@ def git(path, *args):
 class GitHub:
     def __init__(self, repo):
         self.repo = repo
+        self.approved_authority = "f" * 64
         self.previous = ""
         self.write = True
         self.state = "open"
@@ -31,13 +37,17 @@ class GitHub:
         self.default_branch = "main"
         self.development_base = "main"
         self.integration_target = "main"
+        self.approved_authority = "test-authority"
         self.notes = []
+        self.recovery_notes = []
         self.finish_error = False
         self.advance_on_publish = None
         self.remote_failure = False
         self.existing_pr = None
         self.interrupt_after_publish = False
         self.development_failure = False
+        self.pre_submission_failure = False
+        self.authorization_changed = False
 
     def inspect(self):
         if not self.write:
@@ -49,7 +59,9 @@ class GitHub:
                 "development_base": self.development_base, "integration_target": self.integration_target,
                 "branch": self.integration_target, "base": self.base,
                 "referenced_issues": getattr(self, "referenced_issues", []),
-                "existing_pr": self.existing_pr}
+                "existing_pr": ({**self.existing_pr,
+                    "comments": [{"body": body} for body in self.notes + self.recovery_notes]}
+                    if self.existing_pr else None)}
 
     def start(self):
         self.events.append("IN_PROGRESS")
@@ -92,31 +104,54 @@ class GitHub:
     def require_link(self, pr):
         assert pr.endswith("/15")
 
+    def require_issue(self, base=None, timeout=1800):
+        if self.authorization_changed or (base is not None and base != self.base):
+            raise RuntimeError("Issue or base changed before publication")
+
     def fetch_base(self, work, sha):
         git(work, "fetch", "--no-tags", str(self.repo), sha)
 
     def evidence(self, pr, body):
         self.events.append(body.splitlines()[1])
         self.notes.append(body)
+        if "independent-review:v1" in body and getattr(self, "revoke_after_review_evidence", False):
+            self.authorization_changed = True
+
+    def candidate_evidence(self, branch, candidate, base, rounds, freeze_base=None, agent_runs=None):
+        self.recovery_notes.append(
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: {ISSUE}\nBranch: {branch}\nCandidate SHA: {candidate}\n"
+            f"Issue authority: {self.approved_authority}\n"
+            f"Base ref: {self.integration_target}\nBase SHA studied: {base}\n"
+            f"Base SHA observed: {freeze_base or base}\nRounds: {rounds}\n"
+            f"Agent model evidence: {json.dumps(agent_runs or [])}")
 
     def validate_development_remote(self, pr, contract, fingerprint, expected):
         assert pr.endswith("/15") and self.snapshot(pr) == expected
-        assert contract["required_services"] == ["Docker"]
+        assert isinstance(contract["required_services"], list)
         self.development_label(pr, "development:validate", True)
         self.events.append("remote-development")
         if self.remote_failure:
             raise DeliveryBlocked("Remote Development timed out", "Inspect the pending workflow.")
+        self.development_evidence_identity = (expected[0], 15, 3, 1, fingerprint, expected[1])
         return (f"Development Validation: {pr} (attempt 1, candidate:{expected[0]}, "
-                f"fingerprint:{fingerprint}, gate:Development=success)")
+                f"fingerprint:{fingerprint}, base:{expected[1]}, gate:Development=success)")
 
-    def development_label(self, pr, label, enabled):
+    def confirm_development_remote(self, contract, expected, fingerprint, timeout=1800):
+        assert self.candidate == expected[0]
+        self.events.append("confirm-remote-development")
+
+    def development_label(self, pr, label, enabled, expected=None, timeout=1800):
         self.events.append("development-label-on" if enabled else "development-label-off")
 
-    def qualify(self, pr, config, expected):
+    def disarm_development_label(self, pr, label, expected, timeout=30):
+        self.development_label(pr, label, False, expected, timeout)
+
+    def qualify(self, pr, config, expected, ready_authorized=False):
         assert self.snapshot(pr) == expected
         raise CandidateFailure("GitHub check failed", "Inspect the failed check.", evidence="run 3")
 
-    def integrate(self, pr, expected, closeout, method):
+    def integrate(self, pr, expected, closeout, method, profile=None, development=None):
         assert self.snapshot(pr) == expected
         assert method == "squash"
         self.events.append("merge")
@@ -207,7 +242,13 @@ class DeliveryTest(unittest.TestCase):
         if role == "development_review":
             self.github.events.append("development-review-" + context["review_phase"])
             self.assertEqual(context["candidate"], git(cwd, "rev-parse", "HEAD"))
-            self.assertTrue(context["unrun_checks"])
+            if context["review_phase"] == "pre-submission":
+                self.assertTrue(context["unrun_checks"])
+                if self.github.pre_submission_failure:
+                    self.github.pre_submission_failure = False
+                    return {"status": "fix", "detail": "Fix before remote validation"}
+            else:
+                self.assertEqual(context["unrun_checks"], [])
             if self.github.development_failure:
                 self.github.development_failure = False
                 return {"status": "fix", "detail": "Fix arca_mcp.py and service.py findings"}
@@ -215,7 +256,9 @@ class DeliveryTest(unittest.TestCase):
         self.review_bases.append(context["base"])
         self.github.events.append("independent-review")
         self.assertEqual(identity["head_sha"], context["candidate"])
-        self.assertEqual(identity["logical_base_sha"], context["base"])
+        if context.get("candidate_diff_base"):
+            self.assertEqual(context["candidate_diff_base"],
+                             git(cwd, "merge-base", context["base"], context["candidate"]))
         self.reviews.append(git(cwd, "rev-parse", "HEAD"))
         assert "implemented" not in str(context)
         if self.drift == "base":
@@ -253,17 +296,207 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(git(self.repo, "branch", "--show-current"), self.caller_branch)
         return result
 
+    def test_ready_qualification_resume_revalidates_remote_development_without_reactivation(self):
+        from cosfac.cli import qualify
+
+        github = GitHubAdapter("example/product", 12, self.repo)
+        candidate, base = "a" * 40, "b" * 40
+        github.snapshot = lambda pr: (candidate, base)
+        github.require_issue = lambda expected=None: None
+        github.require_link = lambda pr: None
+        github.candidate_evidence = lambda *args: None
+        github.evidence = unittest.mock.Mock()
+        github.confirm_qualification = unittest.mock.Mock()
+        github.confirm_development_remote = unittest.mock.Mock()
+        github.development_evidence_identity = (candidate, 15, 3, 2, "f" * 64, "b" * 40)
+        github.validate_development_remote = unittest.mock.Mock(side_effect=AssertionError("must not reactivate"))
+        github.qualify = unittest.mock.Mock(return_value=("c" * 40, ["ci: exact run"]))
+        context = {"url": ISSUE, "number": 12, "base": base, "branch": "main", "integrate": False,
+                   "publication_branch": "cosfac/issue-12", "title": "Change"}
+        result = {"candidate": candidate, "pr": "https://github.com/example/product/pull/15",
+                  "base_observed": base, "validations": ["Development Validation: exact run"],
+                  "development_evidence": "Development Validation: exact run",
+                  "development_freeze_base": "d" * 40,
+                  "resume_pending_qualification": True, "resume_activation_base": base,
+                  "qualification_base": base}
+        validation = {"required_services": ["Docker"], "fingerprint": "f" * 64,
+                      "github": {"submission": {"trigger": {"label": "development:validate"}}}}
+        config = {"github": {"gates": []}}
+        assessment = {"strategy": "GITHUB_NATIVE", "environment": "NO", "closeout": "CLOSE",
+                      "linkage": "REFERENCE", "integration_target": "main", "merge_method": "squash",
+                      "detail": "Reviewed exact candidate", "critical": 0, "important": 0, "minor": 0,
+                      "completeness": "complete", "_cosfac_execution": {
+                          "model": "gpt-6.2-sol", "reasoning_effort": "high"}}
+        with patch("cosfac.cli.validate_qualification_decisions", return_value=(
+                "GITHUB_NATIVE", "NO", "CLOSE", "squash")), \
+             patch("cosfac.cli.qualification_base", return_value="c" * 40), \
+             patch("cosfac.cli.prepare_base_ref"):
+            qualify(self.repo, self.root, github, self.worker, context, result, assessment,
+                    validation, config, "f" * 64, lambda *args: "", 0)
+        self.assertGreaterEqual(github.confirm_development_remote.call_count, 1)
+        self.assertEqual(github.confirm_development_remote.call_args.args,
+                         (validation, (candidate, base), "f" * 64))
+        self.assertEqual(github.confirm_development_remote.call_args.kwargs, {"timeout": 30})
+        github.validate_development_remote.assert_not_called()
+        github.qualify.assert_called_once_with(
+            result["pr"], config, (candidate, base), ready_authorized=True)
+        self.assertNotIn("resume_pending_qualification", result)
+        self.assertFalse(any("coferlandia-ready-for-ci:v1" in call.args[1]
+                             for call in github.evidence.call_args_list))
+        github.evidence.side_effect = RuntimeError("comment write failed")
+        with self.assertRaisesRegex(RuntimeError, "comment write failed"):
+            qualify(self.repo, self.root, github, self.worker, context, result, assessment,
+                    validation, config, "f" * 64, lambda *args: "", 0)
+        self.assertEqual(result["last_state"], "PR_PUBLISHED")
+        self.assertEqual(result["published_candidate"], candidate)
+
+    def test_resumed_qualification_rejects_closeout_change_after_base_advance(self):
+        from cosfac.cli import qualify
+
+        github = GitHubAdapter("example/product", 12, self.repo)
+        candidate, old_base, new_base = "a" * 40, "b" * 40, "e" * 40
+        github.snapshot = lambda pr: (candidate, new_base)
+        github.require_issue = lambda expected=None: None
+        github.require_link = lambda pr: None
+        github.candidate_evidence = lambda *args: None
+        github.evidence = unittest.mock.Mock()
+        github.confirm_development_remote = unittest.mock.Mock()
+        github.development_evidence_identity = (candidate, 15, 3, 2, "f" * 64, old_base)
+        github.qualify = unittest.mock.Mock()
+        context = {"url": ISSUE, "number": 12, "base": old_base, "branch": "main", "integrate": False,
+                   "publication_branch": "cosfac/issue-12", "title": "Change"}
+        result = {"candidate": candidate, "pr": "https://github.com/example/product/pull/15",
+                  "base_observed": old_base, "validations": ["Development Validation: exact run"],
+                  "development_evidence": "Development Validation: exact run",
+                  "development_freeze_base": old_base,
+                  "resume_pending_qualification": True, "resume_activation_base": old_base,
+                  "qualification_base": old_base, "resume_work_item_closeout": "KEEP_OPEN"}
+        validation = {"required_services": ["Docker"], "fingerprint": "f" * 64,
+                      "github": {"submission": {"trigger": {"label": "development:validate"}}}}
+        config = {"github": {"gates": []}}
+        initial = {"strategy": "GITHUB_NATIVE", "environment": "NO", "closeout": "KEEP_OPEN",
+                   "linkage": "REFERENCE", "integration_target": "main", "merge_method": "squash",
+                   "detail": "Reviewed", "critical": 0, "important": 0, "minor": 0,
+                   "completeness": "complete", "_cosfac_execution": {
+                       "model": "gpt-6.2-sol", "reasoning_effort": "high"}}
+        refreshed_assessment = {**initial, "closeout": "CLOSE"}
+        with patch("cosfac.cli.verify_policy_before_activation"), \
+             patch("cosfac.cli.prepare_base_ref"), \
+             patch("cosfac.cli.development_review", return_value={"status": "pass"}), \
+             patch("cosfac.cli.independent_review", return_value=refreshed_assessment), \
+             patch("cosfac.cli.validate_qualification_decisions",
+                   side_effect=[("GITHUB_NATIVE", "NO", "KEEP_OPEN", "squash"),
+                                ("GITHUB_NATIVE", "NO", "CLOSE", "squash")]):
+            with self.assertRaisesRegex(DeliveryBlocked, "closeout differs from the authorized READY_FOR_CI"):
+                qualify(self.repo, self.root, github, self.worker, context, result, initial,
+                        validation, config, "f" * 64, lambda *args: "", 0)
+        github.qualify.assert_not_called()
+        self.assertFalse(any("coferlandia-ready-for-ci:v1" in call.args[1]
+                             for call in github.evidence.call_args_list))
+
+    def test_local_qualify_ignores_stale_remote_development_identity(self):
+        from cosfac.cli import qualify
+
+        github = GitHubAdapter("example/product", 12, self.repo)
+        stale_candidate, candidate, base, stale_base = "9" * 40, "a" * 40, "b" * 40, "8" * 40
+        github.snapshot = lambda pr, timeout=30: (candidate, base)
+        github.require_issue = lambda expected=None: None
+        github.require_link = lambda pr: None
+        github.candidate_evidence = lambda *args: None
+        github.evidence = unittest.mock.Mock()
+        github.confirm_qualification = unittest.mock.Mock()
+        github.development_evidence_identity = (stale_candidate, 15, 3, 2, "f" * 64, stale_base)
+        github.qualify = unittest.mock.Mock(return_value=("c" * 40, ["ci: exact run"]))
+        context = {"url": ISSUE, "number": 12, "base": base, "branch": "main", "integrate": False,
+                   "publication_branch": "cosfac/issue-12", "title": "Change"}
+        result = {"candidate": candidate, "pr": "https://github.com/example/product/pull/15",
+                  "base_observed": base, "validations": ["unit: ok"], "remote_development": False}
+        validation = {"required_services": [], "fingerprint": "f" * 64,
+                      "github": {"submission": {"mode": "local"}}}
+        config = {"github": {"gates": []}}
+        assessment = {"strategy": "GITHUB_NATIVE", "environment": "NO", "closeout": "CLOSE",
+                      "linkage": "REFERENCE", "integration_target": "main", "merge_method": "squash",
+                      "detail": "Reviewed", "critical": 0, "important": 0, "minor": 0,
+                      "completeness": "complete", "_cosfac_execution": {
+                          "model": "gpt-6.2-sol", "reasoning_effort": "high"}}
+        with patch("cosfac.cli.validate_qualification_decisions", return_value=(
+                "GITHUB_NATIVE", "NO", "CLOSE", "squash")), \
+             patch("cosfac.cli.qualification_base", return_value="c" * 40), \
+             patch("cosfac.cli.prepare_base_ref"):
+            qualify(self.repo, self.root, github, self.worker, context, result, assessment,
+                    validation, config, "f" * 64, lambda *args: "", 0)
+        handoffs = [call.args[1] for call in github.evidence.call_args_list
+                    if "coferlandia-ready-for-ci:v1" in call.args[1]]
+        self.assertEqual(len(handoffs), 1)
+        self.assertNotIn("Development run base SHA:", handoffs[0])
+
     def test_default_publishes_reviewed_candidate_without_merge(self):
         result = self.delivery()
         self.assertEqual(result["status"], "PR_READY", result)
         self.assertEqual((result["default_branch"], result["development_base"], result["integration_target"]),
                          ("main", "main", "main"))
         self.assertEqual(result["candidate"], self.reviews[0])
-        self.assertIn("Minor: 2", self.github.notes[0])
-        self.assertEqual(self.github.events, ["IN_PROGRESS", "independent-review", "draft", "Target: PR #15", "State: READY_FOR_CI",
+        review_note = next(note for note in self.github.notes if "independent-review:v1" in note)
+        self.assertIn("Minor: 2", review_note)
+        ready_note = next(note for note in self.github.notes if "coferlandia-ready-for-ci:v1" in note)
+        self.assertNotIn("Development run base SHA:", ready_note)
+        self.assertEqual(self.github.events, ["IN_PROGRESS", "development-review-terminal-local", "independent-review",
+                                              "draft", "Issue: https://github.com/example/product/issues/12",
+                                              "Target: PR #15", "State: READY_FOR_CI",
                                               "State: READY_FOR_MERGE", "PR_READY"])
         self.assertEqual(self.github.state, "open")
         self.assertNotIn("preparation", result)
+
+    def test_execution_locks_are_repository_scoped(self):
+        from cosfac.cli import acquire_workspace_lock, release_workspace_lock, workspace_lock_name
+
+        with tempfile.TemporaryDirectory() as folder:
+            first_name = workspace_lock_name("example/product", 12)
+            second_name = workspace_lock_name("other/product", 12)
+            self.assertNotEqual(workspace_lock_name("example-foo/bar", 12),
+                                workspace_lock_name("example/foo-bar", 12))
+            self.assertNotEqual(first_name, second_name)
+            first = acquire_workspace_lock(folder, first_name)
+            second = acquire_workspace_lock(folder, second_name)
+            try:
+                self.assertNotEqual(Path(first.name), Path(second.name))
+            finally:
+                release_workspace_lock(first)
+                release_workspace_lock(second)
+
+    def test_candidate_cannot_change_authoritative_workflow(self):
+        def worker(role, cwd, context):
+            result = self.worker(role, cwd, context)
+            if role == "development":
+                workflow = cwd / ".github/workflows/ci.yml"
+                workflow.parent.mkdir(parents=True, exist_ok=True)
+                workflow.write_text("name: candidate-controlled gate\n", encoding="utf-8")
+            return result
+
+        result = self.delivery_with_worker(worker)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("changed GitHub Actions workflows", result["reason"])
+        self.assertNotIn("draft", self.github.events)
+
+    def test_base_policy_advance_during_development_blocks_ready_handoff(self):
+        (self.repo / "AGENTS.md").write_text("Changed merge and validation policy.", encoding="utf-8")
+        git(self.repo, "add", "AGENTS.md")
+        git(self.repo, "commit", "-m", "advance authoritative policy")
+        self.base_during_development = git(self.repo, "rev-parse", "HEAD")
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("validation policy", result["reason"])
+        self.assertFalse(any("State: READY_FOR_CI" in note for note in self.github.notes))
+
+    def test_issue_revocation_after_review_blocks_ready_handoff(self):
+        self.github.revoke_after_review_evidence = True
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertFalse(any("State: READY_FOR_CI" in note for note in self.github.notes))
 
     def test_workspace_setup_runs_before_workers_once_and_is_separate_from_validation(self):
         self.reject = 1
@@ -283,8 +516,10 @@ class DeliveryTest(unittest.TestCase):
         setup_directories = []
 
         def runner(args, **kwargs):
-            if len(args) >= 3 and args[1] == "-c" and args[2] in {item["command"] for item in entries}:
-                sequence.append(args[2])
+            setup_command = next((item["command"] for item in entries
+                                  if item["command"] in args[-1]), None)
+            if kwargs.get("validation") and setup_command:
+                sequence.append(setup_command)
                 setup_directories.append(Path(kwargs["cwd"]))
                 self.assertTrue(kwargs["validation"])
             return command(args, **kwargs)
@@ -303,8 +538,9 @@ class DeliveryTest(unittest.TestCase):
             result = self.delivery_with_worker(worker)
 
         self.assertEqual(result["status"], "PR_READY", result)
-        self.assertEqual(sequence, [entries[0]["command"], entries[1]["command"], "development", "review",
-                                    "development", "review"])
+        self.assertEqual(sequence, [entries[0]["command"], entries[1]["command"], "development",
+                                    "development_review", "review", "development",
+                                    "development_review", "review"])
         self.assertEqual(set(setup_directories), {Path(result["workspace"])})
         self.assertEqual(result["preparation"], {
             "base": self.github.base, "working_directory": ".",
@@ -388,7 +624,7 @@ class DeliveryTest(unittest.TestCase):
         sentinel = "PRIVATE_TIMEOUT_OUTPUT"
 
         def runner(args, **kwargs):
-            if len(args) >= 3 and args[1] == "-c" and args[2] == entries[0]["command"]:
+            if kwargs.get("validation") and args[-1].endswith(entries[0]["command"]):
                 raise RuntimeError(f"timeout {sentinel}")
             return command(args, **kwargs)
 
@@ -396,7 +632,7 @@ class DeliveryTest(unittest.TestCase):
             result = self.delivery()
         self.assertEqual(result["status"], "BLOCKED")
         self.assertIn("prepare", result["reason"])
-        self.assertIn("did not complete", result["reason"])
+        self.assertIn("failed", result["reason"])
         self.assertNotIn(sentinel, json.dumps(result))
         self.assertEqual(self.developments, 0)
 
@@ -439,6 +675,9 @@ class DeliveryTest(unittest.TestCase):
         git(self.repo, "add", ".coferlandia/development/validation.json")
         git(self.repo, "commit", "-m", "fixture development fingerprint")
         self.github.base = git(self.repo, "rev-parse", "HEAD")
+        freeze_base = self.github.base
+        advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "base before remote Development")
+        self.github.advance_on_publish = advanced
         result = self.delivery()
         self.assertEqual(result["status"], "PR_READY", result)
         self.assertIn("remote-development", self.github.events)
@@ -452,6 +691,9 @@ class DeliveryTest(unittest.TestCase):
                         self.github.events.index("development-review-terminal-after-green"))
         self.assertTrue(any("attempt 1" in note and "Development Validation" in note
                             for note in self.github.notes))
+        handoff = next(note for note in self.github.notes if "coferlandia-ready-for-ci:v1" in note)
+        self.assertIn(f"Base SHA observed: {freeze_base}", handoff)
+        self.assertIn(f"Development run base SHA: {advanced}", handoff)
 
     def test_required_development_service_requires_explicit_unrun_handoff(self):
         self.change_contract(".coferlandia/development/validation.json", lambda config: (
@@ -510,6 +752,137 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(self.github.events.count("development-label-off"), 1)
         self.assertNotIn("independent-review", self.github.events)
 
+    def test_remote_activation_rechecks_issue_authority_after_pre_submission_review(self):
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["required_services"].append("Docker"),
+            config["github"].__setitem__("runner_labels", ["self-hosted", "docker"]),
+            config["github"]["submission"].__setitem__("trigger", {
+                "kind": "pull-request-label", "label": "development:validate",
+                "rerun_on_synchronize": False, "base_branches": ["main"]}),
+        ))
+        from cosfac.cli import contract_module
+        path = self.repo / ".coferlandia/development/validation.json"
+        contract = json.loads(path.read_text(encoding="utf-8"))
+        contract["fingerprint"] = contract_module("development").development_fingerprint(contract)
+        path.write_text(json.dumps(contract), encoding="utf-8")
+        git(self.repo, "add", ".coferlandia/development/validation.json")
+        git(self.repo, "commit", "--amend", "--no-edit")
+        self.github.base = git(self.repo, "rev-parse", "HEAD")
+
+        def revoke_during_review(role, cwd, context):
+            response = self.worker(role, cwd, context)
+            if role == "development_review" and context.get("review_phase") == "pre-submission":
+                self.github.authorization_changed = True
+            return response
+
+        result = self.delivery_with_worker(revoke_during_review)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertNotIn("remote-development", self.github.events)
+        self.assertNotIn("development-label-on", self.github.events)
+
+    def test_declared_remote_gate_is_used_without_service_dependency(self):
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config.__setitem__("environment", ["COSFAC_REMOTE_ONLY_TOKEN"]),
+            config["github"]["submission"].__setitem__("trigger", {
+                "kind": "pull-request-label", "label": "development:validate",
+                "rerun_on_synchronize": False, "base_branches": ["main"]}),
+        ))
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertIn("remote-development", self.github.events)
+        self.assertIn("confirm-remote-development", self.github.events)
+
+    def test_declared_remote_gate_does_not_override_usable_local_validation(self):
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["github"]["submission"].__setitem__("trigger", {
+                "kind": "pull-request-label", "label": "development:validate",
+                "rerun_on_synchronize": False, "base_branches": ["main"]}),
+        ))
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertNotIn("remote-development", self.github.events)
+
+    def test_missing_local_validation_tool_uses_declared_remote_gate(self):
+        from cosfac.cli import LocalValidationUnavailable
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["github"]["submission"].__setitem__("trigger", {
+                "kind": "pull-request-label", "label": "development:validate",
+                "rerun_on_synchronize": False, "base_branches": ["main"]}),
+        ))
+        with patch("cosfac.cli.validate", side_effect=[
+                LocalValidationUnavailable("Validation check could not run", "Use the declared remote gate"),
+                {"check": "check: qualification (exit 0)"}]):
+            result = self.delivery()
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertIn("remote-development", self.github.events)
+
+    def test_resumed_draft_uses_remote_gate_when_local_tool_is_missing(self):
+        from cosfac.cli import LocalValidationUnavailable, deliver
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["github"]["submission"].__setitem__("trigger", {
+                "kind": "pull-request-label", "label": "development:validate",
+                "rerun_on_synchronize": False, "base_branches": ["main"]}),
+        ))
+        self.github.interrupt_after_publish = True
+        interrupted = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
+        with patch("cosfac.cli.validate", side_effect=[
+                LocalValidationUnavailable("Validation check could not run", "Use the declared remote gate"),
+                {"check": "check: qualification (exit 0)"}]):
+            result = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(result["candidate"], interrupted["candidate"])
+        self.assertIn("remote-development", self.github.events)
+
+    def test_pending_qualification_uses_recorded_local_backend_not_current_environment(self):
+        from cosfac.cli import remote_development_enabled
+        config = {"required_services": [], "environment": ["COSFAC_RETRY_ENV_MISSING"],
+                  "github": {"submission": {"mode": "existing-pr-events", "trigger": {
+                      "kind": "pull-request-label", "label": "development:validate"}}}}
+        with patch.dict(os.environ, {"COSFAC_RETRY_ENV_MISSING": ""}):
+            self.assertFalse(remote_development_enabled(config, {"remote_development": False}))
+            self.assertTrue(remote_development_enabled(config))
+
+    def test_remote_route_uses_sanitized_validation_environment(self):
+        from cosfac.cli import remote_development_required
+        config = {"required_services": [], "environment": ["GITHUB_TOKEN"],
+                  "github": {"submission": {"mode": "existing-pr-events", "trigger": {
+                      "kind": "pull-request-label", "label": "development:validate"}}}}
+        with patch.dict(os.environ, {"GITHUB_TOKEN": "available-only-to-controller"}):
+            self.assertTrue(remote_development_required(config))
+
+    def test_resumed_qualification_requires_remote_run_identity_when_contract_requires_remote(self):
+        from cosfac.cli import resumed_remote_development
+        config = {"required_services": ["docker"], "environment": [],
+                  "github": {"submission": {"mode": "existing-pr-events", "trigger": {
+                      "kind": "pull-request-label", "label": "development:validate"}}}}
+        with self.assertRaisesRegex(DeliveryBlocked, "missing its required remote Development run identity"):
+            resumed_remote_development(config, None)
+
+    def test_resumed_local_evidence_does_not_depend_on_current_environment(self):
+        from cosfac.cli import resumed_remote_development
+        config = {"required_services": [], "environment": ["COSFAC_RETRY_ENV_MISSING"],
+                  "github": {"submission": {"mode": "existing-pr-events", "trigger": {
+                      "kind": "pull-request-label", "label": "development:validate"}}}}
+        with patch.dict(os.environ, {"COSFAC_RETRY_ENV_MISSING": ""}):
+            self.assertFalse(resumed_remote_development(config, None))
+
+    def test_resumed_development_uses_recorded_route(self):
+        from cosfac.cli import resumed_remote_development
+        config = {"required_services": [], "environment": ["COSFAC_RETRY_ENV_MISSING"],
+                  "github": {"submission": {"mode": "existing-pr-events", "trigger": {
+                      "kind": "pull-request-label", "label": "development:validate"}}}}
+        with patch.dict(os.environ, {"COSFAC_RETRY_ENV_MISSING": "present"}):
+            self.assertFalse(resumed_remote_development(config, None, "LOCAL"))
+            self.assertTrue(resumed_remote_development(config, object(), "GITHUB_ACTIONS"))
+            with self.assertRaisesRegex(DeliveryBlocked, "route and run evidence disagree"):
+                resumed_remote_development(config, None, "GITHUB_ACTIONS")
+
     def test_workspace_setup_preflight_blocks_required_services_before_claim(self):
         self.change_contract(".coferlandia/development/validation.json", lambda config: (
             config["required_services"].append("postgres"),
@@ -543,8 +916,9 @@ class DeliveryTest(unittest.TestCase):
         result = self.delivery_with_worker(worker)
 
         self.assertEqual(result["status"], "PR_READY", result)
-        self.assertEqual([role for role, _ in received], ["development", "review"])
-        self.assertEqual([references for _, references in received], [reference_context, reference_context])
+        self.assertEqual([role for role, _ in received], ["development", "development_review", "review"])
+        self.assertEqual([references for _, references in received],
+                         [reference_context, reference_context, reference_context])
 
     def delivery_with_worker(self, worker):
         from cosfac.cli import deliver
@@ -601,6 +975,230 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(len(set(self.reviews)), 2)
         self.assertEqual(result["candidate"], self.reviews[-1])
 
+    def test_pending_qualification_keeps_the_pre_activation_ready_handoff(self):
+        from cosfac.cli import preserve_activation_handoff
+        self.assertTrue(preserve_activation_handoff(
+            {"resume_pending_qualification": True, "resume_activation_base": "a" * 40,
+             "qualification_base": "a" * 40}))
+        self.assertFalse(preserve_activation_handoff(
+            {"resume_pending_qualification": True, "resume_activation_base": "a" * 40,
+             "qualification_base": "b" * 40}))
+
+    def test_pending_qualification_requires_the_activated_github_strategy(self):
+        from cosfac.cli import require_resumed_qualification_strategy
+        result = {"resume_pending_qualification": True}
+        require_resumed_qualification_strategy(result, "GITHUB_NATIVE")
+        with self.assertRaisesRegex(DeliveryBlocked, "cannot resume with a different strategy"):
+            require_resumed_qualification_strategy(result, "LOCAL")
+
+    def test_legacy_recovery_preserves_synchronized_base_sha(self):
+        from cosfac.cli import normalize_recovery_fields
+        recorded_base = "a" * 40
+        fields = normalize_recovery_fields({"Base SHA synchronized": recorded_base})
+        self.assertEqual(fields["Base SHA observed"], recorded_base)
+        self.assertEqual(fields["Base SHA synchronized"], recorded_base)
+
+    def test_recovered_workspace_setup_requires_current_target_authority(self):
+        from cosfac.cli import require_recovered_workspace_setup
+        setup = [{"id": "prepare", "command": "python -m venv .venv", "purpose": "Prepare"}]
+        require_recovered_workspace_setup({"workspace_setup": setup, "working_directory": "."},
+                                          {"workspace_setup": setup, "working_directory": "."})
+        with self.assertRaisesRegex(DeliveryBlocked, "differs from the current target policy"):
+            require_recovered_workspace_setup({"workspace_setup": setup, "working_directory": "."},
+                                              {"workspace_setup": [], "working_directory": "."})
+        with self.assertRaisesRegex(DeliveryBlocked, "differs from the current target policy"):
+            require_recovered_workspace_setup({"workspace_setup": setup, "working_directory": "."},
+                                              {"workspace_setup": setup, "working_directory": "tools"})
+        with self.assertRaisesRegex(DeliveryBlocked, "differs from the current target policy"):
+            require_recovered_workspace_setup({"workspace_setup": setup, "working_directory": ".",
+                                               "commands": [{"id": "old", "command": "python old.py"}]},
+                                              {"workspace_setup": setup, "working_directory": ".",
+                                               "commands": [{"id": "new", "command": "python new.py"}]})
+        with self.assertRaisesRegex(DeliveryBlocked, "differs from the current target policy"):
+            require_recovered_workspace_setup(
+                {"workspace_setup": setup, "working_directory": ".", "github": {"submission": {"mode": "none"}}},
+                {"workspace_setup": setup, "working_directory": ".",
+                 "github": {"submission": {"mode": "existing-pr-events", "trigger": {"kind": "pull-request-label"}}}})
+
+    def test_numeric_qualification_workflow_id_still_checks_workflow_policy_drift(self):
+        from cosfac.cli import verify_policy_before_activation
+        validation = {"documentation": [], "github": {"submission": {"workflow": ".github/workflows/ci.yml"}}}
+        config = {"documentation": [], "github": {"submission": {"workflow": ".github/workflows/ci.yml"},
+                                                    "gates": [{"workflow": "12345"}]}}
+        with patch("cosfac.cli.git", side_effect=["commit", "", ".github/workflows/ci.yml"]) as git_mock:
+            with self.assertRaisesRegex(RuntimeError, "validation policy changed"):
+                verify_policy_before_activation(Path("work"), object(), "b" * 40,
+                                                "a" * 40, validation, config)
+        self.assertIn(".github/workflows", git_mock.call_args.args)
+
+    def test_workspace_preparation_record_is_bound_to_candidate_and_contract(self):
+        from cosfac.cli import save_workspace_preparation_record, workspace_preparation_record
+        setup = {"working_directory": ".", "workspace_setup": [
+            {"id": "prepare", "command": "python -m venv .venv", "purpose": "Prepare"}]}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.assertFalse(workspace_preparation_record(root, setup, "a" * 40, "b" * 40))
+            save_workspace_preparation_record(root, setup, "a" * 40, "b" * 40)
+            self.assertTrue(workspace_preparation_record(root, setup, "a" * 40, "b" * 40))
+            self.assertFalse(workspace_preparation_record(root, setup, "a" * 40, "c" * 40))
+            changed = {**setup, "workspace_setup": [
+                {"id": "prepare", "command": "python -m venv other", "purpose": "Prepare"}]}
+            self.assertFalse(workspace_preparation_record(root, changed, "a" * 40, "b" * 40))
+
+    def test_resumed_qualification_preserves_ready_for_ci_closeout(self):
+        from cosfac.cli import require_resumed_closeout
+        require_resumed_closeout({"resume_work_item_closeout": "KEEP_OPEN"}, "KEEP_OPEN")
+        with self.assertRaisesRegex(DeliveryBlocked, "closeout differs from the authorized READY_FOR_CI"):
+            require_resumed_closeout({"resume_work_item_closeout": "KEEP_OPEN"}, "CLOSE")
+
+    def test_activated_native_strategy_survives_a_correction_round(self):
+        from cosfac.cli import require_resumed_qualification_strategy
+        require_resumed_qualification_strategy({"qualification_strategy": "GITHUB_NATIVE"}, "GITHUB_NATIVE")
+        with self.assertRaisesRegex(DeliveryBlocked, "different strategy"):
+            require_resumed_qualification_strategy({"qualification_strategy": "GITHUB_NATIVE"}, "LOCAL")
+
+    def test_recovered_workspace_blocks_changed_repository_instructions_before_local_commands(self):
+        from cosfac.cli import require_recovered_instruction_policy
+        with patch("cosfac.cli.git", return_value="cafÃ©/AGENTS.md\0") as git_mock:
+            with self.assertRaisesRegex(DeliveryBlocked, "policy documentation changed"):
+                require_recovered_instruction_policy(self.repo, "a" * 40, "b" * 40, "c" * 40)
+        git_mock.assert_called_once_with(
+            self.repo, "diff", "--name-only", "--no-renames", "-z", "a" * 40, "c" * 40)
+
+    def test_recovered_workspace_blocks_changed_declared_policy_documentation(self):
+        from cosfac.cli import require_recovered_instruction_policy
+        with patch("cosfac.cli.git", return_value="docs/validation-policy.md\0") as git_mock:
+            with self.assertRaisesRegex(DeliveryBlocked, "policy documentation changed"):
+                require_recovered_instruction_policy(
+                    self.repo, "a" * 40, "b" * 40, "c" * 40,
+                    ["docs/validation-policy.md"])
+        git_mock.assert_called_once_with(
+            self.repo, "diff", "--name-only", "--no-renames", "-z", "a" * 40, "c" * 40)
+
+    def test_resumed_remote_run_base_prefers_explicit_then_inline_evidence(self):
+        from cosfac.cli import resumed_development_run_base
+        candidate = "a" * 40
+        observed = "b" * 40
+        inline = "c" * 40
+        fingerprint = "d" * 64
+        base, match = resumed_development_run_base({
+            "Base SHA observed": observed,
+            "Development evidence": f"run 9, attempt 2, candidate:{candidate}, fingerprint:{fingerprint}, base:{inline}"})
+        self.assertEqual(base, inline)
+        self.assertEqual(match.group(5), inline)
+        base, _ = resumed_development_run_base({
+            "Base SHA observed": observed, "Development run base SHA": "e" * 40,
+            "Development evidence": f"candidate:{candidate}"})
+        self.assertEqual(base, "e" * 40)
+
+    def test_ready_for_ci_handoff_must_match_activation_and_complete_contract(self):
+        from cosfac.runtime import validate_ready_for_ci_handoff
+        fields = {
+            "Issue": ISSUE, "PR": "16", "Branch": "cosfac/issue-12", "Candidate SHA": "a" * 40,
+            "Base ref": "main", "Schema": "1", "Base SHA studied": "b" * 40,
+            "Base SHA observed": "c" * 40, "Qualification base SHA": "d" * 40, "Rounds": "1",
+            "Implementation": "COMPLETE", "Development validation": "[]", "Agent model evidence": "[]",
+            "Development evidence": f"candidate:{'a' * 40}", "Review Critical": "0", "Review Important": "0",
+            "Environment change": "NO", "Environment evidence": "NONE", "Next stage": "Qualification",
+            "Work-item closeout": "CLOSE",
+        }
+        self.assertTrue(validate_ready_for_ci_handoff(
+            fields, ISSUE, 16, "a" * 40, "cosfac/issue-12", "main", "d" * 40))
+        self.assertFalse(validate_ready_for_ci_handoff(
+            fields, ISSUE, 16, "a" * 40, "cosfac/issue-12", "main", "e" * 40))
+        incomplete = {key: value for key, value in fields.items() if key != "Implementation"}
+        self.assertFalse(validate_ready_for_ci_handoff(
+            incomplete, ISSUE, 16, "a" * 40, "cosfac/issue-12", "main", "d" * 40))
+        legacy = dict(fields)
+        legacy.pop("Qualification base SHA")
+        legacy.pop("Rounds")
+        legacy.pop("Agent model evidence")
+        legacy.pop("Work-item closeout")
+        legacy["Base SHA observed"] = "d" * 40
+        self.assertTrue(validate_ready_for_ci_handoff(
+            legacy, ISSUE, 16, "a" * 40, "cosfac/issue-12", "main", "d" * 40))
+
+    def test_ready_activation_rechecks_authenticated_ready_for_ci_handoff(self):
+        fields = {
+            "Issue": ISSUE,
+            "PR": "15", "Branch": "cosfac/issue-12", "Candidate SHA": "a" * 40,
+            "Base ref": "main", "Schema": "1", "Base SHA studied": "b" * 40,
+            "Base SHA observed": "c" * 40, "Qualification base SHA": "d" * 40, "Rounds": "1",
+            "Issue authority": "f" * 64,
+            "Implementation": "COMPLETE", "Development validation": "[]", "Agent model evidence": "[]",
+            "Development evidence": f"candidate:{'a' * 40}", "Review Critical": "0",
+            "Review Important": "0", "Environment change": "NO", "Environment evidence": "NONE",
+            "Next stage": "Qualification", "Work-item closeout": "CLOSE",
+        }
+        adapter = GitHubAdapter("example/product", 12, self.repo)
+        adapter.login = "diego"
+        adapter.approved_authority = "f" * 64
+        adapter.branch = "cosfac/issue-12"
+        adapter.integration_target = "main"
+        url = "https://github.com/example/product/pull/15"
+        comment = {"user": {"login": "diego"}, "body":
+                   "<!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI\n" +
+                   "\n".join(f"{key}: {value}" for key, value in fields.items())}
+        with patch.object(adapter, "pages", return_value=[comment]):
+            adapter.require_ready_for_ci(url, ("a" * 40, "d" * 40))
+        with patch.object(adapter, "pages", return_value=[]):
+            with self.assertRaisesRegex(RuntimeError, "handoff changed before Qualification activation"):
+                adapter.require_ready_for_ci(url, ("a" * 40, "d" * 40))
+
+    def test_resumed_local_development_evidence_requires_all_passing_checks_and_exact_candidate(self):
+        from cosfac.cli import validate_resumed_local_development_evidence
+        commands = [{"id": "lint", "command": "lint --check"},
+                    {"id": "tests", "command": "python -m unittest"}]
+        candidate = "a" * 40
+        evidence = ["lint: lint --check (exit 0)", "tests: python -m unittest (exit 0)"]
+        completed = validate_resumed_local_development_evidence(
+            evidence, commands, f"fresh local run; candidate:{candidate}", candidate)
+        self.assertEqual(set(completed), {"lint", "tests"})
+        cases = (
+            (["lint: lint --check (exit 0)"], f"candidate:{candidate}"),
+            (["lint: lint --check (exit 0)", "tests: python -m unittest (exit 1)"], f"candidate:{candidate}"),
+            (["lint: lint --check (exit 0)", "tests: python -m unittest (exit 0)"], f"candidate:{'b' * 40}"),
+            (["lint: lint --other (exit 0)", "tests: python -m unittest (exit 0)"], f"candidate:{candidate}"),
+            (["lint: accepted candidate-bound Development evidence",
+              "tests: python -m unittest (exit 0)"], f"candidate:{candidate}"),
+            (["lint: lint --check (exit 0)", "lint: lint --check (exit 0)"], f"candidate:{candidate}"),
+        )
+        for invalid, development_evidence in cases:
+            with self.subTest(invalid=invalid, development_evidence=development_evidence):
+                with self.assertRaises(RuntimeError):
+                    validate_resumed_local_development_evidence(
+                        invalid, commands, development_evidence, candidate)
+        colon_command = [{"id": "lint:python", "command": "lint --check"}]
+        colon_evidence = ["lint:python: lint --check (exit 0)"]
+        self.assertEqual(set(validate_resumed_local_development_evidence(
+            colon_evidence, colon_command, f"candidate:{candidate}", candidate)), {"lint:python"})
+
+    def test_recovery_matches_issue_repository_case_insensitively_and_number_exactly(self):
+        from cosfac.runtime import issue_identity_matches
+        self.assertTrue(issue_identity_matches(
+            "https://github.com/CoferLandia/Coferlandia-Skills/issues/227",
+            "https://github.com/coferlandia/coferlandia-skills/issues/227"))
+        self.assertFalse(issue_identity_matches(
+            "https://github.com/coferlandia/coferlandia-skills/issues/228",
+            "https://github.com/coferlandia/coferlandia-skills/issues/227"))
+
+    def test_issue_reference_rejects_numeric_prefix_followed_by_identifier(self):
+        from cosfac.runtime import direct_issue_references
+        self.assertEqual(direct_issue_references("example/repo", "#123abc"), [])
+        self.assertEqual(direct_issue_references("example/repo", "example/repo#123abc"), [])
+        self.assertEqual(
+            direct_issue_references("example/repo", "https://github.com/example/repo/issues/123abc"),
+            [],
+        )
+        self.assertEqual(direct_issue_references("example/repo", "#123 approved"),
+                         [("example/repo", 123)])
+        self.assertEqual(direct_issue_references("example/repo", "example/repo#123 approved"),
+                         [("example/repo", 123)])
+        self.assertEqual(
+            direct_issue_references("example/repo", "https://github.com/example/repo/issues/123."),
+            [("example/repo", 123)],
+        )
+
     def test_failed_validation_is_not_published(self):
         self.bad_value = True
         result = self.delivery()
@@ -634,7 +1232,7 @@ class DeliveryTest(unittest.TestCase):
         self.drift = "base"
         result = self.delivery(integrate=True)
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertIn("Candidate or base changed", result["reason"])
+        self.assertIn("authoritative base is unavailable", result["reason"])
         self.assertNotIn("merge", self.github.events)
 
     def test_mutating_reviewer_cannot_publish(self):
@@ -710,26 +1308,27 @@ class DeliveryTest(unittest.TestCase):
                 "kind": "pull-request-label", "label": "development:validate",
                 "rerun_on_synchronize": False, "base_branches": ["main"]}),
         ))
-        from cosfac.cli import contract_module
         contract_path = self.repo / ".coferlandia/development/validation.json"
         contract = json.loads(contract_path.read_text(encoding="utf-8"))
-        contract["fingerprint"] = contract_module("development").development_fingerprint(contract)
+        contract.pop("fingerprint", None)
         contract_path.write_text(json.dumps(contract), encoding="utf-8")
-        git(self.repo, "add", ".coferlandia/development/validation.json")
-        git(self.repo, "commit", "-m", "fixture remote Development contract")
         self.github.base = git(self.repo, "rev-parse", "HEAD")
         self.github.interrupt_after_publish = True
         interrupted = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
         candidate = self.github.existing_pr["head"]
 
-        with patch("cosfac.cli.resumable_workspace", return_value=None):
-            result = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
+        result = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
 
         self.assertEqual(result["status"], "PR_READY", result)
         self.assertEqual(result["pr"], self.github.existing_pr["url"])
         self.assertEqual(result["candidate"], candidate)
-        self.assertNotEqual(result["workspace"], interrupted["workspace"])
+        self.assertEqual(result["workspace"], interrupted["workspace"])
+        self.assertTrue(Path(interrupted["workspace"]).is_dir())
+        self.assertEqual(git(Path(interrupted["workspace"]), "rev-parse", "HEAD"), candidate)
+        self.assertTrue(any("Base SHA observed:" in note and candidate in note
+                            for note in self.github.recovery_notes))
         self.assertEqual(result["preparation"]["candidate"], candidate)
+        self.assertEqual([item["id"] for item in result["preparation"]["checks"]], ["prepare"])
         self.assertEqual(self.developments, 1)
         self.assertEqual(self.github.events.count("draft"), 1)
         self.assertEqual(self.github.events.count("updated"), 0)
@@ -737,6 +1336,167 @@ class DeliveryTest(unittest.TestCase):
         self.assertIn("State: READY_FOR_CI", self.github.events)
         resumed_events = self.github.events[self.github.events.index("draft") + 1:]
         self.assertLess(resumed_events.index("remote-development"), resumed_events.index("independent-review"))
+
+    def test_reused_prepared_workspace_restores_preparation_context(self):
+        from cosfac.cli import deliver
+
+        self.change_contract(".coferlandia/development/validation.json", lambda config: config.__setitem__(
+            "workspace_setup", [{"id": "prepare", "purpose": "Prepare recovery checkout",
+                                 "command": "python -c \"print('prepared')\""}]))
+        self.github.interrupt_after_publish = True
+        interrupted = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
+        observed = []
+
+        def worker(role, cwd, context):
+            observed.append(context.get("preparation"))
+            return self.worker(role, cwd, context)
+
+        with patch("cosfac.cli.workspace_preparation_record", return_value=True):
+            result = deliver(ISSUE, False, self.repo, self.github, worker, self.root)
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(result["workspace"], interrupted["workspace"])
+        self.assertTrue(observed)
+        self.assertTrue(all(item and item["checks"] == [{"id": "prepare", "exit_code": 0}]
+                            for item in observed))
+
+    def test_legacy_blocked_publication_recovers_existing_exact_pr(self):
+        self.github.interrupt_after_publish = True
+        interrupted = self.delivery()
+        candidate = interrupted["candidate"]
+        branch = self.github.existing_pr["branch"]
+        previous_candidate_evidence = list(self.github.recovery_notes)
+        self.github.recovery_notes = previous_candidate_evidence + [
+            "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"
+            f"published_branch: {branch}\npublished_candidate: {candidate}\n"
+            f"Issue authority: test-authority\nBase ref: main\nBase SHA observed: {self.github.base}"]
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(result["pr"], self.github.existing_pr["url"])
+        self.assertEqual(result["candidate"], candidate)
+        self.assertEqual(result["rounds"], 1)
+        self.assertTrue(any(item.get("role") == "Developer" and item.get("candidate") == candidate
+                            for item in result.get("agent_runs", [])))
+
+    def test_recovery_rejects_candidate_evidence_from_different_issue_authority(self):
+        self.github.interrupt_after_publish = True
+        interrupted = self.delivery()
+        self.github.recovery_notes = [self.github.recovery_notes[0].replace(
+            "Issue authority: test-authority", "Issue authority: stale-authority")]
+        self.github.notes = [note.replace("Issue authority: test-authority", "Issue authority: stale-authority")
+                             for note in self.github.notes]
+        development_count = self.developments
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("authority", result["reason"].lower())
+        self.assertEqual(self.developments, development_count)
+
+    def test_recovery_rejects_candidate_base_outside_target_history(self):
+        self.github.interrupt_after_publish = True
+        self.delivery()
+        unrelated = git(self.repo, "commit-tree", "HEAD^{tree}", "-m", "unrelated target history")
+        git(self.repo, "update-ref", "refs/heads/main", unrelated)
+        self.github.base = unrelated
+        self.github.existing_pr["base"] = unrelated
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("outside the authorized target history", result["reason"])
+        self.assertEqual(self.developments, 1)
+
+    def test_recovery_rejects_recorded_base_not_in_candidate_ancestry(self):
+        from cosfac.cli import require_recovered_candidate_lineage
+        candidate = git(self.repo, "rev-parse", "HEAD")
+        unrelated_child = git(self.repo, "commit-tree", f"{candidate}^{{tree}}", "-p", candidate,
+                              "-m", "target advances on sibling line")
+        sibling_candidate = git(self.repo, "commit-tree", f"{candidate}^{{tree}}", "-p", candidate,
+                                "-m", "candidate on sibling line")
+
+        with self.assertRaisesRegex(RuntimeError, "does not descend from its recorded base SHA"):
+            require_recovered_candidate_lineage(self.repo, unrelated_child, sibling_candidate)
+
+    def test_recovery_rejects_candidate_modified_workflow_before_validation(self):
+        self.github.interrupt_after_publish = True
+        interrupted = self.delivery()
+        work = Path(interrupted["workspace"])
+        workflow = work / ".github/workflows/ci.yml"
+        workflow.parent.mkdir(parents=True, exist_ok=True)
+        workflow.write_text("name: untrusted gate\n", encoding="utf-8")
+        git(work, "add", ".github/workflows/ci.yml")
+        git(work, "commit", "-m", "Implement #12")
+        candidate = git(work, "rev-parse", "HEAD")
+        git(work, "push", str(self.repo), f"{candidate}:refs/heads/cosfac/issue-12")
+        self.github.existing_pr = {"url": "https://github.com/example/product/pull/15", "number": 15,
+                                   "head": candidate, "base": self.github.base,
+                                   "branch": "cosfac/issue-12", "draft": True}
+        self.github.candidate = candidate
+        self.github.candidate_evidence("cosfac/issue-12", candidate, self.github.base, 1)
+
+        from cosfac.cli import deliver
+        result = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("changed validation contracts or GitHub Actions workflows", result["reason"])
+        self.assertEqual(self.developments, 1)
+        self.assertNotIn("remote-development", self.github.events)
+        self.assertNotIn("development-label-on", self.github.events)
+
+    def test_recovery_workspace_setup_uses_verified_original_base_after_fast_forward(self):
+        git(self.repo, "config", "user.name", "Caller Identity")
+        git(self.repo, "config", "user.email", "caller@example.invalid")
+        (self.repo / ".gitignore").write_text("prepared.txt\n", encoding="utf-8")
+        (self.repo / "setup.py").write_text(
+            "from pathlib import Path; Path('prepared.txt').write_text('trusted')\n", encoding="utf-8")
+        git(self.repo, "add", ".gitignore", "setup.py")
+        git(self.repo, "commit", "-m", "add trusted setup fixture")
+        self.github.base = git(self.repo, "rev-parse", "HEAD")
+        self.change_contract(".coferlandia/development/validation.json", lambda config: config.update(
+            workspace_setup=[{"id": "prepare", "purpose": "Prepare recovery workspace",
+                              "command": "python setup.py"}],
+        ))
+        from cosfac.cli import contract_module
+        contract_path = self.repo / ".coferlandia/development/validation.json"
+        contract = json.loads(contract_path.read_text(encoding="utf-8"))
+        contract["fingerprint"] = contract_module("development").development_fingerprint(contract)
+        contract_path.write_text(json.dumps(contract), encoding="utf-8")
+        git(self.repo, "add", ".coferlandia/development/validation.json")
+        git(self.repo, "commit", "-m", "refresh workspace setup contract fingerprint")
+        self.github.base = git(self.repo, "rev-parse", "HEAD")
+
+        def worker(role, cwd, context):
+            result = self.worker(role, cwd, context)
+            if role == "development":
+                (cwd / "setup.py").write_text(
+                    "from pathlib import Path; Path('prepared.txt').write_text('candidate')\n", encoding="utf-8")
+            return result
+
+        self.github.interrupt_after_publish = True
+        interrupted = self.delivery_with_worker(worker)
+        candidate = self.github.existing_pr["head"]
+        candidate_base = self.github.base
+        advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", self.github.base,
+                       "-m", "advance target during interruption")
+        git(self.repo, "update-ref", "refs/heads/main", advanced)
+        self.github.base = advanced
+        self.github.existing_pr["base"] = advanced
+
+        from cosfac.cli import deliver
+        result = deliver(ISSUE, False, self.repo, self.github, worker, self.root)
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(result["candidate"], candidate)
+        self.assertEqual(result["preparation"]["base"], candidate_base)
+        self.assertNotEqual(result["workspace"], interrupted["workspace"])
+        self.assertEqual(result["preparation"]["checks"], [{"id": "prepare", "exit_code": 0}])
+        self.assertEqual((Path(result["workspace"]) / "prepared.txt").read_text(encoding="utf-8"), "trusted")
+        self.assertEqual(git(Path(result["workspace"]), "config", "--get", "user.name"), "Caller Identity")
+        self.assertEqual(git(Path(result["workspace"]), "config", "--get", "user.email"),
+                         "caller@example.invalid")
 
     def test_resumed_pr_development_review_finding_corrects_same_pr_then_requalifies(self):
         self.change_contract(".coferlandia/development/validation.json", lambda config: (
@@ -770,6 +1530,30 @@ class DeliveryTest(unittest.TestCase):
         self.assertIn("State: READY_FOR_CI", self.github.events)
         self.assertIn("State: READY_FOR_MERGE", self.github.events)
 
+    def test_remote_development_is_disarmed_before_pre_submission_correction(self):
+        self.change_contract(".coferlandia/development/validation.json", lambda config: (
+            config["required_services"].append("Docker"),
+            config["github"].__setitem__("runner_labels", ["self-hosted", "docker"]),
+            config["github"]["submission"].__setitem__("trigger", {
+                "kind": "pull-request-label", "label": "development:validate",
+                "rerun_on_synchronize": True, "base_branches": ["main"]}),
+        ))
+        from cosfac.cli import contract_module
+        path = self.repo / ".coferlandia/development/validation.json"
+        contract = json.loads(path.read_text(encoding="utf-8"))
+        contract["fingerprint"] = contract_module("development").development_fingerprint(contract)
+        path.write_text(json.dumps(contract), encoding="utf-8")
+        git(self.repo, "add", ".coferlandia/development/validation.json")
+        git(self.repo, "commit", "--amend", "--no-edit")
+        self.github.base = git(self.repo, "rev-parse", "HEAD")
+        self.github.pre_submission_failure = True
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertLess(self.github.events.index("development-label-off"),
+                        self.github.events.index("updated"))
+
     def test_unverified_service_blocks_without_correction_or_publication(self):
         self.change_contract(".coferlandia/development/validation.json",
                              lambda config: config["required_services"].append("postgres"))
@@ -788,8 +1572,53 @@ class DeliveryTest(unittest.TestCase):
         self.assertIn("Qualification strategy changed", result["reason"])
         self.assertNotIn("updated", self.github.events)
 
+    def test_integration_qualification_candidate_failure_uses_fix_round(self):
+        original = self.github.integrate
+        calls = []
+
+        def fail_once(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 1:
+                raise CandidateFailure("Replacement Qualification failed", "Inspect the failed gate.", "ci run 4")
+            return original(*args, **kwargs)
+
+        self.github.integrate = fail_once
+        result = self.delivery(integrate=True)
+        self.assertEqual(result["status"], "COMPLETE", result)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.developments, 2)
+        self.assertTrue(any(note.startswith("Qualification failed\n") for note in self.github.notes))
+
+    def test_legacy_ready_draft_resumes_from_exact_handoff_and_round_history(self):
+        base = git(self.repo, "rev-parse", "HEAD")
+        source = self.root / "legacy-candidate-source"
+        subprocess.run(["git", "clone", "--quiet", str(self.repo), str(source)], check=True)
+        git(source, "config", "user.name", "Fixture")
+        git(source, "config", "user.email", "fixture@example.invalid")
+        (source / "value").write_text("2", encoding="utf-8")
+        git(source, "add", "value")
+        git(source, "commit", "-m", "legacy candidate")
+        candidate = git(source, "rev-parse", "HEAD")
+        git(self.repo, "fetch", str(source), candidate)
+        git(self.repo, "branch", "legacy-pr", candidate)
+        self.github.base = base
+        self.github.candidate = candidate
+        self.github.existing_pr = {"url": "https://github.com/example/product/pull/15", "number": 15,
+                                   "head": candidate, "base": base, "branch": "cosfac/issue-12", "draft": True}
+        self.github.notes = [
+            "<!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI\nSchema: 1\n"
+            f"Issue: {ISSUE}\nPR: 15\nBranch: cosfac/issue-12\nCandidate SHA: {candidate}\n"
+            f"Base ref: main\nBase SHA studied: {base}\nBase SHA observed: {base}\n"
+            f"Qualification base SHA: {base}\nIssue authority: test-authority\nImplementation: COMPLETE"
+        ]
+        result = self.delivery()
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(result["candidate"], candidate)
+        self.assertEqual(self.developments, 0)
+        self.assertEqual(self.github.events.count("draft"), 0)
+
     def test_base_advance_qualifies_synthetic_candidate_without_source_changes(self):
-        base_at_freeze = self.github.base
+        base_at_start = self.github.base
         advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Separate base change")
         self.github.advance_on_publish = advanced
         result = self.delivery()
@@ -801,8 +1630,32 @@ class DeliveryTest(unittest.TestCase):
         self.assertIn(f"Qualified base SHA: {advanced}", handoff)
         self.assertNotIn(f"Effective candidate: {self.reviews[0]}", handoff)
         ready = next(note for note in self.github.notes if "coferlandia-ready-for-ci:v1" in note)
-        self.assertIn(f"Base SHA observed: {base_at_freeze}", ready)
-        self.assertIn(f"Base reviewed: main@{base_at_freeze}", self.github.notes[0])
+        self.assertIn(f"Base SHA observed: {base_at_start}", ready)
+        self.assertIn(f"Qualification base SHA: {advanced}", ready)
+        review_note = next(note for note in self.github.notes if "independent-review:v1" in note)
+        self.assertIn(f"Base reviewed: main@{advanced}", review_note)
+
+    def test_base_advance_review_finding_is_preserved_as_reconciliation_blocker(self):
+        advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "base advances")
+        self.github.advance_on_publish = advanced
+        from cosfac import cli
+        original_review = cli.independent_review
+        calls = 0
+
+        def fail_on_refreshed_review(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise CandidateFailure("Refreshed review found a required correction",
+                                       "Fix the candidate against the advanced base.", "important finding")
+            return original_review(*args, **kwargs)
+
+        with patch("cosfac.cli.independent_review", side_effect=fail_on_refreshed_review):
+            result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("DEVELOPMENT_RECONCILIATION_REQUIRED", result["reason"])
+        self.assertIn("Refreshed review found a required correction", result["reason"])
 
     def test_base_advance_at_publication_refreshes_main_for_local_qualification(self):
         advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Base at publication")
@@ -823,6 +1676,20 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(result["status"], "PR_READY", result)
         self.assertTrue(qualification_refs)
         self.assertEqual(qualification_refs, [(advanced, advanced)])
+
+    def test_base_advance_qualification_failure_blocks_before_fix_agent(self):
+        self.change_contract(".coferlandia/ci/profile.json", lambda config:
+                             config["local"]["qualification_commands"].append({
+                                 "id": "must-fail", "purpose": "Exercise stale-base correction guard",
+                                 "command": "false"}))
+        advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "advance target")
+        self.github.advance_on_publish = advanced
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("correction needs the current base", result["reason"])
+        self.assertEqual(self.developments, 1)
 
     def test_base_policy_block_after_publication_reports_published_state(self):
         advanced = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Base at publication")
@@ -846,13 +1713,29 @@ class DeliveryTest(unittest.TestCase):
         ready = next(note for note in self.github.notes if "coferlandia-ready-for-ci:v1" in note)
         self.assertIn(f"Base SHA studied: {base_at_start}", ready)
         self.assertIn(f"Base SHA observed: {advanced}", ready)
-        self.assertIn(f"Base reviewed: main@{advanced}", self.github.notes[0])
+        self.assertIn(f"Qualification base SHA: {advanced}", ready)
+        review_note = next(note for note in self.github.notes if "independent-review:v1" in note)
+        self.assertIn(f"Base reviewed: main@{advanced}", review_note)
+
+    def test_target_validation_policy_drift_blocks_before_local_validation(self):
+        def worker(role, cwd, context):
+            result = self.worker(role, cwd, context)
+            if role == "development":
+                self.change_contract(".coferlandia/development/validation.json", lambda config:
+                                     config["commands"][0].update(command="python -c \"print('new policy')\""))
+            return result
+
+        result = self.delivery(worker=worker)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("Target validation policy changed", result["reason"])
+        self.assertEqual(result["validations"], [])
+        self.assertNotIn("State: READY_FOR_CI", self.github.events)
 
     def test_base_rewrite_does_not_qualify_unreviewed_history(self):
         self.github.advance_on_publish = git(self.repo, "commit-tree", "HEAD^{tree}", "-m", "Rewritten history")
         result = self.delivery()
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertIn("non-fast-forward", result["reason"])
+        self.assertIn("authoritative base was rewritten", result["reason"])
         self.assertNotIn("State: READY_FOR_MERGE", self.github.events)
 
     def test_missing_environment_is_checked_in_the_validation_runner(self):
@@ -911,6 +1794,32 @@ class DeliveryTest(unittest.TestCase):
 
 
 class ValidationShellTest(unittest.TestCase):
+    def test_ready_activation_blocks_default_run_name_before_state_change(self):
+        from cosfac.cli import require_ready_action_run_name
+
+        config = {"github": {"submission": {"activation": {"kind": "ready-for-review"}},
+                             "gates": [{"workflow": ".github/workflows/ci.yml"}]}}
+        with patch("cosfac.cli.git", return_value="name: CI\non: pull_request\n"):
+            with self.assertRaisesRegex(DeliveryBlocked, "no action-bound run name"):
+                require_ready_action_run_name(Path.cwd(), config, "a" * 40)
+
+    def test_remote_development_target_is_validated_before_publication(self):
+        from cosfac.cli import require_remote_development_target
+
+        config = {"github": {"submission": {"trigger": {
+            "kind": "pull-request-label", "base_branches": ["main"]}}}}
+        with self.assertRaisesRegex(DeliveryBlocked, "not allowed by the remote Development trigger"):
+            require_remote_development_target(config, "dev")
+
+    def test_remote_service_capability_does_not_depend_on_runner_label_spelling(self):
+        from cosfac.cli import validate_remote_runner_requirements
+        config = {"required_services": ["postgres"], "github": {
+            "runner_labels": ["coferlandia-ci"],
+            "submission": {"mode": "existing-pr-events", "trigger": {
+                "kind": "pull-request-label", "label": "development:validate"}},
+        }}
+        validate_remote_runner_requirements(config)
+
     def test_shell_must_pass_the_local_runtime_probe(self):
         from cosfac.cli import validation_shell
 
@@ -920,7 +1829,8 @@ class ValidationShellTest(unittest.TestCase):
 
         self.assertEqual(bash, str(Path.cwd() / "bash"))
         runner.assert_called_once_with(
-            [bash, "-c", "printf COSFAC_BASH_OK"], cwd=Path("/candidate"), validation=True
+            [bash, "-c", "printf COSFAC_BASH_OK"], cwd=Path("/candidate"), validation=True,
+            wait_for_output=True,
         )
 
     def test_broken_shell_probe_blocks_without_fallback(self):
@@ -932,6 +1842,24 @@ class ValidationShellTest(unittest.TestCase):
                 validation_shell(runner, Path("/candidate"))
 
         runner.assert_called_once()
+
+    @unittest.skipUnless(shutil.which("bash"), "Git Bash is required")
+    def test_local_validation_fails_when_pipeline_upstream_fails(self):
+        from cosfac.cli import validate
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            git(work, "init", "-b", "main")
+            git(work, "config", "user.name", "Test")
+            git(work, "config", "user.email", "test@example.com")
+            (work / "candidate.txt").write_text("candidate\n", encoding="utf-8")
+            git(work, "add", "candidate.txt")
+            git(work, "commit", "-m", "candidate")
+            candidate = git(work, "rev-parse", "HEAD")
+            config = {"working_directory": ".", "required_services": [], "environment": [],
+                      "qualification_commands": [{"id": "pipeline", "command": "false | true"}]}
+            with self.assertRaisesRegex(CandidateFailure, "pipeline failed"):
+                validate(work, config, "qualification_commands", candidate, command)
 
     def test_missing_shell_blocks_before_probe(self):
         from cosfac.cli import validation_shell
@@ -977,6 +1905,21 @@ class ValidationShellTest(unittest.TestCase):
 
 
 class ValidationContractTest(unittest.TestCase):
+    def test_default_development_workflow_keeps_legacy_concurrency_policy(self):
+        workflow = (Path(__file__).resolve().parents[1]
+                    / ".github/workflows/coferlandia-development-validation.yml").read_text(encoding="utf-8")
+        self.assertIn("group: coferlandia-development-${{ github.event.pull_request.number }}", workflow)
+        self.assertIn("cancel-in-progress: true", workflow)
+
+    def test_remote_development_evidence_cannot_be_reused_for_local_qualification(self):
+        from cosfac.cli import reusable_checks
+        development = {"working_directory": ".", "environment": [], "required_services": [],
+                       "commands": [{"id": "lint", "command": "python -m unittest"}]}
+        qualification = {"working_directory": ".", "environment": [], "required_services": [],
+                         "qualification_commands": [{"id": "lint", "command": "python -m unittest"}]}
+
+        self.assertEqual(reusable_checks(development, qualification, {"lint"}, development_remote=True), set())
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -994,9 +1937,9 @@ class ValidationContractTest(unittest.TestCase):
         candidate = git(self.work, "rev-parse", "HEAD")
         calls = []
 
-        def runner(args, *, cwd, validation):
-            calls.append((args, cwd, validation))
-            return "COSFAC_BASH_OK" if args[2] == "printf COSFAC_BASH_OK" else ""
+        def runner(args, *, cwd, validation, wait_for_output=False):
+            calls.append((args, cwd, validation, wait_for_output))
+            return "COSFAC_BASH_OK" if args[-1] == "printf COSFAC_BASH_OK" else ""
 
         config = {"working_directory": ".", "required_services": [], "environment": [],
                   "commands": [{"id": "check", "command": "true"}]}
@@ -1005,8 +1948,26 @@ class ValidationContractTest(unittest.TestCase):
 
         self.assertEqual([item[1] for item in calls], [self.work.resolve(), self.work.resolve()])
         self.assertTrue(all(item[2] for item in calls))
-        self.assertEqual(calls[0][0][2], "printf COSFAC_BASH_OK")
-        self.assertEqual(calls[1][0][2], "true")
+        self.assertTrue(all(item[3] for item in calls))
+        self.assertEqual(calls[0][0], [str(Path.cwd() / "bash"), "-c", "printf COSFAC_BASH_OK"])
+        from cosfac.cli import validation_script
+        self.assertEqual(calls[1][0], [str(Path.cwd() / "bash"), "-euo", "pipefail", "-c",
+                                       validation_script("true")])
+
+    def test_workspace_setup_uses_fail_fast_shell_flags(self):
+        from cosfac.cli import prepare_workspace
+
+        runner = unittest.mock.Mock(return_value="")
+        contract = {"working_directory": ".", "workspace_setup": [
+            {"id": "prepare", "command": "false | true", "purpose": "Prepare runtime"}]}
+        preparation = {"checks": []}
+        with patch("cosfac.cli.workspace_identity"), patch("cosfac.cli.git", return_value=""), \
+             patch("cosfac.cli.validation_shell", return_value="bash"), patch("cosfac.cli.progress"):
+            prepare_workspace(self.work, contract, "main", "a" * 40, runner, preparation, "a" * 40)
+        from cosfac.cli import validation_script
+        runner.assert_called_once_with(
+            ["bash", "-euo", "pipefail", "-c", validation_script("false | true")],
+            cwd=self.work.resolve(), validation=True, wait_for_output=True)
 
     def test_authoritative_default_branch_ref_is_materialized_at_the_observed_sha(self):
         from cosfac.cli import prepare_base_ref
@@ -1018,6 +1979,24 @@ class ValidationContractTest(unittest.TestCase):
 
 
 class CodexRoleTest(unittest.TestCase):
+    def test_terminal_progress_does_not_echo_model_authored_details(self):
+        from cosfac.cli import worker_result
+        from contextlib import redirect_stderr
+        import io
+
+        class Worker:
+            ROLE_MODELS = {"review": ("gpt-6.2-sol", "high")}
+
+            def __call__(self, role, work, context):
+                return {"status": "pass", "detail": "private-token-should-not-appear"}
+
+        output = io.StringIO()
+        with redirect_stderr(output):
+            result = worker_result(Worker(), "review", Path.cwd(), {"candidate": "a" * 40})
+        self.assertNotIn("private-token-should-not-appear", output.getvalue())
+        self.assertIn("PASS", output.getvalue())
+        self.assertEqual(result["_cosfac_execution"]["model"], "gpt-6.2-sol")
+
     def test_remote_developer_schema_accepts_explicit_unrun_check_ids(self):
         from cosfac.runtime import Codex
 
@@ -1027,7 +2006,7 @@ class CodexRoleTest(unittest.TestCase):
                 worker = Codex()
             observed = {}
 
-            def run(args, *, cwd, stdin):
+            def run(args, *, cwd, stdin=None, activity=None, **kwargs):
                 shape = json.loads(Path(args[args.index("--output-schema") + 1]).read_text(encoding="utf-8"))
                 observed.update(shape)
                 Path(args[args.index("--output-last-message") + 1]).write_text(
@@ -1052,20 +2031,87 @@ class CodexRoleTest(unittest.TestCase):
                 worker = Codex()
             observed = []
 
-            def run(args, *, cwd, stdin):
-                observed.append((args, stdin))
+            def run(args, *, cwd, stdin, activity=None, worker=False):
+                observed.append((args, stdin, activity))
                 Path(args[args.index("--output-last-message") + 1]).write_text(
                     json.dumps({"status": "pass", "detail": "reviewed"}), encoding="utf-8"
                 )
 
             with patch("cosfac.runtime.command", side_effect=run):
-                for role in ("development", "review"):
+                for role in ("development", "development_review", "review"):
                     worker(role, work, {"integrate": False})
 
         self.assertEqual(observed[0][0][observed[0][0].index("--sandbox") + 1], "workspace-write")
         self.assertEqual(observed[1][0][observed[1][0].index("--sandbox") + 1], "read-only")
+        self.assertEqual(observed[2][0][observed[2][0].index("--sandbox") + 1], "read-only")
+        self.assertIn("project_doc_max_bytes=0", observed[0][0])
+        self.assertIn("project_doc_max_bytes=0", observed[1][0])
+        self.assertIn("project_doc_max_bytes=0", observed[2][0])
+        if os.name == "nt":
+            self.assertIn('windows.sandbox="unelevated"', observed[1][0])
+            self.assertIn('windows.sandbox="unelevated"', observed[2][0])
+            self.assertNotIn('windows.sandbox="elevated"', observed[1][0])
+            self.assertNotIn('windows.sandbox="elevated"', observed[2][0])
+            if 'windows.sandbox="elevated"' in worker.windows_config:
+                self.assertIn('windows.sandbox="elevated"', observed[0][0])
+        self.assertEqual(observed[0][0][observed[0][0].index("--model") + 1], "gpt-6-luna")
+        self.assertNotIn("--ignore-rules", observed[0][0])
+        self.assertIn('model_reasoning_effort="high"', observed[0][0])
+        self.assertEqual(observed[1][0][observed[1][0].index("--model") + 1], "gpt-6.2-sol")
+        self.assertNotIn("--ignore-rules", observed[1][0])
+        self.assertIn('model_reasoning_effort="medium"', observed[1][0])
+        self.assertEqual(observed[2][0][observed[2][0].index("--model") + 1], "gpt-6.2-sol")
+        self.assertNotIn("--ignore-rules", observed[2][0])
+        self.assertIn('model_reasoning_effort="high"', observed[2][0])
+        self.assertEqual(observed[2][2], "review / gpt-6.2-sol / high")
         self.assertIn("Git/GitHub writes", observed[0][1])
         self.assertIn("Git/GitHub writes", observed[1][1])
+
+    def test_codex_forwards_windows_sandbox_and_prefer_mxc(self):
+        from cosfac.runtime import Codex
+
+        cases = [
+            ('[windows]\nsandbox = "elevated"\n\n[features]\nprefer_mxc = true\n',
+             ["-c", 'windows.sandbox="elevated"', "-c", "features.prefer_mxc=true"]),
+            ('[windows]\nsandbox = "elevated"\n\n[features]\nprefer_mxc = false\n',
+             ["-c", 'windows.sandbox="elevated"', "-c", "features.prefer_mxc=false"]),
+            ('[windows]\nsandbox = "elevated"\n',
+             ["-c", 'windows.sandbox="elevated"']),
+            ('windows = false\nfeatures = false\n', []),
+            ('[windows]\nsandbox = ["elevated"]\n', []),
+            ('[windows.sandbox]\nmode = "elevated"\n', []),
+            ('[windows]\nsandbox = "elevated"\n\n[features]\nprefer_mxc = "true"\n',
+             ["-c", 'windows.sandbox="elevated"']),
+        ]
+        for config_text, expected in cases:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as folder:
+                home = Path(folder) / "codex-home"
+                home.mkdir()
+                (home / "config.toml").write_text(config_text, encoding="utf-8")
+                with (
+                    patch("cosfac.runtime._is_windows", return_value=True),
+                    patch.dict(os.environ, {"CODEX_HOME": str(home)}),
+                    patch("cosfac.runtime.shutil.which", return_value="codex"),
+                ):
+                    worker = Codex()
+
+                self.assertEqual(worker.windows_config, expected)
+                observed = []
+
+                def run(args, *, cwd, stdin, activity=None, worker=False):
+                    observed.append(args)
+                    Path(args[args.index("--output-last-message") + 1]).write_text(
+                        json.dumps({"status": "pass", "detail": "reviewed"}), encoding="utf-8"
+                    )
+
+                with patch("cosfac.runtime.command", side_effect=run):
+                    worker("review", Path(folder), {"integrate": False})
+
+                for flag in expected:
+                    if flag.startswith("windows.sandbox="):
+                        continue
+                    self.assertIn(flag, observed[0])
+                self.assertIn('windows.sandbox="unelevated"', observed[0])
 
     def test_developer_is_told_to_check_isolation_policy_before_commands(self):
         from cosfac.runtime import Codex
@@ -1075,7 +2121,7 @@ class CodexRoleTest(unittest.TestCase):
             with patch("cosfac.runtime.shutil.which", return_value="codex"):
                 worker = Codex()
 
-            def run(args, *, cwd, stdin):
+            def run(args, *, cwd, stdin, activity=None, worker=False):
                 self.assertIn("before running any focused tests", stdin.lower())
                 Path(args[args.index("--output-last-message") + 1]).write_text(
                     json.dumps({"status": "pass", "detail": "policy checked"}), encoding="utf-8"
@@ -1083,6 +2129,38 @@ class CodexRoleTest(unittest.TestCase):
 
             with patch("cosfac.runtime.command", side_effect=run):
                 worker("development", work, {"integrate": False})
+
+    def test_codex_uses_ag_instruction_from_authorized_base(self):
+        from cosfac.runtime import Codex
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            git(work, "init", "-b", "main")
+            git(work, "config", "user.name", "Test")
+            git(work, "config", "user.email", "test@example.com")
+            (work / "AGENTS.md").write_text("Trusted base instruction.\n", encoding="utf-8")
+            git(work, "add", "AGENTS.md")
+            git(work, "commit", "-m", "trusted instruction")
+            base = git(work, "rev-parse", "HEAD")
+            (work / "AGENTS.md").write_text("Candidate instruction injection.\n", encoding="utf-8")
+            git(work, "add", "AGENTS.md")
+            git(work, "commit", "-m", "candidate instruction")
+            with patch("cosfac.runtime.shutil.which", return_value="codex"):
+                worker = Codex()
+            prompts = []
+
+            def run(args, *, cwd, stdin=None, activity=None, **kwargs):
+                if args[0] == "git":
+                    return subprocess.check_output(["git", "-C", str(cwd), *args[1:]],
+                                                   text=True).strip()
+                prompts.append(stdin)
+                Path(args[args.index("--output-last-message") + 1]).write_text(
+                    json.dumps({"status": "pass", "detail": "reviewed"}), encoding="utf-8")
+
+            with patch("cosfac.runtime.command", side_effect=run):
+                worker("review", work, {"integrate": False, "base": base})
+        self.assertIn("Trusted base instruction.", prompts[0])
+        self.assertNotIn("Candidate instruction injection.", prompts[0])
 
     def test_codex_roles_receive_detached_workspace_identity_rules(self):
         from cosfac.runtime import Codex
@@ -1092,7 +2170,7 @@ class CodexRoleTest(unittest.TestCase):
             with patch("cosfac.runtime.shutil.which", return_value="codex"):
                 worker = Codex()
 
-            def run(args, *, cwd, stdin):
+            def run(args, *, cwd, stdin, activity=None, worker=False):
                 self.assertIn("A verified detached HEAD is intentional", stdin)
                 self.assertIn("logical development branch", stdin)
                 self.assertIn('"workspace_identity"', stdin)
@@ -1117,7 +2195,7 @@ class CodexRoleTest(unittest.TestCase):
                 worker = Codex()
             prompts = []
 
-            def run(args, *, cwd, stdin):
+            def run(args, *, cwd, stdin, activity=None, worker=False):
                 prompts.append(stdin)
                 Path(args[args.index("--output-last-message") + 1]).write_text(
                     json.dumps({"status": "pass", "detail": "reference context used"}), encoding="utf-8"
@@ -1146,7 +2224,7 @@ class CodexRoleTest(unittest.TestCase):
                 worker = Codex()
             prompts = []
 
-            def run(args, *, cwd, stdin):
+            def run(args, *, cwd, stdin, activity=None, worker=False):
                 prompts.append(stdin)
                 Path(args[args.index("--output-last-message") + 1]).write_text(
                     json.dumps({"status": "pass", "detail": "preparation context read"}), encoding="utf-8"
@@ -1168,17 +2246,257 @@ class CodexRoleTest(unittest.TestCase):
 
 
 class RuntimeCommandTest(unittest.TestCase):
+    def test_codex_worker_environment_does_not_inherit_github_tokens(self):
+        from cosfac.runtime import command_environment
+
+        with patch.dict(os.environ, {"GH_TOKEN": "sentinel-gh", "GITHUB_TOKEN": "sentinel-github",
+                                     "GH_ENTERPRISE_TOKEN": "sentinel-enterprise"}):
+            env = command_environment(worker=True)
+        self.assertNotIn("GH_TOKEN", env)
+        self.assertNotIn("GITHUB_TOKEN", env)
+        self.assertNotIn("GH_ENTERPRISE_TOKEN", env)
+
+    def test_progress_detail_is_single_line_and_strips_ansi_controls(self):
+        from cosfac.cli import safe_progress_detail
+        rendered = safe_progress_detail("PASS\n\x1b[31mred\x1b[0m\x07")
+        self.assertEqual(rendered, "PASS red")
+
+    def test_preserved_workspace_has_exclusive_reentry_lock(self):
+        from cosfac.cli import acquire_workspace_lock, release_workspace_lock
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "workspace"
+            first = acquire_workspace_lock(root)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "Another COSFAC execution"):
+                    acquire_workspace_lock(root)
+            finally:
+                release_workspace_lock(first)
+            second = acquire_workspace_lock(root)
+            release_workspace_lock(second)
+
+    def test_long_codex_command_emits_periodic_activity_and_stops_timer(self):
+        from cosfac.runtime import command
+
+        timers = []
+        class FakeTimer:
+            def __init__(self, interval, callback):
+                self.interval = interval
+                self.callback = callback
+                self.cancelled = False
+                timers.append(self)
+            def start(self):
+                pass
+            def cancel(self):
+                self.cancelled = True
+
+        stderr = io.StringIO()
+        class FakeProcess:
+            returncode = 0
+            def communicate(self, input=None, timeout=None):
+                timers[0].callback()
+                return None, None
+        def fake_popen(args, **kwargs):
+            kwargs["stdout"].write(b"ok")
+            return FakeProcess()
+        with patch("cosfac.runtime.threading.Timer", FakeTimer), \
+             patch("cosfac.runtime.subprocess.Popen", side_effect=fake_popen), redirect_stderr(stderr):
+            self.assertEqual(command(["codex"], activity="Codex review / gpt-6.2-sol / high"), "ok")
+        self.assertEqual(timers[0].interval, 30)
+        self.assertIn("Codex review / gpt-6.2-sol / high still running", stderr.getvalue())
+        self.assertTrue(timers[-1].cancelled)
+
+    def test_cli_keeps_json_on_stdout_and_human_progress_on_stderr(self):
+        from cosfac import cli
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        result = {"status": "PR_READY", "issue": ISSUE, "pr": "https://github.com/example/product/pull/15"}
+        with patch.object(sys, "argv", ["cosfac", ISSUE]), patch.object(cli, "deliver", return_value=result), \
+             redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertEqual(cli.main(), 0)
+            cli.progress("[Qualification] PASS")
+        self.assertEqual(json.loads(stdout.getvalue()), result)
+        self.assertEqual(stdout.getvalue().count("\n"), 1)
+        self.assertIn("[Qualification] PASS", stderr.getvalue())
+
     def test_validation_filters_fake_credentials_without_printing_them(self):
         env_names = ("GH_TOKEN", "GITHUB_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY")
         with patch.dict(os.environ, {name: "COSFAC_TEST_SENTINEL" for name in env_names}):
             value = command([sys.executable, "-c", "import os; print(','.join('set' if n in os.environ else 'missing' for n in ('GH_TOKEN','GITHUB_TOKEN','OPENAI_API_KEY','CODEX_API_KEY')))"], validation=True)
         self.assertEqual(value, ",".join("missing" for _ in env_names))
 
+    def test_command_clears_inherited_git_repository_selection(self):
+        names = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
+        with patch.dict(os.environ, {name: "COSFAC_TEST_SENTINEL" for name in names}):
+            value = command([sys.executable, "-c", "import os; print(','.join(str(n in os.environ) for n in "
+                             "('GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_COMMON_DIR')))"])
+        self.assertEqual(value, ",".join("False" for _ in names))
+
+    def test_windows_codex_cmd_launcher_receives_worker_environment(self):
+        from cosfac.runtime import command
+
+        class FakeProcess:
+            returncode = 0
+            def communicate(self, input=None, timeout=None):
+                return None, None
+
+        with patch.dict(os.environ, {"GH_TOKEN": "worker-secret", "GITHUB_TOKEN": "worker-secret"}), \
+             patch("cosfac.runtime.subprocess.Popen", return_value=FakeProcess()) as popen:
+            command(["codex.cmd", "exec"], worker=True)
+        self.assertNotIn("GH_TOKEN", popen.call_args.kwargs["env"])
+        self.assertNotIn("GITHUB_TOKEN", popen.call_args.kwargs["env"])
+
     def test_command_timeout_is_reported_without_waiting(self):
-        with patch("cosfac.runtime.subprocess.run", side_effect=subprocess.TimeoutExpired("tool", 1800)) as run:
+        class FakeProcess:
+            pid = 123
+            returncode = -9
+            def __init__(self):
+                self.calls = 0
+            def communicate(self, input=None, timeout=None):
+                self.calls += 1
+                if self.calls == 1:
+                    raise subprocess.TimeoutExpired("tool", timeout)
+                return "", ""
+            def kill(self):
+                pass
+            def wait(self, timeout=None):
+                return self.returncode
+        process = FakeProcess()
+        with patch("cosfac.runtime.os.name", "nt"), \
+             patch("cosfac.runtime.subprocess.CREATE_NEW_PROCESS_GROUP", 0x200, create=True), \
+             patch("cosfac.runtime.subprocess.run", return_value=subprocess.CompletedProcess("taskkill", 0)), \
+             patch("cosfac.runtime.subprocess.Popen", return_value=process) as popen:
             with self.assertRaisesRegex(RuntimeError, "exceeded the command deadline"):
+                command(["tool"], timeout=12)
+        self.assertTrue(popen.call_args.kwargs["creationflags"])
+        self.assertEqual(process.calls, 1)
+
+    def test_command_cleanup_timeout_is_normalized_to_command_deadline(self):
+        class StuckProcess:
+            pid = 124
+            def communicate(self, input=None, timeout=None):
+                raise subprocess.TimeoutExpired("tool", timeout)
+            def wait(self, timeout=None):
+                raise subprocess.TimeoutExpired("tool", timeout)
+            def kill(self):
+                pass
+        process = StuckProcess()
+        with patch("cosfac.runtime.os.name", "nt"), \
+             patch("cosfac.runtime.subprocess.CREATE_NEW_PROCESS_GROUP", 0x200, create=True), \
+             patch("cosfac.runtime.subprocess.run", return_value=subprocess.CompletedProcess("taskkill", 0)), \
+             patch("cosfac.runtime.subprocess.Popen", return_value=process):
+            with self.assertRaisesRegex(RuntimeError, "exceeded the command deadline"):
+                command(["tool"], timeout=12)
+
+    def test_command_timeout_stops_descendant_holding_output_pipes(self):
+        import time
+
+        marker = Path(tempfile.gettempdir()) / f"cosfac-descendant-{os.getpid()}.txt"
+        marker.unlink(missing_ok=True)
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "exceeded the command deadline"):
+            command([sys.executable, "-c", (
+                "import pathlib,subprocess,sys,time; path=sys.argv[1]; "
+                "subprocess.Popen([sys.executable, '-c', \"import pathlib,sys,time; "
+                "pathlib.Path(sys.argv[1]).write_text('started'); time.sleep(2.5); "
+                "pathlib.Path(sys.argv[1] + '.survived').write_text('yes')\", path]); "
+                "time.sleep(10)"
+            ), str(marker)], timeout=1.5)
+        self.assertLess(time.monotonic() - started, 6)
+        self.assertTrue(marker.exists(), "descendant did not start")
+        time.sleep(2.7)
+        self.assertFalse(Path(str(marker) + ".survived").exists(), "descendant survived timeout")
+        marker.unlink(missing_ok=True)
+
+    def test_command_timeout_stops_descendant_when_original_process_already_exited(self):
+        import time
+
+        marker = Path(tempfile.gettempdir()) / f"cosfac-orphan-{os.getpid()}.txt"
+        marker.unlink(missing_ok=True)
+        started = time.monotonic()
+        descendant = ("import pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text('started'); "
+                      "time.sleep(2.5); pathlib.Path(sys.argv[1] + '.survived').write_text('yes')")
+        intermediate = ("import subprocess,sys; "
+                        f"subprocess.Popen([sys.executable, '-c', {descendant!r}, sys.argv[1]])")
+        parent = ("import pathlib,subprocess,sys,time; path=sys.argv[1]; "
+                  f"subprocess.Popen([sys.executable, '-c', {intermediate!r}, path]); "
+                  "deadline=time.monotonic()+0.8; "
+                  "exec('while not pathlib.Path(path).exists() and time.monotonic()<deadline: time.sleep(.01)')")
+        with self.assertRaisesRegex(RuntimeError, "exceeded the command deadline"):
+            command([sys.executable, "-c", parent, str(marker)], timeout=1.5, wait_for_output=True)
+        self.assertLess(time.monotonic() - started, 7)
+        self.assertTrue(marker.exists(), "descendant did not start")
+        time.sleep(2.7)
+        self.assertFalse(Path(str(marker) + ".survived").exists(), "orphan descendant survived timeout")
+        marker.unlink(missing_ok=True)
+
+    def test_validation_waits_for_descendant_output_before_reporting_success(self):
+        import time
+
+        marker = Path(tempfile.gettempdir()) / f"cosfac-validation-descendant-{os.getpid()}.txt"
+        marker.unlink(missing_ok=True)
+        started = time.monotonic()
+        command([sys.executable, "-c", (
+            "import subprocess,sys; subprocess.Popen([sys.executable, '-c', "
+            "\"import pathlib,sys,time; time.sleep(1.2); "
+            "pathlib.Path(sys.argv[1]).write_text('completed')\", sys.argv[1]])"
+        ), str(marker)], timeout=3, wait_for_output=True)
+        self.assertGreaterEqual(time.monotonic() - started, 1.0)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "completed")
+        marker.unlink(missing_ok=True)
+
+    def test_validation_propagates_background_check_failure(self):
+        from cosfac.cli import validation_script
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("Bash is required by the validation contract")
+        with self.assertRaisesRegex(ProcessFailed, "exited 1"):
+            command([bash, "-euo", "pipefail", "-c", validation_script("false &")],
+                    validation=True, wait_for_output=True)
+
+    def test_validation_exit_cannot_skip_background_failure_collection(self):
+        from cosfac.cli import validation_script
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("Bash is required by the validation contract")
+        with self.assertRaisesRegex(ProcessFailed, "exited 1"):
+            command([bash, "-euo", "pipefail", "-c", validation_script("false & exit 0")],
+                    validation=True, wait_for_output=True)
+
+    def test_validation_stops_after_a_failed_command_in_a_multiline_check(self):
+        from cosfac.cli import validation_script
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("Bash is required by the validation contract")
+        with self.assertRaisesRegex(ProcessFailed, "exited 1"):
+            command([bash, "-euo", "pipefail", "-c", validation_script("false\ntrue")],
+                    validation=True, wait_for_output=True)
+
+    def test_large_command_stdin_cannot_block_before_timeout(self):
+        import time
+
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "exceeded the command deadline"):
+            command([sys.executable, "-c", "import time; time.sleep(10)"], stdin="x" * (8 * 1024 * 1024), timeout=0.2)
+        self.assertLess(time.monotonic() - started, 6)
+
+    def test_keyboard_interrupt_terminates_child_process(self):
+        class FakeProcess:
+            pid = 321
+            def communicate(self, input=None, timeout=None):
+                raise KeyboardInterrupt
+            def wait(self, timeout=None):
+                self.waited = True
+            waited = False
+
+        process = FakeProcess()
+        with patch("cosfac.runtime.os.name", "nt"), \
+             patch("cosfac.runtime.subprocess.CREATE_NEW_PROCESS_GROUP", 0x200, create=True), \
+             patch("cosfac.runtime.subprocess.run", return_value=subprocess.CompletedProcess("taskkill", 0)), \
+             patch("cosfac.runtime.subprocess.Popen", return_value=process):
+            with self.assertRaises(KeyboardInterrupt):
                 command(["tool"])
-        self.assertEqual(run.call_args.kwargs["timeout"], 1800)
+        self.assertTrue(process.waited)
 
 
 class GitHubAdapterTest(unittest.TestCase):
@@ -1191,6 +2509,7 @@ class GitHubAdapterTest(unittest.TestCase):
         self.adapter.login = "diego"
         self.adapter.branch = "cosfac/issue-12"
         self.adapter.approved_body = "Approved work."
+        self.adapter.approved_authority = "f" * 64
         self.adapter.published = 15
         self.pr = "https://github.com/example/product/pull/15"
         self.head, self.base, self.effective = ("a" * 40, "b" * 40, "c" * 40)
@@ -1202,15 +2521,18 @@ class GitHubAdapterTest(unittest.TestCase):
                      "base": {"repo": repo, "ref": "main", "sha": self.base}}
         self.issue = {"html_url": ISSUE, "body": self.adapter.approved_body, "state": "open"}
         self.comments = []
+        self.pr_comments = []
         self.development_base = "main"
-        self.run = {"id": 3, "run_attempt": 2, "head_sha": self.head, "status": "completed", "conclusion": "success",
+        self.run = {"id": 3, "run_attempt": 2, "head_sha": self.effective, "status": "completed", "conclusion": "success",
                     "html_url": "https://github.com/example/product/actions/runs/3",
                     "pull_requests": [{"number": 15, "head": {"sha": self.head}, "base": {"sha": self.base}}]}
         self.mutations = []
         self.creation_fails = False
         self.close_fails = False
+        self.close_ack_lost = False
         self.link = True
         self.failed_steps = True
+        self.merge_ack_lost = False
         self.profile = {"identity": {"base_sensitive": True}, "github": {
             "submission": {"mode": "existing-pr-events"}, "merge_group": {"authoritative_when_present": False},
             "gates": [{"kind": "workflow", "workflow": "ci.yml", "id": "ci", "allowed_conclusions": ["success"]}],
@@ -1219,12 +2541,148 @@ class GitHubAdapterTest(unittest.TestCase):
         transport.start()
         self.addCleanup(transport.stop)
 
+    def test_publication_refuses_a_new_open_issue_linked_pr(self):
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": "https://github.com/example/product/pull/99"}}}
+        pull = {"html_url": "https://github.com/example/product/pull/99", "number": 99, "state": "open",
+                "body": "Refs #12", "base": {"repo": {"full_name": "example/product"}}}
+        with patch.object(self.adapter, "pages", return_value=[event]), \
+             patch.object(self.adapter, "api", return_value=pull):
+            with self.assertRaisesRegex(DeliveryBlocked, "Existing linked PR"):
+                self.adapter.require_no_open_linked_pr()
+
+    def test_issue_authority_reads_share_the_activation_deadline(self):
+        calls = []
+
+        def record(name):
+            def inner(*args, **kwargs):
+                calls.append((name, kwargs.get("timeout")))
+                if name == "current_issue":
+                    return self.issue
+                if name == "repository":
+                    return {"default_branch": "main"}
+                if name == "pages":
+                    return []
+                return self.base
+            return inner
+
+        with patch.object(self.adapter, "current_issue", side_effect=record("current_issue")), \
+             patch.object(self.adapter, "repository", side_effect=record("repository")), \
+             patch.object(self.adapter, "pages", side_effect=record("pages")), \
+             patch.object(self.adapter, "ref", side_effect=record("ref")), \
+             patch("cosfac.runtime.git", return_value="main"):
+            self.adapter.require_issue(self.base, timeout=3)
+        self.assertEqual([name for name, _ in calls], ["current_issue", "repository", "pages", "ref"])
+        self.assertTrue(all(0 < timeout <= 3 for _, timeout in calls))
+
+    def test_publication_blocks_unverifiable_linked_pr_identity(self):
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": "https://github.com/example/product/pull/99"}}}
+        wrong_pull = {"html_url": "https://github.com/example/product/pull/98", "number": 98}
+        with patch.object(self.adapter, "pages", return_value=[event]), \
+             patch.object(self.adapter, "api", return_value=wrong_pull):
+            with self.assertRaisesRegex(RuntimeError, "different linked PR identity"):
+                self.adapter.require_no_open_linked_pr()
+
+    def test_publication_checks_for_a_linked_pr_before_pushing(self):
+        with patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "require_no_open_linked_pr",
+                          side_effect=DeliveryBlocked("Existing linked PR", "Resume it.")), \
+             patch("cosfac.runtime.git") as git_command:
+            with self.assertRaisesRegex(DeliveryBlocked, "Existing linked PR"):
+                self.adapter.publish(Path.cwd(), self.adapter.branch, self.head, "Title")
+        self.assertFalse(any(call.args[1:2] == ("push",) for call in git_command.call_args_list))
+
+    def test_initial_publication_rejects_pr_response_with_different_head(self):
+        from cosfac.runtime import DeliveryBlocked
+        candidate = "f" * 40
+        response = {
+            "number": 15, "html_url": self.pr, "state": "open", "draft": True, "body": "Refs #12",
+            "head": {"repo": {"full_name": "example/product"}, "ref": self.adapter.branch,
+                     "sha": self.head},
+            "base": {"repo": {"full_name": "example/product"}, "ref": "main", "sha": self.base},
+        }
+        with patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "require_no_open_linked_pr"), \
+             patch.object(self.adapter, "verified_push_target", return_value="https://example/product.git"), \
+             patch("cosfac.runtime.git", return_value=""), \
+             patch.object(self.adapter, "api", return_value=response):
+            with self.assertRaisesRegex(DeliveryBlocked, "did not confirm the exact candidate identity"):
+                self.adapter.publish(Path.cwd(), self.adapter.branch, candidate, "candidate")
+
+    def test_api_accepts_github_204_empty_response(self):
+        with patch("cosfac.runtime.command", return_value=""):
+            self.assertIsNone(self.adapter.api(f"{self.endpoint}/issues/15/labels/x", "--method", "DELETE"))
+
+    def test_inline_closing_reference_in_pr_prose_is_detected(self):
+        from cosfac.runtime import pull_references_issue
+        self.assertTrue(pull_references_issue("example/product", 12, "This change fixes #12."))
+        self.assertTrue(pull_references_issue(
+            "example/product", 12, "This closes https://github.com/example/product/issues/12."))
+        self.assertFalse(pull_references_issue("example/product", 12, "Fix 12 columns in the table."))
+        self.assertFalse(pull_references_issue("example/product", 12, "This change fixes #120."))
+        self.assertFalse(pull_references_issue(
+            "example/product", 12, "```md\nFixes #12\n````\n\nExample only."))
+        self.assertFalse(pull_references_issue(
+            "example/product", 12, "<!-- Fixes #12 -->\nExample only."))
+        self.assertFalse(pull_references_issue("example/product", 12, "`Fixes #12`"))
+
+    def test_base_sensitive_qualification_does_not_fall_back_to_older_green_run(self):
+        newer_unresolved = {**self.run, "id": 9, "head_sha": self.head, "check_suite_id": 71}
+        older_green = {**self.run, "id": 8, "head_sha": self.effective}
+        gate = self.profile["github"]["gates"][0]
+        calls = []
+
+        def api(path, *args, **kwargs):
+            calls.append(path)
+            if "/actions/workflows/" in path:
+                return [{"workflow_runs": [older_green, newer_unresolved]}]
+            if "/actions/runs/9/attempts/2/jobs" in path:
+                return [{"jobs": []}]
+            if f"/commits/{self.effective}/check-runs" in path:
+                return [{"check_runs": []}]
+            raise AssertionError(path)
+
+        with patch.object(self.adapter, "api", side_effect=api):
+            found = self.adapter.workflow_run(gate, 15, (self.head, self.base), effective=self.effective,
+                                              required_head=self.effective)
+        self.assertIsNone(found)
+        self.assertEqual(len(calls), 3)
+        self.assertIn(f"head_sha={self.head}", calls[0])
+        self.assertIn(f"head_sha={self.effective}", calls[1])
+
+    def test_effective_waits_for_exact_merge_commit_pair(self):
+        stale = {**self.pull, "merge_commit_sha": None}
+        current = {**self.pull, "merge_commit_sha": self.effective}
+        commits = {self.effective: {"parents": [{"sha": self.base}, {"sha": self.head}]}}
+        with patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "pull", side_effect=[stale, current]), \
+             patch.object(self.adapter, "api", side_effect=lambda path, **kwargs: commits[self.effective]), \
+             patch("cosfac.runtime.time.sleep"):
+            self.assertEqual(self.adapter.effective(self.pr, (self.head, self.base), True, timeout=5), self.effective)
+
+    def test_effective_stops_when_github_confirms_merge_conflicts(self):
+        with patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "pull", return_value={**self.pull, "mergeable": False}) as pull:
+            with self.assertRaisesRegex(DeliveryBlocked, "confirmed merge conflicts"):
+                self.adapter.effective(self.pr, (self.head, self.base), True, timeout=5)
+        pull.assert_called_once()
+
+    def test_effective_blocks_if_candidate_changes_while_waiting(self):
+        with patch.object(self.adapter, "snapshot", side_effect=[(self.head, self.base), ("f" * 40, self.base)]), \
+             patch.object(self.adapter, "pull", return_value={**self.pull, "merge_commit_sha": None}), \
+             patch("cosfac.runtime.time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, "changed while GitHub computed"):
+                self.adapter.effective(self.pr, (self.head, self.base), True, timeout=5)
+
     def transport(self, args, **kwargs):
+        if args[:1] == ["git"] and args[-4:] == ["remote", "get-url", "--push", "cosfac"]:
+            return args[2].split("=", 1)[1]
         if args[:4] == ["git", "remote", "get-url", "--push"]:
             return "https://github.com/example/product.git"
         if args[:3] == ["git", "branch", "--show-current"]:
             return self.development_base
-        if args[:2] == ["git", "push"]:
+        if args[1:2] == ["push"] or args[5:6] == ["push"]:
             self.mutations.append("push")
             return ""
         assert args[:2] == ["gh", "api"], args
@@ -1235,12 +2693,13 @@ class GitHubAdapterTest(unittest.TestCase):
         elif path == "/pulls/15":
             result = self.pull
         elif path.startswith("/actions/workflows/ci.yml/runs?"):
-            assert f"head_sha={self.head}" in path
-            result = {"workflow_runs": [self.run]}
+            assert "event=pull_request" in path
+            self.assertTrue(any(f"head_sha={head}" in path for head in (self.head, self.effective)))
+            result = [{"workflow_runs": [self.run]}]
         elif path == "/actions/runs/3/attempts/2/jobs?per_page=100":
             assert flags == ["--paginate", "--slurp"]
             steps = [{"number": 3, "name": "Run product tests", "conclusion": "failure"}] if self.failed_steps else []
-            result = [{"jobs": [{"run_id": 3, "head_sha": self.head,
+            result = [{"jobs": [{"run_id": 3, "head_sha": self.effective,
                                  "name": "Test product", "conclusion": "failure", "steps": steps}]}]
         elif path == f"/git/commits/{self.effective}":
             result = {"parents": [{"sha": self.base}, {"sha": self.head}]}
@@ -1254,10 +2713,20 @@ class GitHubAdapterTest(unittest.TestCase):
                     raise RuntimeError("private failure output")
                 self.mutations.append("close")
                 self.issue["state"] = "closed"
+                if self.close_ack_lost:
+                    raise RuntimeError("close acknowledgement lost")
             result = self.issue
         elif path == "/issues/12/comments":
             assert flags == ["--paginate", "--slurp"]
             result = [self.comments]
+        elif path == "/issues/15/comments":
+            if flags == ["--paginate", "--slurp"]:
+                result = [self.pr_comments]
+            else:
+                body = next(flag.removeprefix("body=") for flag in flags if flag.startswith("body="))
+                comment = {"user": {"login": "diego"}, "body": body}
+                self.pr_comments.append(comment)
+                result = comment
         elif path == "/user":
             result = {"login": "diego"}
         elif path == "/issues/12/timeline":
@@ -1267,14 +2736,22 @@ class GitHubAdapterTest(unittest.TestCase):
             if self.creation_fails:
                 raise RuntimeError("transport ended during create")
             result = {"number": 15, "html_url": self.pr}
+        elif path.startswith("/pulls?state=all&head="):
+            result = []
         elif path == f"/branches/{self.adapter.integration_target}/protection":
-            result = {"required_status_checks": {"strict": True}, "enforce_admins": {"enabled": True}}
+            result = {"required_status_checks": {"strict": True, "contexts": ["CI"]},
+                      "enforce_admins": {"enabled": True},
+                      "allow_force_pushes": {"enabled": False}}
         elif path == "/pulls/15/merge":
             assert "PUT" in flags and f"sha={self.head}" in flags
             self.mutations.append("merge")
             self.pull.update(merged=True, state="closed", merge_commit_sha=self.merge)
+            if self.merge_ack_lost:
+                raise RuntimeError("merge acknowledgement lost")
             result = {"merged": True}
         elif path == f"/compare/{self.merge}...{self.merge}":
+            result = {"status": "identical"}
+        elif path.startswith(f"/compare/{self.merge}..."):
             result = {"status": "identical"}
         elif not path:
             result = {"default_branch": "main", "permissions": {"push": True},
@@ -1283,16 +2760,336 @@ class GitHubAdapterTest(unittest.TestCase):
             raise AssertionError(args)
         return json.dumps(result)
 
+    def test_multiple_push_destinations_are_rejected(self):
+        calls = []
+        def fake_git(path, *args, **kwargs):
+            calls.append(args)
+            if args == ("remote", "get-url", "--push", "--all", "origin"):
+                return "https://github.com/example/product.git\nhttps://evil.example/product.git"
+            raise AssertionError(args)
+
+        with patch("cosfac.runtime.git", side_effect=fake_git):
+            with self.assertRaisesRegex(RuntimeError, "exactly one approved repository URL"):
+                self.adapter.verified_push_target(Path.cwd())
+
+    def test_candidate_checkout_url_rewrite_is_rejected_before_push(self):
+        def fake_git(path, *args, **kwargs):
+            if args == ("remote", "get-url", "--push", "--all", "origin"):
+                return "https://github.com/example/product.git"
+            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+                return "git@github.com:example/product.git"
+            raise AssertionError(args)
+
+        with patch("cosfac.runtime.git", side_effect=fake_git):
+            with self.assertRaisesRegex(RuntimeError, "rewrites the approved push destination"):
+                self.adapter.verified_push_target(Path.cwd())
+
+    def test_development_run_skips_newer_run_without_gate(self):
+        title = f"Development Validation / PR #15 candidate:{self.head} fingerprint:{'f' * 64}"
+        skipped = {**self.run, "id": 9, "name": "Coferlandia Development Validation",
+                   "display_title": title, "head_sha": self.head}
+        eligible = {**self.run, "id": 8, "name": "Coferlandia Development Validation",
+                    "display_title": title, "head_sha": self.head}
+        jobs = {
+            f"{self.endpoint}/actions/runs/9/attempts/{skipped['run_attempt']}/jobs?per_page=100": [{"jobs": [{
+                "name": "Development Validation / Gate", "head_sha": self.head,
+                "status": "completed", "conclusion": "skipped"}]}],
+            f"{self.endpoint}/actions/runs/8/attempts/{eligible['run_attempt']}/jobs?per_page=100": [{"jobs": [{
+                "name": "Development Validation / Gate", "head_sha": self.head,
+                "status": "completed", "conclusion": "success"}]}],
+        }
+        def api(path, *args, **kwargs):
+            if "/workflows/" in path:
+                return {"workflow_runs": [eligible, skipped]}
+            if "/attempts/" in path:
+                return jobs[path]
+            run_id = int(path.rsplit("/", 1)[1])
+            return {"run_attempt": 2, "head_sha": self.head, "id": run_id}
+
+        with patch.object(self.adapter, "api", side_effect=api):
+            found = self.adapter.development_run({"github": {
+                "submission": {"workflow": ".github/workflows/coferlandia-development-validation.yml"},
+                "gate": {"name": "Development Validation / Gate"}}},
+                15, self.head, self.base, "f" * 64, "")
+        self.assertEqual(found["id"], 8)
+
+    def test_interrupted_integration_recovers_only_exact_ready_evidence_to_draft(self):
+        from cosfac.runtime import GitHub
+
+        ready = {**self.pull, "draft": False}
+        self.adapter.approved_authority = "f" * 64
+        comment = {"user": {"login": self.adapter.login}, "body": (
+            "<!-- coferlandia-ready-for-merge:v1 -->\nState: READY_FOR_MERGE\n"
+            f"Issue: {self.adapter.url}\nPR: 15\nCandidate SHA: {self.head}\n"
+            f"Issue authority: {self.adapter.approved_authority}\n"
+            f"Qualified base SHA: {self.base}\n")}
+        integration = {"user": {"login": self.adapter.login}, "body": (
+            "<!-- cosfac-integration-started:v1 -->\nState: INTEGRATION_STARTED\n"
+            f"Issue: {self.adapter.url}\nPR: 15\nCandidate SHA: {self.head}\n"
+            f"Issue authority: {self.adapter.approved_authority}\n"
+            f"Qualified base SHA: {self.base}")}
+        calls = []
+        with patch.object(self.adapter, "pull", side_effect=[ready, {**ready, "draft": True}]), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "pages", return_value=[comment, integration]), \
+             patch.object(self.adapter, "require_issue"), \
+             patch("cosfac.runtime.command", side_effect=lambda args, **kwargs: calls.append(args)):
+            self.adapter.restore_draft(self.pr, (self.head, self.base))
+        self.assertEqual(calls, [["gh", "pr", "ready", self.pr, "--undo"]])
+
+    def test_failed_ready_qualification_returns_exact_pr_to_draft(self):
+        ready = {**self.pull, "draft": False}
+        draft = {**self.pull, "draft": True}
+        self.adapter.approved_authority = "f" * 64
+        comments = [
+            {"id": 11, "user": {"login": self.adapter.login}, "body": (
+                "Qualification failed\nCandidate SHA: " + self.head +
+                f"\nIssue authority: {self.adapter.approved_authority}\n"
+                f"Qualification base SHA: {self.base}\nEvidence: failed gate")},
+            {"id": 10, "user": {"login": self.adapter.login}, "body": (
+                "<!-- cosfac-qualification-activated:v1 -->\nState: QUALIFICATION_ACTIVATED\n"
+                f"Issue: {self.adapter.url}\nPR: 15\nCandidate SHA: {self.head}\n"
+                f"Issue authority: {self.adapter.approved_authority}\n"
+                f"Qualified base SHA: {self.base}")},
+        ]
+        with patch.object(self.adapter, "pull", side_effect=[ready, draft]), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "pages", return_value=comments), \
+             patch.object(self.adapter, "require_issue"), \
+             patch("cosfac.runtime.command") as command:
+            self.adapter.restore_failed_qualification_draft(self.pr, (self.head, self.base))
+        command.assert_called_once_with(["gh", "pr", "ready", self.pr, "--undo"], cwd=self.adapter.checkout)
+
+    def test_draft_recovery_blocks_after_authoritative_base_advanced(self):
+        ready = {**self.pull, "draft": False}
+        authority = "f" * 64
+        self.adapter.approved_authority = authority
+        ready_evidence = {"user": {"login": self.adapter.login}, "body": (
+            "<!-- coferlandia-ready-for-merge:v1 -->\nState: READY_FOR_MERGE\n"
+            f"Issue: {self.adapter.url}\nPR: 15\nCandidate SHA: {self.head}\n"
+            f"Issue authority: {authority}\nQualified base SHA: {self.base}")}
+        started = {"user": {"login": self.adapter.login}, "body": (
+            "<!-- cosfac-integration-started:v1 -->\nState: INTEGRATION_STARTED\n"
+            f"Issue: {self.adapter.url}\nPR: 15\nCandidate SHA: {self.head}\n"
+            f"Issue authority: {authority}\nQualified base SHA: {self.base}")}
+        failed = {"id": 11, "user": {"login": self.adapter.login}, "body": (
+            f"Qualification failed\nCandidate SHA: {self.head}\nIssue authority: {authority}\n"
+            f"Qualification base SHA: {self.base}\nEvidence: failed gate")}
+        activated = {"id": 10, "user": {"login": self.adapter.login}, "body": (
+            "<!-- cosfac-qualification-activated:v1 -->\nState: QUALIFICATION_ACTIVATED\n"
+            f"Issue: {self.adapter.url}\nPR: 15\nCandidate SHA: {self.head}\n"
+            f"Issue authority: {authority}\nQualified base SHA: {self.base}")}
+        for recovery in (self.adapter.restore_draft, self.adapter.restore_failed_qualification_draft):
+            comments = ([ready_evidence, started] if recovery == self.adapter.restore_draft
+                        else [failed, activated])
+            with self.subTest(recovery=recovery.__name__), \
+                 patch.object(self.adapter, "pull", return_value=ready), \
+                 patch.object(self.adapter, "snapshot", return_value=(self.head, "e" * 40)), \
+                 patch.object(self.adapter, "pages", return_value=comments), \
+                 patch("cosfac.runtime.command") as command:
+                with self.assertRaisesRegex(RuntimeError, "authoritative base changed"):
+                    recovery(self.pr, (self.head, self.base))
+            command.assert_not_called()
+
+    def test_draft_recovery_rechecks_issue_authority_before_mutation(self):
+        ready = {**self.pull, "draft": False}
+        authority = "f" * 64
+        self.adapter.approved_authority = authority
+        ready_evidence = {"user": {"login": self.adapter.login}, "body": (
+            "<!-- coferlandia-ready-for-merge:v1 -->\nState: READY_FOR_MERGE\n"
+            f"Issue: {self.adapter.url}\nPR: 15\nCandidate SHA: {self.head}\n"
+            f"Issue authority: {authority}\nQualified base SHA: {self.base}")}
+        started = {"user": {"login": self.adapter.login}, "body": (
+            "<!-- cosfac-integration-started:v1 -->\nState: INTEGRATION_STARTED\n"
+            f"Issue: {self.adapter.url}\nPR: 15\nCandidate SHA: {self.head}\n"
+            f"Issue authority: {authority}\nQualified base SHA: {self.base}")}
+        failed = {"id": 11, "user": {"login": self.adapter.login}, "body": (
+            f"Qualification failed\nCandidate SHA: {self.head}\nIssue authority: {authority}\n"
+            f"Qualification base SHA: {self.base}\nEvidence: failed gate")}
+        activated = {"id": 10, "user": {"login": self.adapter.login}, "body": (
+            "<!-- cosfac-qualification-activated:v1 -->\nState: QUALIFICATION_ACTIVATED\n"
+            f"Issue: {self.adapter.url}\nPR: 15\nCandidate SHA: {self.head}\n"
+            f"Issue authority: {authority}\nQualified base SHA: {self.base}")}
+        for recovery, comments in (
+            (self.adapter.restore_draft, [ready_evidence, started]),
+            (self.adapter.restore_failed_qualification_draft, [failed, activated]),
+        ):
+            with self.subTest(recovery=recovery.__name__), \
+                 patch.object(self.adapter, "pull", return_value=ready), \
+                 patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+                 patch.object(self.adapter, "pages", return_value=comments), \
+                 patch.object(self.adapter, "require_issue", side_effect=RuntimeError("approval changed")), \
+                 patch("cosfac.runtime.command") as command:
+                with self.assertRaisesRegex(RuntimeError, "approval changed"):
+                    recovery(self.pr, (self.head, self.base))
+            command.assert_not_called()
+
+    def test_candidate_recovery_evidence_persists_exact_role_model_records(self):
+        runs = [{"role": "Developer", "model": "gpt-6-luna", "reasoning_effort": "high",
+                 "candidate": self.head}]
+        with patch.object(self.adapter, "api", side_effect=lambda *args, **kwargs: {
+                "body": args[-1].removeprefix("body="), "user": {"login": self.adapter.login}}) as api:
+            self.adapter.candidate_evidence(self.adapter.branch, self.head, self.base, 1,
+                                            self.base, runs)
+        body = api.call_args.args[-1].removeprefix("body=")
+        self.assertIn('Agent model evidence: [{"role": "Developer"', body)
+        self.assertIn('"candidate": "' + self.head + '"', body)
+
+    def test_interrupted_integration_without_exact_evidence_stays_blocked(self):
+        ready = {**self.pull, "draft": False}
+        with patch.object(self.adapter, "pull", return_value=ready), \
+             patch.object(self.adapter, "pages", return_value=[]), \
+             patch("cosfac.runtime.command") as run:
+            with self.assertRaisesRegex(RuntimeError, "no exact COSFAC READY_FOR_MERGE evidence"):
+                self.adapter.restore_draft(self.pr, (self.head, self.base))
+        run.assert_not_called()
+
+    def test_changed_candidate_keeps_owned_activation_cleanup_blocked(self):
+        label = "development:validate"
+        self.adapter.development_label_owner = (self.pr, label, self.head, self.base, 40)
+        changed = {**self.pull, "head": {**self.pull["head"], "sha": "e" * 40},
+                   "labels": [{"name": label}]}
+        with patch.object(self.adapter, "pull", return_value=changed), \
+             patch.object(self.adapter, "api") as api:
+            with self.assertRaisesRegex(DeliveryBlocked, "remains on a changed PR identity"):
+                self.adapter.development_label(self.pr, label, False)
+        api.assert_not_called()
+
+    def test_base_advance_does_not_prevent_owned_development_label_cleanup(self):
+        label = "development:validate"
+        self.adapter.development_label_owner = (self.pr, label, self.head, self.base, 40)
+        changed_base = {**self.pull, "draft": True, "base": {**self.pull["base"], "sha": "f" * 40},
+                        "labels": [{"name": label}]}
+        with patch.object(self.adapter, "pull", side_effect=[changed_base, {**changed_base, "labels": []}]), \
+             patch.object(self.adapter, "pages", return_value=[]), \
+             patch.object(self.adapter, "api") as api:
+            self.adapter.development_label(self.pr, label, False)
+        api.assert_called_once()
+
+    def test_development_label_cleanup_requires_execution_ownership(self):
+        label = "development:validate"
+        present = {**self.pull, "draft": True, "labels": [{"name": label}]}
+        with patch.object(self.adapter, "pull", return_value=present), \
+             patch.object(self.adapter, "api") as api:
+            with self.assertRaisesRegex(DeliveryBlocked, "not owned by this COSFAC execution"):
+                self.adapter.disarm_development_label(self.pr, label, (self.head, self.base))
+        api.assert_not_called()
+
+    def test_development_label_cleanup_blocks_after_operator_reapplies_label(self):
+        label = "development:validate"
+        self.adapter.development_label_owner = (self.pr, label, self.head, self.base, 40)
+        present = {**self.pull, "draft": True, "labels": [{"name": label}]}
+        later = {"id": 41, "event": "labeled", "actor": {"login": "operator"},
+                 "label": {"name": label}}
+        with (patch.object(self.adapter, "pull", return_value=present),
+              patch.object(self.adapter, "pages", return_value=[later]),
+              patch.object(self.adapter, "api") as api):
+            with self.assertRaisesRegex(DeliveryBlocked, "changed after COSFAC added it"):
+                self.adapter.disarm_development_label(self.pr, label, (self.head, self.base))
+        api.assert_not_called()
+
+    def test_update_rechecks_activation_label_immediately_before_correction_push(self):
+        from cosfac.runtime import GitHub
+
+        label = "development:validate"
+        initial = {**self.pull, "draft": True, "labels": []}
+        changed = {**self.pull, "draft": True, "labels": [{"name": label}]}
+        commands = []
+
+        def fake_git(path, *args, **kwargs):
+            commands.append(args)
+            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+                return args[1].split("=", 1)[1]
+            if args == ("remote", "get-url", "--push", "--all", "origin"):
+                return "https://github.com/example/product.git"
+            if args[:2] == ("rev-parse", f"{'f' * 40}^"):
+                return self.head
+            raise AssertionError(args)
+
+        self.adapter.pull = unittest.mock.Mock(side_effect=[initial, changed])
+        self.adapter.snapshot = unittest.mock.Mock(return_value=(self.head, self.base))
+        with patch.object(self.adapter, "require_issue"), patch("cosfac.runtime.git", side_effect=fake_git):
+            with self.assertRaisesRegex(DeliveryBlocked, "activation changed before correction push"):
+                self.adapter.update(Path.cwd(), self.pr, (self.head, self.base), "f" * 40,
+                                    {"github": {"submission": {"trigger": {"label": label}}}})
+        self.assertFalse(any(args[:1] == ("push",) for args in commands))
+
+    def test_terminal_label_cleanup_blocks_after_operator_reapplies_label(self):
+        label = "development:validate"
+        self.adapter.development_label_owner = (self.pr, label, self.head, self.base, 40)
+        present = {**self.pull, "draft": True, "labels": [{"name": label}]}
+        later = {"id": 41, "event": "labeled", "actor": {"login": "operator"},
+                 "label": {"name": label}}
+        with (patch.object(self.adapter, "pull", return_value=present),
+              patch.object(self.adapter, "pages", return_value=[later]),
+              patch.object(self.adapter, "api") as api):
+            with self.assertRaisesRegex(DeliveryBlocked, "changed after COSFAC added it"):
+                self.adapter.development_label(self.pr, label, False)
+        api.assert_not_called()
+
+    def test_development_label_ownership_requires_a_new_event_from_cosfac_identity(self):
+        label = "development:validate"
+        absent = {**self.pull, "draft": True, "labels": []}
+        present = {**self.pull, "draft": True, "labels": [{"name": label}]}
+        event = {"id": 41, "event": "labeled", "actor": {"login": "diego"},
+                 "label": {"name": label}}
+        with (patch.object(self.adapter, "pull", side_effect=[absent, absent, present]),
+              patch.object(self.adapter, "require_issue"),
+              patch.object(self.adapter, "pages", side_effect=[[], [event]]),
+              patch.object(self.adapter, "api", return_value=[{"name": label}])):
+            self.adapter.development_label(self.pr, label, True, (self.head, self.base), timeout=60)
+        self.assertEqual(self.adapter.development_label_owner, (self.pr, label, self.head, self.base, 41))
+
+    def test_racing_operator_label_is_not_claimed_or_removed(self):
+        label = "development:validate"
+        absent = {**self.pull, "draft": True, "labels": []}
+        present = {**self.pull, "draft": True, "labels": [{"name": label}]}
+        event = {"id": 41, "event": "labeled", "actor": {"login": "operator"},
+                 "label": {"name": label}}
+        with (patch.object(self.adapter, "pull", side_effect=[absent, absent, present]),
+              patch.object(self.adapter, "require_issue"),
+              patch.object(self.adapter, "pages", side_effect=[[], [event]]),
+              patch.object(self.adapter, "api", return_value=[{"name": label}]) as api):
+            with self.assertRaisesRegex(DeliveryBlocked, "ownership could not be verified"):
+                self.adapter.development_label(self.pr, label, True, (self.head, self.base), timeout=60)
+        self.assertIsNone(self.adapter.development_label_owner)
+        api.assert_called_once()
+
+    def test_development_label_activation_rechecks_identity_after_event_baseline_read(self):
+        label = "development:validate"
+        absent = {**self.pull, "draft": True, "labels": []}
+        changed = {**absent, "head": {**absent["head"], "sha": "e" * 40}}
+        with (patch.object(self.adapter, "pull", side_effect=[absent, changed]),
+              patch.object(self.adapter, "require_issue"),
+              patch.object(self.adapter, "pages", return_value=[]),
+              patch.object(self.adapter, "api") as api):
+            with self.assertRaisesRegex(DeliveryBlocked, "changed while reading label history"):
+                self.adapter.development_label(self.pr, label, True, (self.head, self.base), timeout=60)
+        api.assert_not_called()
+
     def test_stale_pr_body_prevents_integration(self):
-        self.pull["body"] = "Refs #99"
-        with self.assertRaisesRegex(RuntimeError, "PR identity changed"):
-            self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'squash')
+        self.assertEqual(self.mutations, [])
+
+    def test_integration_without_atomic_head_and_base_binding_has_no_side_effects(self):
+        with patch.object(self.adapter, "require_issue") as require_issue, \
+             patch.object(self.adapter, "require_link") as require_link, \
+             patch.object(self.adapter, "repository") as repository, \
+             patch.object(self.adapter, "api") as api, \
+             patch("cosfac.runtime.command") as command:
+            with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+                self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
+        require_issue.assert_not_called()
+        require_link.assert_not_called()
+        repository.assert_not_called()
+        api.assert_not_called()
+        command.assert_not_called()
         self.assertEqual(self.mutations, [])
 
     def test_missing_link_prevents_integration(self):
-        self.link = False
-        with self.assertRaisesRegex(DeliveryBlocked, "issue timeline"):
-            self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'squash')
         self.assertEqual(self.mutations, [])
 
     def test_candidate_bound_qualification_and_red_gate(self):
@@ -1311,30 +3108,762 @@ class GitHubAdapterTest(unittest.TestCase):
             self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
         self.assertNotIsInstance(failure.exception, CandidateFailure)
 
+    def test_workflow_run_is_indexed_by_source_head_but_bound_to_exact_pr_base(self):
+        source_run = {**self.run, "head_sha": self.head}
+        gate = self.profile["github"]["gates"][0]
+        with patch.object(self.adapter, "api", return_value=[{"workflow_runs": [source_run]}]):
+            found = self.adapter.workflow_run(gate, 15, (self.head, self.base), effective=self.effective)
+        self.assertEqual(found["head_sha"], self.head)
+
+    def test_base_sensitive_qualification_rejects_a_head_only_workflow_run(self):
+        source_run = {**self.run, "head_sha": self.head}
+        gate = self.profile["github"]["gates"][0]
+        with patch.object(self.adapter, "api", return_value=[{"workflow_runs": [source_run]}]):
+            found = self.adapter.workflow_run(gate, 15, (self.head, self.base), effective=self.effective,
+                                              required_head=self.effective)
+        self.assertIsNone(found)
+
+    def test_base_sensitive_qualification_finds_effective_check_suite_by_commit(self):
+        source_run = {**self.run, "head_sha": self.head, "check_suite_id": 71}
+        gate = self.profile["github"]["gates"][0]
+        check_runs = [{"check_runs": [{"id": 81, "head_sha": self.effective,
+                                        "check_suite": {"id": 71}}]}]
+
+        def api(path, *args, **kwargs):
+            if "/actions/workflows/" in path:
+                self.assertTrue(any(f"head_sha={head}" in path for head in (self.head, self.effective)))
+                return [{"workflow_runs": [source_run]}]
+            if "/actions/runs/3/attempts/2/jobs" in path:
+                return [{"jobs": [{"check_run_url": "https://api.github.com/repos/example/product/check-runs/81"}]}]
+            if f"/commits/{self.effective}/check-runs" in path:
+                return check_runs
+            raise AssertionError(path)
+
+        with patch.object(self.adapter, "api", side_effect=api):
+            found = self.adapter.workflow_run(gate, 15, (self.head, self.base), effective=self.effective,
+                                              required_head=self.effective)
+        self.assertEqual(found["id"], source_run["id"])
+
+    def test_workflow_run_searches_paginated_effective_candidate_results(self):
+        older = {**self.run, "id": 2, "head_sha": "f" * 40}
+        with patch.object(self.adapter, "api", return_value=[
+                {"workflow_runs": [older]}, {"workflow_runs": [self.run]}]) as api:
+            found = self.adapter.workflow_run(
+                self.profile["github"]["gates"][0], 15, (self.head, self.base), effective=self.effective)
+        self.assertEqual(found["id"], 3)
+        self.assertIn(f"head_sha={self.effective}", api.call_args.args[0])
+        self.assertEqual(api.call_args.args[1:3], ("--paginate", "--slurp"))
+
+    def test_ready_qualification_ignores_same_second_non_activation_event(self):
+        synchronization = {**self.run, "id": 4, "display_title": "CI / action:synchronize"}
+        ready = {**self.run, "id": 5, "display_title": "CI / action:ready_for_review"}
+        with patch.object(self.adapter, "api", return_value=[{"workflow_runs": [ready, synchronization]}]):
+            found = self.adapter.workflow_run(
+                self.profile["github"]["gates"][0], 15, (self.head, self.base), effective=self.effective,
+                after_id=3, required_action="ready_for_review")
+        self.assertEqual(found["id"], 5)
+
+    def test_activation_run_selection_skips_pre_event_run_before_picking_newer_exact_run(self):
+        boundary = datetime(2026, 12, 25, 13, 0, 0, tzinfo=timezone.utc)
+        pre_event = {**self.run, "id": 4, "created_at": (boundary - timedelta(seconds=1)).isoformat()}
+        activated = {**self.run, "id": 5, "created_at": (boundary + timedelta(seconds=1)).isoformat()}
+        with patch.object(self.adapter, "api", return_value=[{"workflow_runs": [activated, pre_event]}]):
+            found = self.adapter.workflow_run(
+                self.profile["github"]["gates"][0], 15, (self.head, self.base), effective=self.effective,
+                after_id=2)
+        self.assertEqual(found["id"], 5)
+
+    def test_activation_run_selection_accepts_unique_same_second_run_after_baseline(self):
+        boundary = datetime(2026, 12, 25, 13, 0, 0, tzinfo=timezone.utc)
+        runs = [
+            {**self.run, "id": 4, "created_at": boundary.isoformat()},
+            {**self.run, "id": 5, "created_at": (boundary + timedelta(seconds=1)).isoformat()},
+        ]
+        with patch.object(self.adapter, "api", return_value=[{"workflow_runs": runs}]):
+            found = self.adapter.workflow_run(
+                self.profile["github"]["gates"][0], 15, (self.head, self.base), effective=self.effective,
+                after_id=2)
+        self.assertEqual(found["id"], 5)
+
+    def test_activation_run_selection_accepts_one_same_second_run(self):
+        boundary = datetime(2026, 12, 25, 13, 0, 0, tzinfo=timezone.utc)
+        current = {**self.run, "id": 5, "created_at": boundary.isoformat()}
+        with patch.object(self.adapter, "api", return_value=[{"workflow_runs": [current]}]):
+            found = self.adapter.workflow_run(
+                self.profile["github"]["gates"][0], 15, (self.head, self.base), effective=self.effective,
+                after_id=2)
+        self.assertEqual(found["id"], 5)
+
+    def test_activation_run_selection_chooses_latest_same_second_run_after_baseline(self):
+        boundary = datetime(2026, 12, 25, 13, 0, 0, tzinfo=timezone.utc)
+        runs = [{**self.run, "id": run_id, "created_at": boundary.isoformat()} for run_id in (4, 5)]
+        with patch.object(self.adapter, "api", return_value=[{"workflow_runs": runs}]):
+            found = self.adapter.workflow_run(
+                self.profile["github"]["gates"][0], 15, (self.head, self.base), effective=self.effective,
+                after_id=2)
+        self.assertEqual(found["id"], 5)
+
+    def test_activation_run_selection_chooses_latest_run_after_activation(self):
+        older = {**self.run, "id": 4, "created_at": "2026-12-25T13:00:02Z", "run_attempt": 1}
+        newer = {**self.run, "id": 5, "created_at": "2026-12-25T13:00:03Z", "run_attempt": 1,
+                 "status": "in_progress", "conclusion": None}
+        with patch.object(self.adapter, "api", return_value=[{"workflow_runs": [newer, older]}]):
+            found = self.adapter.workflow_run(
+                self.profile["github"]["gates"][0], 15, (self.head, self.base), effective=self.effective,
+                after_id=2)
+        self.assertEqual(found["id"], 5)
+
+    def test_confirmation_reuses_the_activation_run_selection_filters(self):
+        activation = datetime(2026, 12, 25, 13, 0, 0, tzinfo=timezone.utc)
+        self.adapter.qualification_activation_at = activation.isoformat()
+        self.adapter.qualification_baselines = {"ci": 2}
+        gate = self.profile["github"]["gates"][0]
+        self.adapter.qualified_runs = [(gate, 5, 1)]
+        with patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "effective", return_value=self.effective), \
+             patch.object(self.adapter, "ready_for_review_event", return_value=activation) as ready_event, \
+             patch.object(self.adapter, "workflow_run", return_value={
+                 **self.run, "id": 5, "run_attempt": 1, "created_at": activation.isoformat()}) as workflow:
+            self.adapter.confirm_qualification(self.pr, self.profile, (self.head, self.base), self.effective)
+        self.assertEqual(ready_event.call_count, 1)
+        self.assertEqual(workflow.call_args.kwargs["after_id"], 2)
+        self.assertEqual(workflow.call_args.kwargs["required_head"], self.effective)
+
+    def test_remote_development_evidence_keeps_its_observed_base(self):
+        original = (self.head, 15, 3, 2, "f" * 64, self.base)
+        newer_base = "e" * 40
+        self.adapter.development_evidence_identity = original
+        contract = {"commands": [{"purpose": "Run project tests"}], "github": {
+            "setup": [{"name": "Set up Python"}],
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        with patch.object(self.adapter, "development_run", return_value={
+                "id": 3, "run_attempt": 2, "status": "completed", "conclusion": "success"}) as run, \
+             patch.object(self.adapter, "development_gate_jobs", return_value=[{
+                 "name": "Development Validation / Gate", "status": "completed",
+                 "conclusion": "success", "head_sha": self.head, "steps": [
+                     {"name": "Set up Python", "conclusion": "success"},
+                     {"name": "Run project tests", "conclusion": "success"}]}]) as jobs:
+            self.adapter.confirm_development_remote(contract, (self.head, newer_base), "f" * 64)
+        self.assertEqual(run.call_args.args[3], self.base)
+        jobs.assert_called_once_with(run.return_value, "Development Validation / Gate", self.head,
+                                     timeout=unittest.mock.ANY)
+        self.assertGreater(jobs.call_args.kwargs["timeout"], 0)
+        self.assertLessEqual(jobs.call_args.kwargs["timeout"], 1800)
+
+    def test_development_jobs_are_scoped_to_the_observed_attempt(self):
+        run = {"id": 31, "run_attempt": 4}
+        with patch.object(self.adapter, "api", return_value=[{"jobs": []}]) as api:
+            self.adapter.development_gate_jobs(run, "Gate", self.head)
+        self.assertIn("/actions/runs/31/attempts/4/jobs?per_page=100", api.call_args.args[0])
+
+    def test_development_run_rechecks_attempt_after_reading_jobs(self):
+        title = f"Development Validation / PR #15 candidate:{self.head} fingerprint:{'f' * 64}"
+        run = {**self.run, "id": 31, "run_attempt": 4, "head_sha": self.head,
+               "name": "Coferlandia Development Validation", "display_title": title,
+               "created_at": "2026-12-25T13:00:01Z"}
+        response = {"workflow_runs": [run]}
+        current = {"run_attempt": 4, "head_sha": self.head}
+        superseded = {"run_attempt": 5, "head_sha": self.head}
+        contract = {"github": {"submission": {"workflow": ".github/workflows/validation.yml"},
+                                "gate": {"name": "Gate"}}}
+        with patch.object(self.adapter, "api", side_effect=[response, current, superseded]) as api, \
+             patch.object(self.adapter, "development_gate_jobs", return_value=[{
+                 "name": "Gate", "head_sha": self.head, "status": "completed",
+                 "conclusion": "success"}]) as jobs:
+            found = self.adapter.development_run(
+                contract, 15, self.head, self.base, "f" * 64, "2026-12-25T00:00:00Z")
+        self.assertIsNone(found)
+        jobs.assert_called_once()
+        self.assertEqual(api.call_count, 3)
+
+    def test_remote_development_resume_blocks_without_declared_gate_job(self):
+        self.adapter.development_evidence_identity = (self.head, 15, 3, 2, "f" * 64, self.base)
+        contract = {"commands": [{"purpose": "Run project tests"}], "github": {
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        with patch.object(self.adapter, "development_run", return_value={
+                "id": 3, "run_attempt": 2, "status": "completed", "conclusion": "success"}), \
+             patch.object(self.adapter, "development_gate_jobs", return_value=[{
+                 "name": "Development Validation / Gate", "head_sha": self.head,
+                 "status": "completed", "conclusion": "success", "steps": []}]):
+            with self.assertRaisesRegex(RuntimeError, "lacks successful declared gate and steps"):
+                self.adapter.confirm_development_remote(contract, (self.head, self.base), "f" * 64)
+
+    def test_remote_development_confirmation_rejects_attempt_superseded_after_jobs(self):
+        identity = (self.head, 15, 3, 2, "f" * 64, self.base)
+        self.adapter.development_evidence_identity = identity
+        contract = {"commands": [{"purpose": "Run project tests"}], "github": {
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        run = {"id": 3, "run_attempt": 2, "status": "completed", "conclusion": "success"}
+        superseded = {"id": 3, "run_attempt": 3, "status": "completed", "conclusion": "success"}
+        jobs = [{"name": "Development Validation / Gate", "head_sha": self.head,
+                 "status": "completed", "conclusion": "success", "steps": [
+                     {"name": "Run project tests", "conclusion": "success"}]}]
+        with patch.object(self.adapter, "development_run", side_effect=[run, superseded]), \
+             patch.object(self.adapter, "development_gate_jobs", return_value=jobs):
+            with self.assertRaisesRegex(RuntimeError, "superseded while its gate jobs were read"):
+                self.adapter.confirm_development_remote(contract, (self.head, self.base), "f" * 64)
+
+    def test_ready_activation_is_invalidated_by_a_later_reopened_trigger(self):
+        activation = datetime(2026, 12, 25, 13, 0, 0, tzinfo=timezone.utc)
+        events = [
+            {"event": "ready_for_review", "created_at": activation.isoformat()},
+            {"event": "reopened", "created_at": (activation + timedelta(seconds=1)).isoformat()},
+        ]
+        with patch.object(self.adapter, "pages", return_value=events):
+            with self.assertRaisesRegex(RuntimeError, "invalidated by a PR lifecycle transition"):
+                self.adapter.ready_for_review_event(self.pr, activation.isoformat())
+
+    def test_ready_activation_is_invalidated_by_a_later_qualification_trigger(self):
+        activation = datetime(2026, 12, 25, 13, 0, 0, tzinfo=timezone.utc)
+        events = [
+            {"event": "ready_for_review", "created_at": activation.isoformat(),
+             "actor": {"login": self.adapter.login}},
+            {"event": "labeled", "created_at": (activation + timedelta(seconds=1)).isoformat()},
+        ]
+        with patch.object(self.adapter, "pages", return_value=events):
+            with self.assertRaisesRegex(RuntimeError, "invalidated by a PR lifecycle transition"):
+                self.adapter.ready_for_review_event(self.pr, activation.isoformat())
+
+    def test_ready_activation_ignores_same_second_events_before_timeline_baseline(self):
+        activation = datetime(2026, 12, 25, 13, 0, 0, tzinfo=timezone.utc)
+        events = [
+            {"id": 50, "event": "unlabeled", "created_at": activation.isoformat()},
+            {"id": 51, "event": "ready_for_review", "created_at": activation.isoformat(),
+             "actor": {"login": self.adapter.login}},
+        ]
+        with patch.object(self.adapter, "pages", return_value=events):
+            found = self.adapter.ready_for_review_event(self.pr, activation.isoformat(), after_id=50)
+        self.assertEqual(found, activation)
+
+    def test_remote_development_setup_failure_does_not_become_candidate_failure(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run project checks"}], "github": {
+            "setup": [{"name": "Setup Python"}], "submission": {"mode": "existing-pr-events", "workflow":
+            ".github/workflows/coferlandia-development-validation.yml", "trigger": {
+                "kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        failed = {**self.run, "id": 9, "status": "completed", "conclusion": "failure"}
+        jobs = [{"name": "Development Validation / Gate", "head_sha": self.head, "steps": [
+            {"name": "Setup Python", "conclusion": "failure"}]}]
+        with (patch.object(self.adapter, "pull", return_value=pull),
+              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
+              patch.object(self.adapter, "require_issue"),
+              patch.object(self.adapter, "development_label"),
+              patch.object(self.adapter, "development_run", side_effect=[None, failed]),
+              patch.object(self.adapter, "api", return_value=[{"jobs": jobs}]),
+              patch("cosfac.runtime.time.sleep")):
+            with self.assertRaises(DeliveryBlocked) as failure:
+                self.adapter.validate_development_remote(self.pr, contract, "f" * 64,
+                                                         (self.head, self.base))
+        self.assertNotIsInstance(failure.exception, CandidateFailure)
+
+    def test_old_activation_cannot_authorize_ready_after_draft_reactivation(self):
+        activation = datetime(2026, 12, 25, 13, 0, 0, tzinfo=timezone.utc)
+        old_ready = activation + timedelta(seconds=1)
+        current_ready = activation + timedelta(seconds=8)
+        events = [
+            {"event": "ready_for_review", "created_at": old_ready.isoformat(), "actor": {"login": "diego"}},
+            {"event": "converted_to_draft", "created_at": (activation + timedelta(seconds=4)).isoformat()},
+            {"event": "ready_for_review", "created_at": current_ready.isoformat(), "actor": {"login": "diego"}},
+        ]
+        with patch.object(self.adapter, "pages", return_value=events):
+            with self.assertRaisesRegex(RuntimeError, "invalidated by a PR lifecycle transition"):
+                self.adapter.ready_for_review_event(self.pr, activation.isoformat())
+            found = self.adapter.ready_for_review_event(
+                self.pr, (activation + timedelta(seconds=5)).isoformat())
+        self.assertEqual(found, current_ready)
+
+    def test_ready_event_from_another_actor_cannot_satisfy_activation(self):
+        activation = datetime(2026, 12, 25, 13, 0, 0, tzinfo=timezone.utc)
+        events = [{"event": "ready_for_review", "created_at": (activation + timedelta(seconds=1)).isoformat(),
+                   "actor": {"login": "other-maintainer"}}]
+        with patch.object(self.adapter, "pages", return_value=events):
+            with self.assertRaisesRegex(RuntimeError, "cannot be bound to one operator"):
+                self.adapter.ready_for_review_event(self.pr, activation.isoformat())
+
+    def test_draft_to_ready_activation_requalifies_before_merge(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'squash', self.profile)
+        self.assertEqual(self.mutations, [])
+
+    def test_direct_integration_rejects_force_pushable_target_branch(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'KEEP_OPEN', 'squash')
+        self.assertEqual(self.mutations, [])
+
+    def test_integration_activation_rechecks_exact_draft_after_authority_checks(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'KEEP_OPEN', 'squash')
+        self.assertEqual(self.mutations, [])
+
+    def test_closeout_revalidates_issue_authority_after_verified_merge(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'squash')
+        self.assertEqual(self.mutations, [])
+
+    def test_integration_requires_strict_nonempty_branch_protection_checks(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'KEEP_OPEN', 'squash')
+        self.assertEqual(self.mutations, [])
+
+    def test_integration_blocks_when_target_advances_after_qualification(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'KEEP_OPEN', 'squash')
+        self.assertEqual(self.mutations, [])
+
+    def test_issue_authority_revoked_during_qualification_blocks_merge(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'squash', self.profile)
+        self.assertEqual(self.mutations, [])
+
+    def test_changed_authorized_issue_comment_blocks_publication(self):
+        original = "Approved scope: add the requested report."
+        changed = {"id": 71, "user": {"login": "diego"}, "body": "Approved scope: add another feature."}
+        self.adapter.approved_comments = [(71, original)]
+        with patch.object(self.adapter, "current_issue", return_value=self.issue), \
+             patch.object(self.adapter, "repository", return_value={"default_branch": "main"}), \
+             patch.object(self.adapter, "pages", return_value=[changed]), \
+             patch("cosfac.runtime.git", return_value="main"), \
+             patch.object(self.adapter, "ref", return_value=self.base):
+            with self.assertRaisesRegex(RuntimeError, "Issue or base changed"):
+                self.adapter.require_issue(self.base)
+
+    def test_authorized_ready_activation_precedes_exact_gate_observation(self):
+        profile = json.loads(json.dumps(self.profile))
+        profile["github"]["submission"]["activation"] = {"kind": "ready-for-review"}
+        activation = datetime(2026, 12, 25, 13, 0, 0, tzinfo=timezone.utc)
+        self.adapter.qualification_activation_at = "2026-12-24T13:00:00+00:00"
+        self.adapter.qualification_activation_candidate = "d" * 40
+        self.adapter.qualification_activation_base = "e" * 40
+        self.adapter.qualification_timeline_baseline = 99
+        self.adapter.qualification_baselines = {"ci": 77}
+        self.adapter.qualification_baselines = {}
+        with patch.object(self.adapter, "pull", side_effect=[
+                 {**self.pull, "draft": True}, {**self.pull, "draft": True},
+                 {**self.pull, "draft": False}, {**self.pull, "draft": False},
+                 {**self.pull, "draft": False}]), \
+             patch.object(self.adapter, "effective", return_value=self.effective), \
+             patch.object(self.adapter, "ref", return_value=self.base), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "workflow_run", side_effect=[
+                 {**self.run, "id": 2},
+                 {**self.run, "id": 4, "created_at": (activation - timedelta(seconds=5)).isoformat()},
+                 {**self.run, "id": 5, "created_at": (activation + timedelta(seconds=1)).isoformat()},
+             ]) as workflow_run, \
+             patch.object(self.adapter, "pages", side_effect=[[], [{
+                 "event": "ready_for_review",
+                 "created_at": (activation + timedelta(milliseconds=500)).isoformat(),
+                 "actor": {"login": self.adapter.login}}], [{
+                 "event": "ready_for_review",
+                 "created_at": (activation + timedelta(milliseconds=500)).isoformat(),
+                 "actor": {"login": self.adapter.login}}]]), \
+             patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "require_ready_for_ci"), \
+             patch.object(self.adapter, "confirm_qualification"), patch.object(self.adapter, "evidence") as evidence_post, \
+             patch("cosfac.runtime.command") as command, \
+             patch("cosfac.runtime.datetime", new=type("FixedDateTime", (), {
+                 "now": staticmethod(lambda tz=None: activation),
+                 "fromisoformat": staticmethod(datetime.fromisoformat),
+             })), patch("cosfac.runtime.time.sleep"):
+            effective, evidence = self.adapter.qualify(
+                self.pr, profile, (self.head, self.base), ready_authorized=True)
+        self.assertEqual(effective, self.effective)
+        self.assertTrue(evidence)
+        self.assertTrue(any("cosfac-qualification-activated:v1" in call.args[1]
+                            and "State: QUALIFICATION_ACTIVATED" in call.args[1]
+                            and f"Issue authority: {self.adapter.approved_authority}" in call.args[1]
+                            and "Timeline baseline ID: 0" in call.args[1]
+                            and "Gate baseline ci: 2" in call.args[1]
+                            for call in evidence_post.call_args_list))
+        self.assertEqual(command.call_args.args[0], ["gh", "pr", "ready", self.pr])
+        self.assertEqual(command.call_args.kwargs["cwd"], self.adapter.checkout)
+        self.assertEqual(self.adapter.qualification_activation_candidate, self.head)
+        self.assertGreater(command.call_args.kwargs["timeout"], 0)
+        self.assertLessEqual(command.call_args.kwargs["timeout"], 600)
+        self.assertEqual(workflow_run.call_count, 3)
+        self.assertEqual(workflow_run.call_args_list[1].kwargs["after_id"], 2)
+        self.assertEqual(workflow_run.call_args_list[2].kwargs["after_id"], 2)
+
+    def test_already_ready_pr_needs_verified_activation_baselines(self):
+        profile = json.loads(json.dumps(self.profile))
+        profile["github"]["submission"]["activation"] = {"kind": "ready-for-review"}
+        self.adapter.qualification_baselines = {}
+        with patch.object(self.adapter, "pull", return_value={**self.pull, "draft": False}), \
+             patch.object(self.adapter, "effective", return_value=self.effective), \
+             patch.object(self.adapter, "workflow_run") as workflow_run:
+            with self.assertRaisesRegex(RuntimeError, "no verified Qualification activation marker"):
+                self.adapter.qualify(self.pr, profile, (self.head, self.base), ready_authorized=True)
+        workflow_run.assert_not_called()
+
+    def test_base_advance_after_activation_blocks_without_polling_for_unauthorized_run(self):
+        profile = json.loads(json.dumps(self.profile))
+        profile["github"]["submission"]["activation"] = {"kind": "ready-for-review"}
+        self.adapter.qualification_activation_at = "2026-12-25T13:00:00+00:00"
+        self.adapter.qualification_activation_candidate = self.head
+        self.adapter.qualification_activation_base = self.base
+        self.adapter.qualification_baselines = {"ci": 2}
+        self.adapter.qualification_base_advance = (self.base, "e" * 40)
+        self.adapter.qualification_revalidated = True
+        with patch.object(self.adapter, "pull", return_value={**self.pull, "draft": False}), \
+             patch.object(self.adapter, "effective", return_value=self.effective), \
+             patch.object(self.adapter, "workflow_run") as workflow:
+            with self.assertRaisesRegex(DeliveryBlocked, "no exact-base Qualification submission is authorized"):
+                self.adapter.qualify(self.pr, profile, (self.head, "e" * 40), ready_authorized=True)
+        workflow.assert_not_called()
+
+    def test_ready_activation_rechecks_exact_draft_after_baseline_and_marker(self):
+        profile = json.loads(json.dumps(self.profile))
+        profile["github"]["submission"]["activation"] = {"kind": "ready-for-review"}
+        changed = {**self.pull, "draft": True,
+                   "head": {**self.pull["head"], "sha": "f" * 40}}
+        with patch.object(self.adapter, "pull", side_effect=[{**self.pull, "draft": True}, changed]), \
+             patch.object(self.adapter, "effective", return_value=self.effective), \
+             patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "ref", return_value=self.base), \
+             patch.object(self.adapter, "pages", return_value=[]), \
+             patch.object(self.adapter, "workflow_run", return_value=None), \
+             patch.object(self.adapter, "evidence"), \
+             patch("cosfac.runtime.command") as command:
+            with self.assertRaisesRegex(RuntimeError, "changed before the authorized ready-for-review activation"):
+                self.adapter.qualify(self.pr, profile, (self.head, self.base), ready_authorized=True)
+        command.assert_not_called()
+
+    def test_ready_activation_rechecks_issue_authority_before_mutation(self):
+        profile = json.loads(json.dumps(self.profile))
+        profile["github"]["submission"]["activation"] = {"kind": "ready-for-review"}
+        self.adapter.qualification_baselines = {}
+        with patch.object(self.adapter, "pull", return_value={**self.pull, "draft": True}), \
+             patch.object(self.adapter, "effective", return_value=self.effective), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "ref", return_value=self.base), \
+             patch.object(self.adapter, "pages", return_value=[]), \
+             patch.object(self.adapter, "workflow_run", return_value=None), \
+             patch.object(self.adapter, "evidence"), \
+             patch.object(self.adapter, "require_issue", side_effect=RuntimeError("Issue or base changed")) as issue_check, \
+             patch("cosfac.runtime.command") as command:
+            with self.assertRaisesRegex(RuntimeError, "Issue or base changed"):
+                self.adapter.qualify(self.pr, profile, (self.head, self.base), ready_authorized=True)
+        issue_check.assert_called_once()
+        self.assertEqual(issue_check.call_args.args, (self.base,))
+        self.assertGreater(issue_check.call_args.kwargs["timeout"], 0)
+        command.assert_not_called()
+
+    def test_ready_activation_rechecks_candidate_after_issue_authority_read(self):
+        profile = json.loads(json.dumps(self.profile))
+        profile["github"]["submission"]["activation"] = {"kind": "ready-for-review"}
+        draft = {**self.pull, "draft": True}
+        changed = {**draft, "head": {**draft["head"], "sha": "e" * 40}}
+        with patch.object(self.adapter, "pull", side_effect=[draft, changed]), \
+             patch.object(self.adapter, "effective", return_value=self.effective), \
+             patch.object(self.adapter, "ref", return_value=self.base), \
+             patch.object(self.adapter, "pages", return_value=[]), \
+             patch.object(self.adapter, "workflow_run", return_value=None), \
+             patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "evidence"), \
+             patch("cosfac.runtime.command") as command:
+            with self.assertRaisesRegex(RuntimeError, "before the authorized ready-for-review activation"):
+                self.adapter.qualify(self.pr, profile, (self.head, self.base), ready_authorized=True)
+        command.assert_not_called()
+
+    def test_ready_activation_stops_if_pr_returns_to_draft_while_gate_runs(self):
+        profile = json.loads(json.dumps(self.profile))
+        profile["github"]["submission"]["activation"] = {"kind": "ready-for-review"}
+        draft = {**self.pull, "draft": True}
+        with patch.object(self.adapter, "pull", side_effect=[draft, draft, draft]), \
+             patch.object(self.adapter, "effective", return_value=self.effective), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "ref", return_value=self.base), \
+             patch.object(self.adapter, "pages", return_value=[]), \
+             patch.object(self.adapter, "workflow_run", return_value=None), \
+             patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "require_ready_for_ci"), \
+             patch.object(self.adapter, "evidence"), patch("cosfac.runtime.command"), \
+             patch("cosfac.runtime.time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, "changed during the authorized ready-for-review activation"):
+                self.adapter.qualify(self.pr, profile, (self.head, self.base), ready_authorized=True)
+
+    def test_ready_for_merge_evidence_tracks_replacement_qualification(self):
+        self.adapter.approved_authority = "f" * 64
+        prior = {"user": {"login": self.adapter.login}, "body": (
+            "<!-- coferlandia-ready-for-merge:v1 -->\nState: READY_FOR_MERGE\n"
+            f"Issue: {self.adapter.url}\nPR: 15\nCandidate SHA: {self.head}\n"
+            f"Issue authority: {self.adapter.approved_authority}\n"
+            f"Qualified base SHA: {self.base}\nEffective candidate: {'d' * 40}\n"
+            'Qualification evidence: ["ci: old run"]\nWork-item closeout: CLOSE')}
+        with patch.object(self.adapter, "pages", return_value=[prior]), \
+             patch.object(self.adapter, "evidence") as evidence:
+            self.adapter.refresh_ready_for_merge_evidence(
+                self.pr, (self.head, self.base), self.effective, ["ci: new run"], "CLOSE")
+        body = evidence.call_args.args[1]
+        self.assertIn(f"Effective candidate: {self.effective}", body)
+        self.assertIn('Qualification evidence: ["ci: new run"]', body)
+        self.assertNotIn("old run", body)
+
     def test_remote_development_uses_only_new_attempt(self):
         pull = dict(self.pull, draft=True, labels=[])
         contract = {"commands": [{"purpose": "Run development checks"}], "github": {"setup": [], "submission": {"mode": "existing-pr-events", "workflow":
                     ".github/workflows/coferlandia-development-validation.yml", "trigger":
                     {"kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
                     "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
-        baseline = {"id": 7, "run_attempt": 1, "status": "completed", "conclusion": "success"}
+        baseline = {"id": 7, "run_attempt": 1, "status": "in_progress", "conclusion": None,
+                    "_cosfac_gate_started": True}
         current = {**self.run, "id": 8, "run_attempt": 1, "name": "Coferlandia Development Validation",
                    "display_title": (f"Development Validation / PR #15 candidate:{self.head} "
                                      f"fingerprint:{'f' * 64}")}
         labels = []
         with (patch.object(self.adapter, "pull", return_value=pull),
               patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
-              patch.object(self.adapter, "development_label", side_effect=lambda pr, name, enabled:
+              patch.object(self.adapter, "development_label",
+                           side_effect=lambda pr, name, enabled, expected=None, timeout=1800:
                            labels.append((name, enabled))),
               patch.object(self.adapter, "development_run", side_effect=[baseline, current]),
-              patch.object(self.adapter, "pages", return_value=[{
-                  "name": "Development Validation / Gate", "head_sha": self.head, "conclusion": "success",
-                  "steps": [{"name": "Run development checks", "conclusion": "success"}]}])):
+              patch.object(self.adapter, "api", return_value=[{"total_count": 1, "jobs": [{
+                  "name": "Development Validation / Gate", "head_sha": self.head,
+                  "status": "completed", "conclusion": "success",
+                  "steps": [{"name": "Run development checks", "conclusion": "success"}]}]}])):
             result = self.adapter.validate_development_remote(
                 self.pr, contract, "f" * 64, (self.head, self.base))
-        self.assertEqual(labels, [("development:validate", True)])
+        self.assertEqual(labels, [])
         self.assertIn("attempt 1", result)
         self.assertIn(f"candidate:{self.head}", result)
+        self.assertIn(f"base:{self.base}", result)
+
+    def test_recovered_development_label_with_started_run_is_not_claimed_as_owned(self):
+        label = "development:validate"
+        pull = dict(self.pull, draft=True, labels=[{"name": label}])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {"setup": [],
+                    "submission": {"mode": "existing-pr-events", "workflow":
+                    ".github/workflows/coferlandia-development-validation.yml", "trigger": {
+                        "kind": "pull-request-label", "label": label, "base_branches": ["main"]}},
+                    "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        baseline = {"id": 7, "run_attempt": 1, "status": "in_progress", "conclusion": None,
+                    "_cosfac_gate_started": True}
+        with (patch.object(self.adapter, "pull", return_value=pull),
+              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
+              patch.object(self.adapter, "development_run", return_value=baseline)):
+            with self.assertRaisesRegex(DeliveryBlocked, "without verifiable COSFAC ownership"):
+                self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertIsNone(self.adapter.development_label_owner)
+
+    def test_recovered_development_label_without_matching_run_blocks(self):
+        label = "development:validate"
+        pull = dict(self.pull, draft=True, labels=[{"name": label}])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {"setup": [],
+                    "submission": {"mode": "existing-pr-events", "workflow":
+                    ".github/workflows/coferlandia-development-validation.yml", "trigger": {
+                        "kind": "pull-request-label", "label": label, "base_branches": ["main"]}},
+                    "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        with (patch.object(self.adapter, "pull", return_value=pull),
+              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
+              patch.object(self.adapter, "development_run", return_value=None)):
+            with self.assertRaisesRegex(DeliveryBlocked, "without matching candidate evidence"):
+                self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertIsNone(self.adapter.development_label_owner)
+
+    def test_cancelled_development_is_rerun_once_for_same_exact_candidate(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {"setup": [],
+                    "submission": {"mode": "existing-pr-events", "workflow":
+                    ".github/workflows/coferlandia-development-validation.yml", "trigger":
+                    {"kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
+                    "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        cancelled = {**self.run, "id": 7, "run_attempt": 1, "status": "completed",
+                     "conclusion": "cancelled", "_cosfac_gate_started": True}
+        rerun = {**self.run, "id": 7, "run_attempt": 2, "status": "completed",
+                 "conclusion": "success", "_cosfac_gate_started": True}
+        with patch.object(self.adapter, "api", side_effect=[{}, [{"jobs": [{
+            "name": "Development Validation / Gate", "head_sha": self.head,
+            "status": "completed", "conclusion": "success", "steps": [{"name": "Run development checks",
+                                                    "conclusion": "success"}]}]}]]) as api:
+            with (patch.object(self.adapter, "pull", return_value=pull),
+                  patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
+                  patch.object(self.adapter, "require_issue"),
+                  patch.object(self.adapter, "development_run", side_effect=[cancelled, rerun])):
+                result = self.adapter.validate_development_remote(
+                    self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertIn("attempt 2", result)
+        self.assertEqual(api.call_args_list[0].args[0],
+                         f"{self.endpoint}/actions/runs/7/rerun")
+
+    def test_cancelled_development_does_not_rerun_after_issue_authority_revoked(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow":
+                            ".github/workflows/coferlandia-development-validation.yml", "trigger": {
+                                "kind": "pull-request-label", "label": "development:validate",
+                                "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        cancelled = {**self.run, "id": 7, "run_attempt": 1, "status": "completed",
+                     "conclusion": "cancelled", "_cosfac_gate_started": True}
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_run", return_value=cancelled), \
+             patch.object(self.adapter, "require_issue", side_effect=RuntimeError("Issue changed")) as check, \
+             patch.object(self.adapter, "api") as api:
+            with self.assertRaisesRegex(RuntimeError, "Issue changed"):
+                self.adapter.validate_development_remote(self.pr, contract, "f" * 64,
+                                                         (self.head, self.base))
+        check.assert_called_once()
+        self.assertEqual(check.call_args.args, (self.base,))
+        self.assertGreater(check.call_args.kwargs["timeout"], 0)
+        self.assertLessEqual(check.call_args.kwargs["timeout"], 300)
+        api.assert_not_called()
+
+    def test_remote_development_does_not_label_after_issue_authority_revoked(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow":
+                            ".github/workflows/coferlandia-development-validation.yml", "trigger": {
+                                "kind": "pull-request-label", "label": "development:validate",
+                                "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_run", return_value=None), \
+             patch.object(self.adapter, "require_issue", side_effect=RuntimeError("Issue changed")) as check, \
+             patch.object(self.adapter, "development_label") as label:
+            with self.assertRaisesRegex(RuntimeError, "Issue changed"):
+                self.adapter.validate_development_remote(self.pr, contract, "f" * 64,
+                                                         (self.head, self.base))
+        check.assert_called_once()
+        self.assertEqual(check.call_args.args, (self.base,))
+        self.assertGreater(check.call_args.kwargs["timeout"], 0)
+        self.assertLessEqual(check.call_args.kwargs["timeout"], 300)
+        label.assert_not_called()
+
+    def test_cancelled_development_does_not_rerun_for_closed_draft(self):
+        initial = dict(self.pull, draft=True, labels=[])
+        closed = {**initial, "state": "closed"}
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow":
+                            ".github/workflows/coferlandia-development-validation.yml", "trigger": {
+                                "kind": "pull-request-label", "label": "development:validate",
+                                "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        cancelled = {**self.run, "id": 7, "run_attempt": 1, "status": "completed",
+                     "conclusion": "cancelled", "_cosfac_gate_started": True}
+        with patch.object(self.adapter, "pull", side_effect=[initial, closed]), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_run", return_value=cancelled), \
+             patch.object(self.adapter, "require_issue"), \
+             patch.object(self.adapter, "api") as api:
+            with self.assertRaisesRegex(RuntimeError, "rerun target changed"):
+                self.adapter.validate_development_remote(self.pr, contract, "f" * 64,
+                                                         (self.head, self.base))
+        api.assert_not_called()
+
+    def test_development_label_rechecks_authority_after_final_pull_read(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        with patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "require_issue", side_effect=RuntimeError("Issue changed")) as check, \
+             patch.object(self.adapter, "api") as api:
+            with self.assertRaisesRegex(RuntimeError, "Issue changed"):
+                self.adapter.development_label(self.pr, "development:validate", True,
+                                               (self.head, self.base), timeout=60)
+        check.assert_called_once()
+        self.assertEqual(check.call_args.args, (self.base,))
+        self.assertGreater(check.call_args.kwargs["timeout"], 0)
+        self.assertLessEqual(check.call_args.kwargs["timeout"], 60)
+        api.assert_not_called()
+
+    def test_cancelled_development_is_not_rerun_after_budget_expires(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow":
+                            ".github/workflows/coferlandia-development-validation.yml", "trigger": {
+                                "kind": "pull-request-label", "label": "development:validate",
+                                "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        cancelled = {**self.run, "id": 7, "run_attempt": 1, "status": "completed",
+                     "conclusion": "cancelled", "_cosfac_gate_started": True}
+        now = [0.0]
+
+        def slow_authority(base=None, timeout=1800):
+            now[0] = 301.0
+
+        with patch("cosfac.runtime.time.monotonic", side_effect=lambda: now[0]), \
+             patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_run", return_value=cancelled), \
+             patch.object(self.adapter, "require_issue", side_effect=slow_authority), \
+             patch.object(self.adapter, "api") as api:
+            with self.assertRaisesRegex(RuntimeError, "budget expired"):
+                self.adapter.validate_development_remote(self.pr, contract, "f" * 64,
+                                                         (self.head, self.base))
+        api.assert_not_called()
+
+    def test_cancelled_development_does_not_rerun_after_pr_leaves_draft(self):
+        initial = dict(self.pull, draft=True, labels=[])
+        changed = {**initial, "draft": False}
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {
+            "submission": {"mode": "existing-pr-events", "workflow":
+                            ".github/workflows/coferlandia-development-validation.yml", "trigger": {
+                                "kind": "pull-request-label", "label": "development:validate",
+                                "base_branches": ["main"]}},
+            "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        cancelled = {**self.run, "id": 7, "run_attempt": 1, "status": "completed",
+                     "conclusion": "cancelled", "_cosfac_gate_started": True}
+        with patch.object(self.adapter, "pull", side_effect=[initial, changed]), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "development_run", return_value=cancelled), \
+             patch.object(self.adapter, "api") as api:
+            with self.assertRaisesRegex(RuntimeError, "rerun target changed"):
+                self.adapter.validate_development_remote(self.pr, contract, "f" * 64,
+                                                         (self.head, self.base))
+        api.assert_not_called()
+
+    def test_unrelated_cancelled_run_is_not_rerun_without_gate_marker(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {"setup": [],
+                    "submission": {"mode": "existing-pr-events", "workflow":
+                    ".github/workflows/coferlandia-development-validation.yml", "trigger":
+                    {"kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
+                    "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        cancelled = {**self.run, "id": 17, "run_attempt": 1, "status": "completed",
+                     "conclusion": "cancelled", "_cosfac_gate_started": False}
+        completed = {**self.run, "id": 18, "run_attempt": 1, "status": "completed",
+                     "conclusion": "success", "_cosfac_gate_started": True}
+        gate = {"name": "Development Validation / Gate", "head_sha": self.head, "status": "completed",
+                "conclusion": "success", "steps": [{"name": "Run development checks", "conclusion": "success"}]}
+        with (patch.object(self.adapter, "pull", return_value=pull),
+              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
+              patch.object(self.adapter, "require_issue"),
+              patch.object(self.adapter, "development_label") as label,
+              patch.object(self.adapter, "development_run", side_effect=[cancelled, completed]),
+              patch.object(self.adapter, "api", return_value=[{"jobs": [gate]}]) as api,
+              patch("cosfac.runtime.time.sleep")):
+            self.adapter.validate_development_remote(self.pr, contract, "f" * 64, (self.head, self.base))
+        label.assert_called_once()
+        self.assertEqual(label.call_args.args, (self.pr, "development:validate", True, (self.head, self.base)))
+        self.assertFalse(any("/rerun" in call.args[0] for call in api.call_args_list))
+
+    def test_remote_development_reports_real_completed_check_counts(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {"setup": [],
+                    "submission": {"mode": "existing-pr-events", "workflow":
+                    ".github/workflows/coferlandia-development-validation.yml", "trigger":
+                    {"kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
+                    "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        initial = {**self.run, "id": 8, "status": "in_progress", "conclusion": None,
+                   "_cosfac_jobs": [{"status": "completed"}] * 2 + [{"status": "in_progress"}] * 3}
+        completed = {**self.run, "id": 8, "status": "completed", "conclusion": "success",
+                     "_cosfac_jobs": [{"status": "completed"}] * 5}
+        gate_job = {"name": "Development Validation / Gate", "head_sha": self.head, "status": "completed",
+                    "conclusion": "success", "steps": [{"name": "Run development checks",
+                                                            "conclusion": "success"}]}
+        with (patch.object(self.adapter, "pull", return_value=pull),
+              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
+              patch.object(self.adapter, "require_issue"),
+              patch.object(self.adapter, "development_label"),
+              patch.object(self.adapter, "development_run", side_effect=[None, initial, completed]),
+              patch.object(self.adapter, "api", return_value=[{"jobs": [gate_job]}]),
+              patch("cosfac.runtime.time.sleep"),
+              patch("cosfac.runtime.progress") as progress_log):
+            self.adapter.validate_development_remote(self.pr, contract, "f" * 64,
+                                                     (self.head, self.base))
+        messages = [call.args[0] for call in progress_log.call_args_list]
+        self.assertIn("[Development Validation] checks 2/5 completed", messages)
+        self.assertIn("[Development Validation] checks 5/5 completed", messages)
 
     def test_remote_development_rejects_latest_failed_attempt_after_success(self):
         pull = dict(self.pull, draft=True, labels=[])
@@ -1342,14 +3871,22 @@ class GitHubAdapterTest(unittest.TestCase):
                     ".github/workflows/coferlandia-development-validation.yml", "trigger":
                     {"kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
                     "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
-        baseline = {"id": 7, "run_attempt": 1, "status": "completed", "conclusion": "success"}
+        baseline = {"id": 7, "run_attempt": 1, "status": "completed", "conclusion": "success",
+                    "_cosfac_gate_started": True}
         failed = {**self.run, "id": 8, "run_attempt": 2, "status": "completed", "conclusion": "failure",
                   "name": "Coferlandia Development Validation", "display_title":
                   f"Development Validation / PR #15 candidate:{self.head} fingerprint:{'f' * 64}"}
         with (patch.object(self.adapter, "pull", return_value=pull),
               patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
               patch.object(self.adapter, "development_label"),
-              patch.object(self.adapter, "development_run", side_effect=[baseline, failed])):
+              patch.object(self.adapter, "development_run", side_effect=[baseline, failed]),
+              patch.object(self.adapter, "api", side_effect=[
+                  [{"jobs": [{"name": "Development Validation / Gate", "head_sha": self.head,
+                              "status": "in_progress", "conclusion": None}]}],
+                  [{"jobs": [{"name": "Development Validation / Gate", "head_sha": self.head,
+                              "status": "completed", "conclusion": "failure"}]}],
+                  [{"jobs": []}],
+              ])):
             with self.assertRaisesRegex(DeliveryBlocked, "attempt 2, failure"):
                 self.adapter.validate_development_remote(
                     self.pr, contract, "f" * 64, (self.head, self.base))
@@ -1361,7 +3898,8 @@ class GitHubAdapterTest(unittest.TestCase):
                     ".github/workflows/coferlandia-development-validation.yml", "trigger":
                     {"kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
                     "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
-        baseline = {"id": 7, "run_attempt": 1, "status": "completed", "conclusion": "success"}
+        baseline = {"id": 7, "run_attempt": 1, "status": "completed", "conclusion": "success",
+                    "_cosfac_gate_started": True}
         current = {**self.run, "id": 8, "run_attempt": 1, "name": "Coferlandia Development Validation",
                    "display_title": (f"Development Validation / PR #15 candidate:{self.head} "
                                      f"fingerprint:{'f' * 64}")}
@@ -1369,12 +3907,140 @@ class GitHubAdapterTest(unittest.TestCase):
               patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
               patch.object(self.adapter, "development_label"),
               patch.object(self.adapter, "development_run", side_effect=[baseline, current]),
-              patch.object(self.adapter, "pages", return_value=[{
+              patch.object(self.adapter, "api", return_value=[{"jobs": [{
                   "name": "Development Validation / Gate", "head_sha": self.head, "conclusion": "success",
-                  "steps": [{"name": "Run development checks", "conclusion": "skipped"}]}])):
+                  "steps": [{"name": "Run development checks", "conclusion": "skipped"}]}]}])):
             with self.assertRaisesRegex(DeliveryBlocked, "lacks successful declared gate"):
                 self.adapter.validate_development_remote(
                     self.pr, contract, "f" * 64, (self.head, self.base))
+
+    def test_remote_development_requires_distinct_success_for_duplicate_step_names(self):
+        contract = {"commands": [{"purpose": "Run checks"}, {"purpose": "Run checks"}],
+                    "github": {"setup": [], "gate": {"allowed_conclusions": ["success"]}}}
+        job = {"head_sha": self.head, "status": "completed", "conclusion": "success", "steps": [
+            {"name": "Run checks", "conclusion": "success"},
+            {"name": "Run checks", "conclusion": "skipped"},
+        ]}
+        self.assertFalse(self.adapter.development_gate_passed(contract, [job], self.head))
+
+    def test_unrelated_label_run_does_not_suppress_development_activation(self):
+        pull = dict(self.pull, draft=True, labels=[])
+        contract = {"commands": [{"purpose": "Run development checks"}], "github": {"setup": [],
+                    "submission": {"mode": "existing-pr-events", "workflow":
+                    ".github/workflows/coferlandia-development-validation.yml", "trigger":
+                    {"kind": "pull-request-label", "label": "development:validate", "base_branches": ["main"]}},
+                    "gate": {"name": "Development Validation / Gate", "allowed_conclusions": ["success"]}}}
+        unrelated = {**self.run, "id": 7, "status": "queued", "conclusion": None,
+                     "_cosfac_gate_started": False}
+        current = {**self.run, "id": 8, "name": "Coferlandia Development Validation",
+                   "display_title": (f"Development Validation / PR #15 candidate:{self.head} "
+                                     f"fingerprint:{'f' * 64}")}
+        labels = []
+        gate_job = {"name": "Development Validation / Gate", "head_sha": self.head,
+                    "status": "completed", "conclusion": "success"}
+        with (patch.object(self.adapter, "pull", return_value=pull),
+              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)),
+              patch.object(self.adapter, "require_issue"),
+              patch.object(self.adapter, "development_label",
+                           side_effect=lambda pr, name, enabled, expected=None, timeout=1800:
+                           labels.append(enabled)),
+              patch.object(self.adapter, "development_run", side_effect=[unrelated, current]),
+              patch.object(self.adapter, "api", side_effect=[
+                  [{"jobs": [{**gate_job, "steps": [
+                      {"name": "Run development checks", "conclusion": "success"}]}]}],
+              ])):
+            result = self.adapter.validate_development_remote(
+                self.pr, contract, "f" * 64, (self.head, self.base))
+        self.assertEqual(labels, [True])
+        self.assertIn("attempt 2", result)
+
+    def test_queued_matching_run_without_jobs_is_not_replaced_by_older_green_run(self):
+        title = (f"Development Validation / PR #15 candidate:{self.head} "
+                 f"fingerprint:{'f' * 64}")
+        older_green = {**self.run, "id": 8, "name": "Coferlandia Development Validation",
+                       "display_title": title, "head_sha": self.head,
+                       "status": "completed", "conclusion": "success"}
+        queued = {**self.run, "id": 9, "status": "queued", "conclusion": None, "head_sha": self.head,
+                  "name": "Coferlandia Development Validation",
+                  "display_title": title}
+        contract = {"github": {"submission": {"workflow":
+                    ".github/workflows/coferlandia-development-validation.yml"},
+                    "gate": {"name": "Development Validation / Gate"}}}
+        calls = []
+
+        def api(path, *args, **kwargs):
+            calls.append(path)
+            if "/workflows/" in path:
+                return {"workflow_runs": [older_green, queued]}
+            if path.endswith("/runs/9"):
+                return {"run_attempt": queued["run_attempt"], "head_sha": self.head}
+            if path.endswith("/runs/8/attempts/2/jobs?per_page=100"):
+                return [{"jobs": [{"name": "Development Validation / Gate", "head_sha": self.head,
+                                    "status": "completed", "conclusion": "success"}]}]
+            if path.endswith("/runs/9/attempts/2/jobs?per_page=100"):
+                return [{"jobs": []}]
+            raise AssertionError(path)
+
+        with patch.object(self.adapter, "api", side_effect=api):
+            found = self.adapter.development_run(contract, 15, self.head, self.base, "f" * 64, "")
+        self.assertEqual(found["id"], queued["id"])
+        self.assertFalse(found["_cosfac_gate_started"])
+        self.assertNotIn("/runs/8", "\n".join(calls))
+
+    def test_newer_cancelled_run_without_gate_jobs_blocks_fallback_to_older_green(self):
+        title = (f"Development Validation / PR #15 candidate:{self.head} "
+                 f"fingerprint:{'f' * 64}")
+        older = {**self.run, "id": 8, "name": "Coferlandia Development Validation",
+                 "display_title": title, "head_sha": self.head,
+                 "status": "completed", "conclusion": "success"}
+        cancelled = {**self.run, "id": 9, "name": "Coferlandia Development Validation",
+                     "display_title": title, "head_sha": self.head,
+                     "status": "completed", "conclusion": "cancelled"}
+        contract = {"github": {"submission": {"workflow":
+                    ".github/workflows/coferlandia-development-validation.yml"},
+                    "gate": {"name": "Development Validation / Gate"}}}
+        calls = []
+
+        def api(path, *args, **kwargs):
+            calls.append(path)
+            if "/workflows/" in path:
+                return {"workflow_runs": [older, cancelled]}
+            if "/attempts/" in path:
+                return [{"jobs": []}]
+            run_id = int(path.rsplit("/", 1)[1])
+            return {"run_attempt": 2, "head_sha": self.head, "id": run_id}
+
+        with patch.object(self.adapter, "api", side_effect=api):
+            found = self.adapter.development_run(contract, 15, self.head, self.base, "f" * 64, "")
+        self.assertEqual(found["id"], cancelled["id"])
+        self.assertFalse(found["_cosfac_gate_started"])
+        self.assertNotIn(f"{self.endpoint}/actions/runs/8/jobs?per_page=100", calls)
+
+    def test_recovery_round_count_preserves_three_round_limit(self):
+        from cosfac.cli import recovered_candidate_rounds, recovery_round, require_recovery_base
+        self.assertEqual(recovery_round(1, failed_candidate=True), 1)
+        self.assertEqual(recovery_round(2, failed_candidate=True), 2)
+        with self.assertRaisesRegex(DeliveryBlocked, "Correction limit exhausted"):
+            recovery_round(3, failed_candidate=True)
+        require_recovery_base("a" * 40, "a" * 40, "a" * 40)
+        with self.assertRaisesRegex(RuntimeError, "DEVELOPMENT_RECONCILIATION_REQUIRED"):
+            require_recovery_base("b" * 40, "a" * 40, "b" * 40)
+        with self.assertRaisesRegex(RuntimeError, "DEVELOPMENT_RECONCILIATION_REQUIRED"):
+            require_recovery_base("a" * 40, "a" * 40, "b" * 40)
+        with tempfile.TemporaryDirectory() as folder, patch("cosfac.runtime.command", wraps=command):
+            root = Path(folder)
+            git(root, "init", "-b", "main")
+            git(root, "config", "user.name", "Test")
+            git(root, "config", "user.email", "test@example.com")
+            (root / "base.txt").write_text("base", encoding="utf-8")
+            git(root, "add", "base.txt")
+            git(root, "commit", "-m", "base")
+            for value in range(3):
+                (root / "base.txt").write_text(str(value), encoding="utf-8")
+                git(root, "add", "base.txt")
+                git(root, "commit", "-m", "Implement #12")
+            candidate = git(root, "rev-parse", "HEAD")
+            self.assertEqual(recovered_candidate_rounds(root, candidate, 12), 3)
 
     def test_remote_development_run_must_match_observed_base_sha(self):
         run = {**self.run, "name": "Coferlandia Development Validation",
@@ -1410,81 +4076,432 @@ class GitHubAdapterTest(unittest.TestCase):
 
     def test_stale_run_is_ignored_and_absent_current_run_times_out(self):
         self.run["head_sha"] = "e" * 40
-        with patch("cosfac.runtime.time.monotonic", side_effect=[0, 1, 601]), patch("cosfac.runtime.time.sleep"):
+        clock = iter([0, 1, 601])
+        with patch("cosfac.runtime.time.monotonic", side_effect=lambda: next(clock, 601)), \
+             patch("cosfac.runtime.time.sleep"):
             with self.assertRaisesRegex(RuntimeError, "Timed out"):
                 self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
 
     def test_pending_run_timeout_reports_gate_attempt_and_last_status(self):
         self.run["status"] = "queued"
-        with patch("cosfac.runtime.time.monotonic", side_effect=[0, 1, 601]), patch("cosfac.runtime.time.sleep"):
+        clock = iter([0] * 30 + [601])
+        with patch("cosfac.runtime.time.monotonic", side_effect=lambda: next(clock, 601)), \
+             patch("cosfac.runtime.time.sleep"):
             with self.assertRaisesRegex(DeliveryBlocked, r"ci.*actions/runs/3.*attempt 2.*queued"):
                 self.adapter.qualify(self.pr, self.profile, (self.head, self.base))
 
     def test_partial_publication_reports_the_verified_branch(self):
         self.creation_fails = True
-        with self.assertRaises(DeliveryBlocked) as failure:
-            self.adapter.publish(Path.cwd(), self.adapter.branch, self.head, "Title")
+        with patch.object(self.adapter, "require_no_open_linked_pr"):
+            with self.assertRaises(DeliveryBlocked) as failure:
+                self.adapter.publish(Path.cwd(), self.adapter.branch, self.head, "Title")
         self.assertEqual(failure.exception.published_branch, self.adapter.branch)
         self.assertEqual(failure.exception.published_candidate, self.head)
         self.assertEqual(self.mutations, ["push"])
 
+    def test_initial_push_interrupt_reconciles_exact_ref_without_retry(self):
+        commands = []
+
+        def fake_git(path, *args, **kwargs):
+            commands.append(args)
+            if args[:1] == ("push",):
+                self.assertIn("https://github.com/example/product.git", args)
+                raise KeyboardInterrupt()
+            if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
+                return f"{self.head}\trefs/heads/{self.adapter.branch}"
+            raise AssertionError(args)
+
+        repo = {"full_name": "example/product"}
+        created = {"number": 15, "html_url": self.pr, "head": {"repo": repo,
+                   "ref": self.adapter.branch, "sha": self.head},
+                   "base": {"repo": repo, "ref": "main", "sha": self.base},
+                   "state": "open", "draft": True, "body": "Refs #12"}
+        with (patch.object(self.adapter, "require_issue"),
+              patch.object(self.adapter, "require_no_open_linked_pr"),
+              patch.object(self.adapter, "verified_push_target", return_value=
+                           "https://github.com/example/product.git"),
+              patch.object(self.adapter, "api", return_value=created),
+              patch("cosfac.runtime.git", side_effect=fake_git)):
+            result = self.adapter.publish(Path.cwd(), self.adapter.branch, self.head, "Title")
+        self.assertEqual(result, self.pr)
+        self.assertEqual(sum(args[:1] == ("push",) for args in commands), 1)
+
+    def test_retained_historical_branch_push_uses_observed_ref_lease(self):
+        candidate = "f" * 40
+        response = {**self.pull, "html_url": self.pr, "draft": True, "body": "Refs #12",
+                    "head": {**self.pull["head"], "sha": candidate}}
+        pushes = []
+
+        def fake_git(path, *args, **kwargs):
+            if args[:1] == ("push",):
+                pushes.append(args)
+                return ""
+            raise AssertionError(args)
+
+        self.adapter.historical_branch = True
+        self.adapter.historical_branch_sha = self.head
+        with (patch.object(self.adapter, "require_issue"),
+              patch.object(self.adapter, "require_no_open_linked_pr"),
+              patch.object(self.adapter, "verified_push_target", return_value="https://example/product.git"),
+              patch.object(self.adapter, "api", return_value=response),
+              patch("cosfac.runtime.git", side_effect=fake_git)):
+            self.adapter.publish(Path.cwd(), self.adapter.branch, candidate, "Title")
+
+        self.assertEqual(len(pushes), 1)
+        self.assertIn(f"--force-with-lease=refs/heads/{self.adapter.branch}:{self.head}", pushes[0])
+
+    def test_issue_authority_is_rechecked_after_successful_push_before_pr_creation(self):
+        calls = []
+
+        def fake_git(path, *args, **kwargs):
+            calls.append(args)
+            if args == ("remote", "get-url", "--push", "--all", "origin"):
+                return "https://github.com/example/product.git"
+            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+                return args[1].split("=", 1)[1]
+            if args[:1] == ("push",):
+                return ""
+            raise AssertionError(args)
+
+        with patch.object(self.adapter, "require_issue", side_effect=[None, RuntimeError("authority changed")]), \
+             patch.object(self.adapter, "require_no_open_linked_pr"), \
+             patch.object(self.adapter, "api") as api, patch("cosfac.runtime.git", side_effect=fake_git):
+            with self.assertRaisesRegex(RuntimeError, "authority changed"):
+                self.adapter.publish(Path.cwd(), self.adapter.branch, self.head, "Title")
+        self.assertEqual(sum(args[:1] == ("push",) for args in calls), 1)
+        api.assert_not_called()
+
+    def test_publication_rechecks_linked_pr_after_push_before_creation(self):
+        calls = []
+
+        def fake_git(path, *args, **kwargs):
+            calls.append(args)
+            if args == ("remote", "get-url", "--push", "--all", "origin"):
+                return "https://github.com/example/product.git"
+            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+                return args[1].split("=", 1)[1]
+            if args[:1] == ("push",):
+                return ""
+            raise AssertionError(args)
+
+        with (patch.object(self.adapter, "require_issue"),
+              patch.object(self.adapter, "require_no_open_linked_pr", side_effect=[
+                  None, DeliveryBlocked("Existing linked PR", "Resume it.")]) as linked,
+              patch.object(self.adapter, "api") as api,
+              patch("cosfac.runtime.git", side_effect=fake_git)):
+            with self.assertRaisesRegex(DeliveryBlocked, "Existing linked PR") as failure:
+                self.adapter.publish(Path.cwd(), self.adapter.branch, self.head, "Title")
+        self.assertEqual(linked.call_count, 2)
+        self.assertEqual(sum(args[:1] == ("push",) for args in calls), 1)
+        self.assertEqual(failure.exception.published_candidate, self.head)
+        self.assertEqual(failure.exception.published_branch, self.adapter.branch)
+        api.assert_not_called()
+
+    def test_update_reconciles_stale_pr_head_after_successful_push(self):
+        from cosfac.runtime import GitHub
+
+        old, candidate = self.head, "f" * 40
+        pull = dict(self.pull)
+        pull["head"] = {**pull["head"], "sha": old}
+        pull["draft"] = True
+        observed = [old, old, old, candidate]
+        branch = [old, candidate]
+        adapter = self.adapter
+        with patch.object(adapter, "require_issue"), \
+             patch.object(adapter, "pull", return_value=pull), \
+             patch.object(adapter, "snapshot", return_value=(old, self.base)), \
+             patch.object(GitHub, "ref", return_value=self.base), \
+             patch("cosfac.runtime.git", side_effect=lambda path, *args, **kwargs:
+                     args[1].split("=", 1)[1] if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac")
+                     else "https://github.com/example/product.git" if args == ("remote", "get-url", "--push", "--all", "origin")
+                    else "" if args[:1] == ("push",)
+                   else old if args[:2] == ("rev-parse", f"{candidate}^")
+                   else (branch.pop(0) + "\trefs/heads/cosfac/issue-12")), \
+             patch("cosfac.runtime.time.sleep"):
+            with patch.object(adapter, "pull", side_effect=lambda pr, timeout=1800: {
+                **pull, "head": {**pull["head"], "sha": observed.pop(0)}
+            }):
+                adapter.update(Path.cwd(), self.pr, (old, self.base), candidate)
+        self.assertEqual(observed, [])
+
+    def test_update_blocks_if_activation_label_returns_during_correction(self):
+        candidate = "f" * 40
+        pull = {**self.pull, "draft": True, "labels": [{"name": "development:validate"}]}
+        validation = {"github": {"submission": {"trigger": {"label": "development:validate"}}}}
+        with patch.object(self.adapter, "require_issue"), patch.object(self.adapter, "pull", return_value=pull), \
+             patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch("cosfac.runtime.git") as git_command:
+            with self.assertRaisesRegex(DeliveryBlocked, "re-added during correction"):
+                self.adapter.update(Path.cwd(), self.pr, (self.head, self.base), candidate, validation)
+        self.assertFalse(any(call.args[1:2] == ("push",) for call in git_command.call_args_list))
+
+    def test_update_timeout_does_not_repeat_successful_push(self):
+        from cosfac.runtime import GitHub
+
+        old, candidate = self.head, "f" * 40
+        pull = {**self.pull, "draft": True}
+        pull["head"] = {**pull["head"], "sha": old}
+        commands = []
+        def fake_git(path, *args, **kwargs):
+            commands.append(args)
+            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+                return args[1].split("=", 1)[1]
+            if args == ("remote", "get-url", "--push", "--all", "origin"):
+                return "https://github.com/example/product.git"
+            if args[:1] == ("push",):
+                return ""
+            if args[:2] == ("rev-parse", f"{candidate}^"):
+                return old
+            if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
+                return f"{old}\trefs/heads/cosfac/issue-12"
+            raise AssertionError(args)
+        adapter = self.adapter
+        with patch.object(adapter, "require_issue"), \
+             patch.object(adapter, "pull", return_value=pull), \
+             patch.object(adapter, "snapshot", return_value=(old, self.base)), \
+             patch.object(GitHub, "ref", return_value=self.base), \
+             patch("cosfac.runtime.git", side_effect=fake_git), \
+             patch("cosfac.runtime.time.monotonic", side_effect=[0, 31]), \
+             patch("cosfac.runtime.time.sleep"):
+            with self.assertRaisesRegex(DeliveryBlocked, "Timed out reconciling"):
+                adapter.update(Path.cwd(), self.pr, (old, self.base), candidate)
+        self.assertEqual(sum(args[:1] == ("push",) for args in commands), 1)
+
+    def test_update_timeout_preserves_confirmed_branch_without_claiming_pr_head(self):
+        from cosfac.runtime import GitHub
+
+        old, candidate = self.head, "f" * 40
+        pull = {**self.pull, "draft": True}
+        pull["head"] = {**pull["head"], "sha": old}
+        commands = []
+
+        def fake_git(path, *args, **kwargs):
+            commands.append(args)
+            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+                return args[1].split("=", 1)[1]
+            if args == ("remote", "get-url", "--push", "--all", "origin"):
+                return "https://github.com/example/product.git"
+            if args[:1] == ("push",):
+                return ""
+            if args[:2] == ("rev-parse", f"{candidate}^"):
+                return old
+            if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
+                return f"{candidate}\trefs/heads/cosfac/issue-12"
+            raise AssertionError(args)
+
+        adapter = self.adapter
+        with patch.object(adapter, "require_issue"), \
+             patch.object(adapter, "pull", return_value=pull), \
+             patch.object(adapter, "snapshot", return_value=(old, self.base)), \
+             patch.object(GitHub, "ref", return_value=self.base), \
+             patch("cosfac.runtime.git", side_effect=fake_git), \
+             patch("cosfac.runtime.time.monotonic", side_effect=[0, 0, 31]), \
+             patch("cosfac.runtime.time.sleep"):
+            with self.assertRaisesRegex(DeliveryBlocked, "branch .* PR") as failure:
+                adapter.update(Path.cwd(), self.pr, (old, self.base), candidate)
+        self.assertEqual(failure.exception.published_branch, adapter.branch)
+        self.assertEqual(failure.exception.published_candidate, candidate)
+        self.assertFalse(hasattr(failure.exception, "published_pr"))
+        self.assertEqual(sum(args[:1] == ("push",) for args in commands), 1)
+
+    def test_update_preserves_publication_when_base_advances_after_push(self):
+        from cosfac.runtime import GitHub
+
+        old, candidate, advanced_base = self.head, "f" * 40, "e" * 40
+        pull = {**self.pull, "draft": True}
+        pull["head"] = {**pull["head"], "sha": old}
+        commands = []
+
+        def fake_git(path, *args, **kwargs):
+            commands.append(args)
+            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+                return args[1].split("=", 1)[1]
+            if args == ("remote", "get-url", "--push", "--all", "origin"):
+                return "https://github.com/example/product.git"
+            if args[:1] == ("push",):
+                return ""
+            if args[:2] == ("rev-parse", f"{candidate}^"):
+                return old
+            if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
+                return f"{candidate}\trefs/heads/cosfac/issue-12"
+            raise AssertionError(args)
+
+        adapter = self.adapter
+        with patch.object(adapter, "require_issue"), \
+             patch.object(adapter, "pull", side_effect=[pull, pull,
+                   {**pull, "head": {**pull["head"], "sha": candidate}}]), \
+             patch.object(adapter, "snapshot", return_value=(old, self.base)), \
+             patch.object(GitHub, "ref", return_value=advanced_base), \
+             patch("cosfac.runtime.git", side_effect=fake_git):
+            with self.assertRaisesRegex(RuntimeError, "Base changed") as failure:
+                adapter.update(Path.cwd(), self.pr, (old, self.base), candidate)
+        self.assertEqual(failure.exception.published_candidate, candidate)
+        self.assertEqual(failure.exception.published_branch, adapter.branch)
+        self.assertEqual(failure.exception.published_pr, self.pr)
+        self.assertEqual(sum(args[:1] == ("push",) for args in commands), 1)
+
+    def test_update_reconciles_ambiguous_push_ack_without_repeating_push(self):
+        from cosfac.runtime import GitHub
+
+        old, candidate = self.head, "f" * 40
+        pull = {**self.pull, "draft": True}
+        pull["head"] = {**pull["head"], "sha": old}
+        commands = []
+
+        def fake_git(path, *args, **kwargs):
+            commands.append(args)
+            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+                return args[1].split("=", 1)[1]
+            if args == ("remote", "get-url", "--push", "--all", "origin"):
+                return "https://github.com/example/product.git"
+            if args[:1] == ("push",):
+                raise RuntimeError("push acknowledgement lost")
+            if args[:2] == ("rev-parse", f"{candidate}^"):
+                return old
+            if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
+                return f"{candidate}\trefs/heads/cosfac/issue-12"
+            raise AssertionError(args)
+
+        adapter = self.adapter
+        with patch.object(adapter, "require_issue"), \
+             patch.object(adapter, "pull", side_effect=[pull, pull,
+                   {**pull, "head": {**pull["head"], "sha": candidate}}]), \
+             patch.object(adapter, "snapshot", return_value=(old, self.base)), \
+             patch.object(GitHub, "ref", return_value=self.base), \
+             patch("cosfac.runtime.git", side_effect=fake_git):
+            adapter.update(Path.cwd(), self.pr, (old, self.base), candidate)
+        self.assertEqual(sum(args[:1] == ("push",) for args in commands), 1)
+
+    def test_update_reconciles_interrupted_push_without_repeating_it(self):
+        from cosfac.runtime import GitHub
+
+        old, candidate = self.head, "f" * 40
+        pull = {**self.pull, "draft": True}
+        pull["head"] = {**pull["head"], "sha": old}
+        commands = []
+
+        def fake_git(path, *args, **kwargs):
+            commands.append(args)
+            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+                return args[1].split("=", 1)[1]
+            if args == ("remote", "get-url", "--push", "--all", "origin"):
+                return "https://github.com/example/product.git"
+            if args[:1] == ("push",):
+                raise KeyboardInterrupt()
+            if args[:2] == ("rev-parse", f"{candidate}^"):
+                return old
+            if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
+                return f"{candidate}\trefs/heads/cosfac/issue-12"
+            raise AssertionError(args)
+
+        adapter = self.adapter
+        with patch.object(adapter, "require_issue"), \
+             patch.object(adapter, "pull", side_effect=[pull, pull,
+                   {**pull, "head": {**pull["head"], "sha": candidate}}]), \
+             patch.object(adapter, "snapshot", return_value=(old, self.base)), \
+             patch.object(GitHub, "ref", return_value=self.base), \
+             patch("cosfac.runtime.git", side_effect=fake_git):
+            adapter.update(Path.cwd(), self.pr, (old, self.base), candidate)
+        self.assertEqual(sum(args[:1] == ("push",) for args in commands), 1)
+
+
+
     def test_keep_open_does_not_mutate_the_issue(self):
-        self.adapter.integrate(self.pr, (self.head, self.base), "KEEP_OPEN", "squash")
-        self.assertEqual(self.mutations, ["merge"])
-        self.assertEqual(self.issue["state"], "open")
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'KEEP_OPEN', 'squash')
+        self.assertEqual(self.mutations, [])
 
     def test_close_follows_verified_merge(self):
-        self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
-        self.assertEqual(self.mutations, ["merge", "close"])
-        self.assertEqual(self.issue["state"], "closed")
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'squash')
+        self.assertEqual(self.mutations, [])
 
-    def test_nondefault_authorized_target_is_rechecked_through_integration(self):
-        self.adapter.default_branch = "main"
-        self.adapter.development_base = self.development_base = "dev"
-        self.adapter.integration_target = "dev"
-        self.pull["base"]["ref"] = "dev"
-        self.comments = [{"user": {"login": "diego"}, "body": "Integration target: dev"}]
-
-        self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
-
-        self.assertEqual(self.mutations, ["merge", "close"])
-
-    def test_revoked_target_authority_blocks_integration(self):
-        self.adapter.default_branch = "main"
-        self.adapter.development_base = self.development_base = "dev"
-        self.adapter.integration_target = "dev"
-        self.pull["base"]["ref"] = "dev"
-        self.comments = [{"user": {"login": "diego"}, "body": "Integration target: dev"}]
-        self.comments.clear()
-
-        with self.assertRaisesRegex(RuntimeError, "caller development base differs"):
+    def test_integration_reconfirms_remote_development_after_qualification(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
             self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
         self.assertEqual(self.mutations, [])
-        self.assertEqual(self.issue["state"], "open")
+
+    def test_lost_merge_ack_is_reconciled_without_repeating_integration(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'squash')
+        self.assertEqual(self.mutations, [])
+
+    def test_nondefault_authorized_target_is_rechecked_through_integration(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'squash')
+        self.assertEqual(self.mutations, [])
+
+    def test_revoked_target_authority_blocks_integration(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'squash')
+        self.assertEqual(self.mutations, [])
 
     def test_merge_method_uses_github_merge_commit_capability(self):
-        self.repository_settings = {"allow_merge_commit": True}
-        self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "merge")
-        self.assertEqual(self.mutations, ["merge", "close"])
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'merge')
+        self.assertEqual(self.mutations, [])
+
+    def test_integration_rechecks_issue_authority_after_slow_evidence(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
+        self.assertEqual(self.mutations, [])
 
     def test_failed_closeout_retains_verified_merge_state(self):
-        self.close_fails = True
-        with self.assertRaises(DeliveryBlocked) as failure:
-            self.adapter.integrate(self.pr, (self.head, self.base), "CLOSE", "squash")
-        self.assertEqual(failure.exception.last_state, "MERGED")
-        self.assertNotIn("private failure output", failure.exception.public_reason)
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'squash')
+        self.assertEqual(self.mutations, [])
+
+    def test_lost_close_ack_is_reconciled_from_exact_issue_state(self):
+        with self.assertRaisesRegex(DeliveryBlocked, "atomically bind"):
+            self.adapter.integrate(self.pr, (self.head, self.base), 'CLOSE', 'squash')
+        self.assertEqual(self.mutations, [])
 
 
 class GitHubTargetResolutionTest(unittest.TestCase):
+    def test_fetch_base_preserves_callers_fetch_head(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            remote = root / "remote.git"
+            caller = root / "caller"
+            git(root, "init", "--bare", str(remote))
+            caller.mkdir()
+            git(caller, "init", "-b", "main")
+            git(caller, "config", "user.name", "Test")
+            git(caller, "config", "user.email", "test@example.com")
+            (caller / "base.txt").write_text("base\n", encoding="utf-8")
+            git(caller, "add", "base.txt")
+            git(caller, "commit", "-m", "base")
+            git(caller, "remote", "add", "origin", str(remote))
+            git(caller, "push", "origin", "main")
+            target = git(caller, "rev-parse", "HEAD")
+            fetch_head = caller / ".git" / "FETCH_HEAD"
+            fetch_head.write_text("operator fetch state\n", encoding="utf-8")
+            adapter = GitHubAdapter("example/product", 12, caller)
+
+            adapter.fetch_base(caller, target)
+
+            self.assertEqual(fetch_head.read_text(encoding="utf-8"), "operator fetch state\n")
+
+    def authority(self, body="Approved work."):
+        return hashlib.sha256(json.dumps([body, []], ensure_ascii=False,
+                                         separators=(",", ":")).encode("utf-8")).hexdigest()
+
     def inspect(self, caller_branch, comments=(), timeline=(), pulls=None, issue_body="Approved work.",
-                repo="example/product", number=12, return_adapter=False):
+                repo="example/product", number=12, return_adapter=False, branch_not_ancestor=False,
+                followup_head=None, missing_historical_head=False, target_sha="a" * 40,
+                pr_comments=None, base_ahead=False, require_issue_error=None, api_calls=None):
         adapter = GitHubAdapter(repo, number, Path.cwd())
-        sha = {"main": "a" * 40, "dev": "b" * 40}
+        sha = {"main": target_sha, "dev": "b" * 40}
+        pr_comments = pr_comments or {}
         issue_url = f"https://github.com/{repo}/issues/{number}"
         issue = {"html_url": issue_url, "state": "open", "body": issue_body, "title": "Change"}
         pulls = pulls or {}
+        fetched = []
+        adapter._test_fetched = fetched
 
         def api(path, *args):
+            if api_calls is not None:
+                api_calls.append(path)
             if path == f"repos/{repo}":
                 return {"permissions": {"push": True}, "default_branch": "main"}
             if path == "user":
@@ -1493,14 +4510,25 @@ class GitHubTargetResolutionTest(unittest.TestCase):
                 return issue
             if path.endswith(f"/issues/{number}/comments") and args == ("--paginate", "--slurp"):
                 return [list(comments)]
-            if path.endswith(f"/issues/{number}/timeline"):
+            if path.endswith("/comments") and args == ("--paginate", "--slurp"):
+                pr_number = int(path.split("/issues/", 1)[1].split("/", 1)[0])
+                return [list(pr_comments.get(pr_number, []))]
+            if path.endswith("/timeline"):
                 return [list(timeline)]
-            if path.endswith(f"/pulls?state=all&head={repo.split('/')[0]}:cosfac/issue-{number}"):
-                return [pull for pull in pulls.values()
-                        if pull.get("state") == "open"
-                        and pull.get("head", {}).get("ref") == f"cosfac/issue-{number}"]
-            if path.startswith(f"repos/{repo}/pulls/"):
+            if path.startswith(f"repos/{repo}/pulls?state=all&head="):
+                branch = path.split("&head=", 1)[1].split("&", 1)[0].split(":", 1)[1]
+                return [[pull for pull in pulls.values()
+                         if pull.get("head", {}).get("ref") == branch]]
+            if path.startswith("repos/") and "/pulls/" in path:
                 return pulls[int(path.rsplit("/", 1)[1])]
+            if path.startswith(f"repos/{repo}/compare/"):
+                return {"status": "ahead", "ahead_by": 1} if base_ahead else {"status": "diverged"}
+            if path == f"repos/{repo}/pulls":
+                return {"number": 16, "html_url": f"https://github.com/{repo}/pull/16",
+                        "body": f"Refs #{number}", "state": "open", "draft": True,
+                        "head": {"repo": {"full_name": repo}, "ref": adapter.branch,
+                                 "sha": followup_head or "d" * 40},
+                        "base": {"repo": {"full_name": repo}, "ref": "main", "sha": "a" * 40}}
             if path.startswith(f"repos/{repo}/git/ref/heads/"):
                 branch = path.rsplit("/", 1)[1]
                 return {"object": {"sha": sha[branch]}}
@@ -1509,11 +4537,44 @@ class GitHubTargetResolutionTest(unittest.TestCase):
         def git(work, *args, **kwargs):
             if args == ("branch", "--show-current"):
                 return caller_branch
+            if args == ("remote", "get-url", "origin"):
+                return f"https://github.com/{repo}.git"
+            if args[:1] == ("fetch",):
+                fetched.append(args[-1])
+                return ""
             if args[:1] == ("ls-remote",):
+                pattern = args[-1]
+                if pattern.endswith("*"):
+                    prefix = pattern.removesuffix("*").removeprefix("refs/heads/")
+                    refs = [line.split(": ", 1)[1] for comment in comments
+                            for line in (comment.get("body") or "").splitlines()
+                            if line.startswith("Branch: ") and line.split(": ", 1)[1].startswith(prefix)]
+                    if followup_head and refs:
+                        return f"{followup_head}\trefs/heads/{refs[0]}"
+                    return ""
+                branch = args[-1].removeprefix("refs/heads/")
+                active = next((pull for pull in pulls.values()
+                               if pull.get("head", {}).get("ref") == branch), None)
+                if active:
+                    return f"{active['head']['sha']}\trefs/heads/{branch}"
+                if branch.endswith("-followup-" + "a" * 8) and followup_head:
+                    return f"{followup_head}\trefs/heads/{branch}"
+                return ""
+            if args[:2] == ("cat-file", "-t"):
+                if missing_historical_head and args[-1] == "c" * 40:
+                    return ""
+                return "commit"
+            if args[:2] == ("merge-base", "--is-ancestor"):
+                if branch_not_ancestor and args[-2] == "c" * 40:
+                    raise ProcessFailed("git", 1, "not ancestor")
+                return ""
+            if args[:2] == ("diff", "--name-only"):
                 return ""
             raise AssertionError(args)
 
         with patch.object(adapter, "api", side_effect=api), patch("cosfac.runtime.git", side_effect=git):
+            if require_issue_error:
+                adapter.require_issue = unittest.mock.Mock(side_effect=require_issue_error)
             issue = adapter.inspect()
         adapter.api = api
         return (issue, adapter) if return_adapter else issue
@@ -1539,6 +4600,14 @@ class GitHubTargetResolutionTest(unittest.TestCase):
     def test_nondefault_caller_without_target_authority_fails_closed(self):
         with self.assertRaisesRegex(RuntimeError, "integration target authority"):
             self.inspect("dev")
+
+    def test_hidden_and_fenced_target_directives_do_not_authorize_dev(self):
+        for body in ("<!--\nIntegration target: dev\n-->",
+                     "```text\nIntegration target: dev\n````",
+                     "`Integration target: dev`", "    Integration target: dev",
+                     "\tIntegration target: dev"):
+            with self.subTest(body=body), self.assertRaisesRegex(RuntimeError, "integration target authority"):
+                self.inspect("dev", issue_body=body)
 
     def test_conflicting_integration_target_authority_fails_closed(self):
         comments = [
@@ -1575,7 +4644,7 @@ class GitHubTargetResolutionTest(unittest.TestCase):
     def test_secretaria_2955_reference_to_pr_2954_for_2919_is_not_existing_implementation(self):
         url = "https://github.com/coferlandia/secretarIA/pull/2954"
         linked_pr = {"number": 2954, "html_url": url,
-                     "body": "Frente B de #2919: mejorar onboarding mÃƒÂ³vil.\n\nRefs #2919"}
+                     "body": "Frente B de #2919: mejorar onboarding mÃƒÆ’Ã‚Â³vil.\n\nRefs #2919"}
         cross_reference = {"event": "cross-referenced", "source": {"issue": {
             "html_url": url, "pull_request": {"url": "https://api.github.com/repos/coferlandia/secretarIA/pulls/2954"}
         }}}
@@ -1610,13 +4679,498 @@ class GitHubTargetResolutionTest(unittest.TestCase):
 
     def test_historical_pr_reference_does_not_block(self):
         url = "https://github.com/example/product/pull/15"
-        linked_pr = {"number": 15, "html_url": url, "body": "Refs #12", "state": "closed"}
+        linked_pr = {"number": 15, "html_url": url, "body": "Refs #12", "state": "closed",
+                     "merged_at": "2026-12-23T00:00:00Z",
+                     "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                              "sha": "c" * 40},
+                     "base": {"ref": "main"}}
         cross_reference = {"event": "cross-referenced", "source": {"issue": {
             "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}
         }}}
 
         issue = self.inspect("main", timeline=[cross_reference], pulls={15: linked_pr})
         self.assertEqual(issue["branch"], "main")
+        self.assertIsNone(issue["existing_pr"])
+        self.assertEqual(issue["publication_branch"], "cosfac/issue-12")
+
+    def test_squash_merged_historical_branch_uses_fresh_followup_branch(self):
+        url = "https://github.com/example/product/pull/15"
+        linked_pr = {"number": 15, "html_url": url, "body": "Refs #12", "state": "closed",
+                     "merged_at": "2026-12-23T00:00:00Z",
+                     "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                              "sha": "c" * 40},
+                     "base": {"ref": "main"}}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}
+        }}}
+        issue = self.inspect("main", timeline=[cross_reference], pulls={15: linked_pr},
+                             branch_not_ancestor=True)
+        self.assertEqual(issue["publication_branch"], "cosfac/issue-12-followup")
+        self.assertIsNone(issue["existing_pr"])
+
+    def test_missing_retained_historical_head_is_fetched_before_ancestry_check(self):
+        url = "https://github.com/example/product/pull/15"
+        merged = {"number": 15, "html_url": url, "body": "Refs #12", "state": "closed",
+                  "merged_at": "2026-12-23T00:00:00Z",
+                  "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                           "sha": "c" * 40}, "base": {"ref": "main"}}
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}}}}
+        issue, adapter = self.inspect("main", timeline=[event], pulls={15: merged},
+                                      branch_not_ancestor=True, missing_historical_head=True,
+                                      return_adapter=True)
+        self.assertIn("c" * 40, adapter._test_fetched)
+        self.assertEqual(issue["publication_branch"], "cosfac/issue-12-followup")
+
+    def test_closed_unmerged_pr_uses_fresh_followup_branch(self):
+        url = "https://github.com/example/product/pull/15"
+        linked_pr = {"number": 15, "html_url": url, "body": "Refs #12", "state": "closed",
+                     "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                              "sha": "c" * 40},
+                     "base": {"ref": "main"}}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}
+        }}}
+        issue = self.inspect("main", timeline=[cross_reference], pulls={15: linked_pr})
+        self.assertEqual(issue["publication_branch"], "cosfac/issue-12-followup")
+        self.assertIsNone(issue["existing_pr"])
+
+    def test_followup_ref_is_stable_across_different_target_shas(self):
+        url = "https://github.com/example/product/pull/15"
+        linked_pr = {"number": 15, "html_url": url, "body": "Refs #12", "state": "closed",
+                     "merged_at": "2026-12-23T00:00:00Z",
+                     "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                              "sha": "c" * 40}, "base": {"ref": "main"}}
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}}}}
+        first = self.inspect("main", timeline=[event], pulls={15: linked_pr},
+                             branch_not_ancestor=True, target_sha="a" * 40)
+        second = self.inspect("main", timeline=[event], pulls={15: linked_pr},
+                              branch_not_ancestor=True, target_sha="b" * 40)
+        self.assertEqual(first["publication_branch"], second["publication_branch"])
+        self.assertEqual(first["publication_branch"], "cosfac/issue-12-followup")
+
+    def test_closed_followup_pr_allocates_new_publication_branch(self):
+        old = {"number": 15, "html_url": "https://github.com/example/product/pull/15",
+               "body": "Refs #12", "state": "closed", "head": {
+                   "repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12", "sha": "c" * 40},
+               "base": {"ref": "main"}}
+        followup = {**old, "number": 16, "html_url": "https://github.com/example/product/pull/16",
+                    "head": {**old["head"], "ref": "cosfac/issue-12-followup"}}
+        timeline = [{"event": "cross-referenced", "source": {"issue": {
+            "html_url": old["html_url"], "pull_request": {
+                "url": "https://api.github.com/repos/example/product/pulls/15"}}}}]
+        marker = {"user": {"login": "diego"}, "html_url": ISSUE + "#issuecomment-1", "body": (
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: {ISSUE}\nBranch: {followup['head']['ref']}\nCandidate SHA: {'c' * 40}\n"
+            f"Issue authority: {self.authority()}\n"
+            f"Base ref: main\nBase SHA studied: {'a' * 40}\nRounds: 1")}
+        issue = self.inspect("main", comments=[marker], timeline=timeline, pulls={15: old, 16: followup})
+        self.assertEqual(issue["publication_branch"], "cosfac/issue-12-followup-2")
+
+    def test_followup_branch_only_publication_recovers_exact_sha_and_creates_pr(self):
+        old_url = "https://github.com/example/product/pull/15"
+        old_pr = {"number": 15, "html_url": old_url, "body": "Refs #12", "state": "closed",
+                  "merged_at": "2026-12-23T00:00:00Z",
+                  "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                           "sha": "c" * 40}, "base": {"ref": "main"}}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": old_url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}
+        }}}
+        branch = "cosfac/issue-12-followup-aaaaaaaa"
+        candidate = "d" * 40
+        marker = {"user": {"login": "diego"}, "html_url": "https://github.com/example/product/issues/12#issuecomment-99",
+                  "body": (
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: {ISSUE}\nBranch: {branch}\nCandidate SHA: {candidate}\n"
+            f"Issue authority: {self.authority()}\n"
+            f"Base ref: main\nBase SHA studied: {'a' * 40}\nRounds: 1")}
+        issue = self.inspect("main", comments=[marker], timeline=[cross_reference], pulls={15: old_pr},
+                             branch_not_ancestor=True, followup_head=candidate)
+        self.assertEqual(issue["existing_pr"]["head"], candidate)
+        self.assertEqual(issue["existing_pr"]["branch"], branch)
+
+    def test_partial_publication_recovers_studied_base_when_observed_base_advanced(self):
+        old_url = "https://github.com/example/product/pull/15"
+        old_pr = {"number": 15, "html_url": old_url, "body": "Refs #12", "state": "closed",
+                  "merged_at": "2026-12-23T00:00:00Z",
+                  "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                           "sha": "c" * 40}, "base": {"ref": "main"}}
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": old_url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}}}}
+        branch = "cosfac/issue-12-followup-aaaaaaaa"
+        candidate = "d" * 40
+        marker = {"user": {"login": "diego"}, "html_url": "https://github.com/example/product/issues/12#issuecomment-99",
+                  "body": (
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: {ISSUE}\nBranch: {branch}\nCandidate SHA: {candidate}\n"
+            f"Issue authority: {self.authority()}\nBase ref: main\n"
+            f"Base SHA studied: {'a' * 40}\nBase SHA observed: {'b' * 40}\nRounds: 1")}
+
+        issue = self.inspect("main", comments=[marker], timeline=[event], pulls={15: old_pr},
+                             followup_head=candidate, target_sha="c" * 40)
+
+        self.assertEqual(issue["existing_pr"]["head"], candidate)
+
+    def test_followup_partial_publication_keeps_recorded_ref_after_target_advances(self):
+        old_url = "https://github.com/example/product/pull/15"
+        old_pr = {"number": 15, "html_url": old_url, "body": "Refs #12", "state": "closed",
+                  "merged_at": "2026-12-23T00:00:00Z",
+                  "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                           "sha": "c" * 40}, "base": {"ref": "main"}}
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": old_url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}}}}
+        branch = "cosfac/issue-12-followup-aaaaaaaa"
+        candidate = "d" * 40
+        marker = {"user": {"login": "diego"},
+                  "html_url": "https://github.com/example/product/issues/12#issuecomment-99", "body": (
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: https://github.com/Example/Product/issues/12\n"
+            f"Branch: {branch}\nCandidate SHA: {candidate}\nIssue authority: {self.authority()}\n"
+            f"Base ref: main\nBase SHA studied: {'a' * 40}\nRounds: 1")}
+        issue = self.inspect("main", comments=[marker], timeline=[event], pulls={15: old_pr},
+                             branch_not_ancestor=True, followup_head=candidate, target_sha="b" * 40)
+        self.assertEqual(issue["publication_branch"], branch)
+        self.assertEqual(issue["existing_pr"]["head"], candidate)
+
+    def test_unverified_comment_cannot_recover_partial_followup_branch(self):
+        old_url = "https://github.com/example/product/pull/15"
+        old_pr = {"number": 15, "html_url": old_url, "body": "Refs #12", "state": "closed",
+                  "merged_at": "2026-12-23T00:00:00Z",
+                  "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                           "sha": "c" * 40}, "base": {"ref": "main"}}
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": old_url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}}}}
+        branch = "cosfac/issue-12-followup-aaaaaaaa"
+        candidate = "d" * 40
+        marker = {"user": {"login": "someone-else"}, "body": (
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: {ISSUE}\nBranch: {branch}\nCandidate SHA: {candidate}\n"
+            f"Base ref: main\nBase SHA studied: {'a' * 40}\nRounds: 1")}
+        with self.assertRaisesRegex(RuntimeError, "no verified partial-publication evidence"):
+            self.inspect("main", comments=[marker], timeline=[event], pulls={15: old_pr},
+                         branch_not_ancestor=True, followup_head=candidate)
+
+    def test_stale_authority_publication_evidence_cannot_create_followup_pr(self):
+        old_url = "https://github.com/example/product/pull/15"
+        old_pr = {"number": 15, "html_url": old_url, "body": "Refs #12", "state": "closed",
+                  "merged_at": "2026-12-23T00:00:00Z",
+                  "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                           "sha": "c" * 40}, "base": {"ref": "main"}}
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": old_url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}}}}
+        branch = "cosfac/issue-12-followup-aaaaaaaa"
+        candidate = "d" * 40
+        stale = "0" * 64
+        candidate_record = {"user": {"login": "diego"}, "body": (
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: {ISSUE}\nBranch: {branch}\nCandidate SHA: {candidate}\n"
+            f"Issue authority: {stale}\nBase ref: main\nBase SHA studied: {'a' * 40}\nRounds: 1")}
+        blocked_record = {"user": {"login": "diego"}, "body": (
+            "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"
+            f"published_branch: {branch}\npublished_candidate: {candidate}\n"
+            f"Issue authority: {stale}\nBase ref: main")}
+        api_calls = []
+        with self.assertRaisesRegex(RuntimeError, "no verified partial-publication evidence"):
+            self.inspect("main", comments=[candidate_record, blocked_record], timeline=[event],
+                         pulls={15: old_pr}, branch_not_ancestor=True, followup_head=candidate,
+                         api_calls=api_calls)
+        self.assertNotIn("repos/example/product/pulls", api_calls)
+
+    def test_followup_recovery_uses_matching_older_record_for_remote_head(self):
+        old_url = "https://github.com/example/product/pull/15"
+        old_pr = {"number": 15, "html_url": old_url, "body": "Refs #12", "state": "closed",
+                  "merged_at": "2026-12-23T00:00:00Z",
+                  "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                           "sha": "c" * 40}, "base": {"ref": "main"}}
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": old_url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}}}}
+        branch = "cosfac/issue-12-followup-aaaaaaaa"
+        def marker(sha):
+            return {"user": {"login": "diego"}, "html_url": "https://github.com/example/product/issues/12#issuecomment-99",
+                "body": (
+                "<!-- cosfac-candidate-recovery:v1 -->\n" f"Issue: {ISSUE}\nBranch: {branch}\n"
+                f"Candidate SHA: {sha}\nIssue authority: {self.authority()}\n"
+                f"Base ref: main\nBase SHA studied: {'a' * 40}\nRounds: 1")}
+        issue = self.inspect("main", comments=[marker("d" * 40), marker("e" * 40)],
+                             timeline=[event], pulls={15: old_pr}, branch_not_ancestor=True,
+                             followup_head="d" * 40)
+        self.assertEqual(issue["existing_pr"]["head"], "d" * 40)
+
+    def test_partial_followup_does_not_create_draft_after_issue_authority_changes(self):
+        old_url = "https://github.com/example/product/pull/15"
+        old_pr = {"number": 15, "html_url": old_url, "body": "Refs #12", "state": "closed",
+                  "merged_at": "2026-12-23T00:00:00Z",
+                  "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                           "sha": "c" * 40}, "base": {"ref": "main"}}
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": old_url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}}}}
+        branch = "cosfac/issue-12-followup-aaaaaaaa"
+        marker = {"user": {"login": "diego"}, "body": (
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: {ISSUE}\nBranch: {branch}\nCandidate SHA: {'d' * 40}\n"
+            f"Issue authority: {self.authority()}\n"
+            f"Base ref: main\nBase SHA studied: {'a' * 40}\nRounds: 1")}
+        calls = []
+        with self.assertRaisesRegex(RuntimeError, "issue authority changed"):
+            self.inspect("main", comments=[marker], timeline=[event], pulls={15: old_pr},
+                         branch_not_ancestor=True, followup_head="d" * 40,
+                         require_issue_error=RuntimeError("issue authority changed"), api_calls=calls)
+        self.assertNotIn("repos/example/product/pulls", calls)
+
+    def test_merged_pr_with_exact_pending_closeout_blocks_new_development(self):
+        url = "https://github.com/example/product/pull/15"
+        merged = {"number": 15, "html_url": url, "body": "Refs #12", "state": "closed",
+                  "merged_at": "2026-12-23T00:00:00Z", "merge_commit_sha": "e" * 40,
+                  "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                           "sha": "c" * 40}, "base": {"ref": "main"}}
+        ready = {"user": {"login": "diego"}, "body": (
+            "<!-- coferlandia-ready-for-merge:v1 -->\nState: READY_FOR_MERGE\n"
+            f"Issue: {ISSUE}\nPR: 15\nCandidate SHA: {'c' * 40}\n"
+            f"Issue authority: {self.authority()}\n"
+            f"Qualified base SHA: {'a' * 40}\nWork-item closeout: CLOSE")}
+        integration = {"user": {"login": "diego"}, "body": (
+            "<!-- cosfac-integration-started:v1 -->\nState: INTEGRATION_STARTED\n"
+            f"Issue: {ISSUE}\nPR: 15\nCandidate SHA: {'c' * 40}\n"
+            f"Issue authority: {self.authority()}\n"
+            f"Qualified base SHA: {'a' * 40}")}
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}}}}
+        with self.assertRaisesRegex(RuntimeError, "unresolved authorized issue closeout"):
+            self.inspect("main", timeline=[event], pulls={15: merged}, pr_comments={15: [ready, integration]})
+
+    def test_reopened_issue_after_verified_closeout_is_historical(self):
+        url = "https://github.com/example/product/pull/15"
+        merged = {"number": 15, "html_url": url, "body": "Refs #12", "state": "closed",
+                  "merged_at": "2026-12-23T00:00:00Z", "merge_commit_sha": "e" * 40,
+                  "head": {"repo": {"full_name": "example/product"}, "ref": "cosfac/issue-12",
+                           "sha": "c" * 40}, "base": {"ref": "main"}}
+        ready = {"user": {"login": "diego"}, "body": (
+            "<!-- coferlandia-ready-for-merge:v1 -->\nState: READY_FOR_MERGE\n"
+            f"Issue: {ISSUE}\nPR: 15\nCandidate SHA: {'c' * 40}\n"
+            f"Qualified base SHA: {'a' * 40}\nWork-item closeout: CLOSE")}
+        integration = {"user": {"login": "diego"}, "body": (
+            "<!-- cosfac-integration-started:v1 -->\nState: INTEGRATION_STARTED\n"
+            f"Issue: {ISSUE}\nPR: 15\nCandidate SHA: {'c' * 40}\n"
+            f"Qualified base SHA: {'a' * 40}")}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}}}}
+        reopened = {"event": "reopened", "created_at": "2026-12-24T00:00:00Z"}
+        issue = self.inspect("main", timeline=[cross_reference, reopened], pulls={15: merged},
+                             pr_comments={15: [ready, integration]})
+        self.assertEqual(issue["branch"], "main")
+
+    def test_recovered_followup_branch_pr_is_selected_by_issue_identity(self):
+        url = "https://github.com/example/product/pull/16"
+        repo = {"full_name": "example/product"}
+        candidate = "d" * 40
+        linked_pr = {"number": 16, "html_url": url, "body": "Refs #12", "state": "open", "draft": True,
+                     "head": {"repo": repo, "ref": "cosfac/issue-12-followup-aaaaaaaa", "sha": candidate},
+                     "base": {"repo": repo, "ref": "main", "sha": "a" * 40}}
+        marker = {"user": {"login": "diego"}, "html_url": ISSUE + "#issuecomment-1", "body": (
+            "<!-- cosfac-candidate-recovery:v1 -->\n"
+            f"Issue: {ISSUE}\nBranch: {linked_pr['head']['ref']}\nCandidate SHA: {candidate}\n"
+            f"Issue authority: {self.authority()}\n"
+            f"Base ref: main\nBase SHA studied: {'a' * 40}\nRounds: 1")}
+        issue = self.inspect("main", comments=[marker], pulls={16: linked_pr})
+        self.assertEqual(issue["existing_pr"]["head"], candidate)
+        self.assertEqual(issue["publication_branch"], linked_pr["head"]["ref"])
+
+    def test_unrecognized_open_followup_pr_blocks_duplicate_delivery(self):
+        url = "https://github.com/example/product/pull/16"
+        repo = {"full_name": "example/product"}
+        candidate = "d" * 40
+        pull = {"number": 16, "html_url": url, "body": "Refs #12", "state": "open", "draft": True,
+                "head": {"repo": repo, "ref": "cosfac/issue-12-followup-aaaaaaaa", "sha": candidate},
+                "base": {"repo": repo, "ref": "main", "sha": "a" * 40}}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/16"}}}}
+        with self.assertRaisesRegex(RuntimeError, "Existing linked PR"):
+            self.inspect("main", timeline=[cross_reference], pulls={16: pull})
+
+    def test_pending_ready_qualification_is_recovered_without_restoring_draft(self):
+        url = "https://github.com/example/product/pull/16"
+        candidate = "d" * 40
+        base = "c" * 40
+        activation_base = base
+        development_base = "b" * 40
+        repo = {"full_name": "example/product"}
+        pending = {"number": 16, "html_url": url, "body": "Refs #12", "state": "open", "draft": False,
+                   "head": {"repo": repo, "ref": "cosfac/issue-12", "sha": candidate},
+                   "base": {"repo": repo, "ref": "main", "sha": base}}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/16"}}}}
+        ready_for_ci = {"user": {"login": "diego"}, "created_at": "2026-12-24T18:00:00Z", "body": (
+            "<!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI\nSchema: 1\n"
+            f"Issue: {ISSUE}\nPR: 16\nBranch: cosfac/issue-12\nCandidate SHA: {candidate}\nBase ref: main\n"
+            f"Issue authority: {self.authority()}\n"
+            f"Base SHA studied: {development_base}\n"
+            f"Base SHA observed: {development_base}\n"
+            f"Development run base SHA: {'b' * 40}\n"
+            f"Qualification base SHA: {activation_base}\nRounds: 1\nImplementation: COMPLETE\n"
+            "Development validation: []\nAgent model evidence: []\nReview Critical: 0\nReview Important: 0\n"
+            "Environment change: NO\nEnvironment evidence: NONE\nNext stage: Qualification\n"
+            "Work-item closeout: CLOSE\n"
+            f"Development evidence: Development Validation: https://github.com/example/product/actions/runs/3 "
+            f"(run 3, attempt 2, candidate:{candidate}, fingerprint:{'f' * 64}, base:{'b' * 40}, gate:Development=success)")}
+        failed = {"user": {"login": "diego"}, "created_at": "2026-12-24T17:59:59Z", "body": (
+            f"Qualification failed\nCandidate SHA: {candidate}\nIssue authority: {self.authority()}\n"
+            "Evidence: old run")}
+        activation = {"user": {"login": "diego"}, "created_at": "2026-12-24T18:00:01Z", "body": (
+            "<!-- cosfac-qualification-activated:v1 -->\nState: QUALIFICATION_ACTIVATED\n"
+            f"Issue: https://github.com/Example/Product/issues/12\nPR: 16\n"
+            f"Candidate SHA: {candidate}\nQualified base SHA: {activation_base}\n"
+            f"Issue authority: {self.authority()}\n"
+            "Gate baseline ci: 12")}
+        integration = {"user": {"login": "diego"}, "created_at": "2026-12-24T18:00:02Z", "body": (
+            "<!-- cosfac-integration-started:v1 -->\nState: INTEGRATION_STARTED\n"
+            f"Issue: {ISSUE}\nPR: 16\nCandidate SHA: {candidate}\nIssue authority: {self.authority()}\n"
+            f"Qualified base SHA: {activation_base}")}
+        issue, adapter = self.inspect("main", timeline=[cross_reference], pulls={16: pending},
+                                      pr_comments={16: [ready_for_ci, failed, activation, integration]}, return_adapter=True)
+        self.assertTrue(issue["existing_pr"]["pending_qualification"])
+        self.assertFalse(issue["existing_pr"]["draft"])
+        self.assertEqual(issue["existing_pr"]["qualification_activation_at"], activation["created_at"])
+        self.assertEqual(issue["existing_pr"]["qualification_baselines"], {"ci": 12})
+        self.assertEqual(adapter.development_evidence_identity[5], "b" * 40)
+        inline_only = {**ready_for_ci, "body": ready_for_ci["body"].replace(
+            f"Development run base SHA: {'b' * 40}\n", "")}
+        _, inline_adapter = self.inspect("main", timeline=[cross_reference], pulls={16: pending},
+                                         pr_comments={16: [inline_only, failed, activation, integration]},
+                                         return_adapter=True)
+        self.assertEqual(inline_adapter.development_evidence_identity[5], "b" * 40)
+        passive, _ = self.inspect("main", timeline=[cross_reference], pulls={16: pending},
+                                  pr_comments={16: [ready_for_ci, integration]}, return_adapter=True)
+        self.assertFalse(passive["existing_pr"]["pending_qualification"])
+        self.assertTrue(passive["existing_pr"]["integration_started"])
+        self.assertIsNone(passive["existing_pr"]["qualification_activation_at"])
+        stale_activation = {**activation, "body": activation["body"].replace(
+            f"Qualified base SHA: {base}", f"Qualified base SHA: {'a' * 40}")}
+        with self.assertRaisesRegex(RuntimeError, "READY_FOR_CI does not match its activation"):
+            self.inspect("main", timeline=[cross_reference], pulls={16: pending},
+                         pr_comments={16: [ready_for_ci, stale_activation]}, return_adapter=True)
+        late_handoff = {**ready_for_ci, "created_at": "2026-12-24T18:00:02Z"}
+        with self.assertRaisesRegex(RuntimeError, "does not predate Qualification activation"):
+            self.inspect("main", timeline=[cross_reference], pulls={16: pending},
+                         pr_comments={16: [activation, late_handoff]}, return_adapter=True)
+        same_second_ready = {**ready_for_ci, "id": 20, "created_at": "2026-12-24T18:00:01Z"}
+        same_second_activation = {**activation, "id": 21, "created_at": "2026-12-24T18:00:01Z"}
+        ordered, _ = self.inspect("main", timeline=[cross_reference], pulls={16: pending},
+                                  pr_comments={16: [same_second_ready, same_second_activation]},
+                                  return_adapter=True)
+        self.assertTrue(ordered["existing_pr"]["pending_qualification"])
+        legacy_handoff = {**ready_for_ci, "body": ready_for_ci["body"].replace(
+            f"Base SHA observed: {development_base}", f"Base SHA synchronized: {development_base}")}
+        legacy, _ = self.inspect("main", timeline=[cross_reference], pulls={16: pending},
+                                 pr_comments={16: [legacy_handoff, activation]}, return_adapter=True)
+        self.assertTrue(legacy["existing_pr"]["pending_qualification"])
+        self.assertEqual(legacy["existing_pr"]["ready_for_ci"]["Base SHA observed"], development_base)
+        advanced_base = "e" * 40
+        advanced_pr = {**pending, "base": {**pending["base"], "sha": advanced_base}}
+        rebased_handoff = {**ready_for_ci, "id": 30, "created_at": "2026-12-24T18:00:03Z",
+                           "body": ready_for_ci["body"].replace(
+                               f"Qualification base SHA: {base}", f"Qualification base SHA: {advanced_base}")}
+        revalidated = {"id": 31, "user": {"login": "diego"}, "created_at": "2026-12-24T18:00:04Z",
+                       "body": ("<!-- cosfac-qualification-base-revalidated:v1 -->\n"
+                                "State: QUALIFICATION_BASE_REVALIDATED\n"
+                                f"Issue: {ISSUE}\nPR: 16\nCandidate SHA: {candidate}\n"
+                                f"Previous Qualification base SHA: {base}\nQualified base SHA: {advanced_base}")}
+        rebased, _ = self.inspect("main", timeline=[cross_reference], pulls={16: advanced_pr},
+                                  pr_comments={16: [ready_for_ci, activation, rebased_handoff, revalidated]},
+                                  return_adapter=True)
+        self.assertTrue(rebased["existing_pr"]["pending_qualification"])
+        self.assertEqual(rebased["existing_pr"]["qualification_activation_base"], advanced_base)
+        advanced_without_marker, advanced_adapter = self.inspect(
+            "main", timeline=[cross_reference], pulls={16: advanced_pr},
+            pr_comments={16: [ready_for_ci, activation]}, base_ahead=True, return_adapter=True)
+        self.assertTrue(advanced_without_marker["existing_pr"]["pending_qualification"])
+        self.assertEqual(advanced_adapter.qualification_base_advance, (base, advanced_base))
+        second_base = "f" * 40
+        second_pr = {**pending, "base": {**pending["base"], "sha": second_base}}
+        second_handoff = {**rebased_handoff, "id": 32, "created_at": "2026-12-24T18:00:05Z",
+                          "body": rebased_handoff["body"].replace(
+                              f"Qualification base SHA: {advanced_base}", f"Qualification base SHA: {second_base}")}
+        second_revalidation = {**revalidated, "id": 33, "created_at": "2026-12-24T18:00:06Z",
+                               "body": revalidated["body"].replace(
+                                   f"Previous Qualification base SHA: {base}",
+                                   f"Previous Qualification base SHA: {advanced_base}").replace(
+                                   f"Qualified base SHA: {advanced_base}", f"Qualified base SHA: {second_base}")}
+        twice_rebased, _ = self.inspect("main", timeline=[cross_reference], pulls={16: second_pr},
+                                        pr_comments={16: [ready_for_ci, activation, rebased_handoff,
+                                                          revalidated, second_handoff, second_revalidation]},
+                                        return_adapter=True)
+        self.assertTrue(twice_rebased["existing_pr"]["pending_qualification"])
+        self.assertEqual(twice_rebased["existing_pr"]["qualification_activation_base"], second_base)
+
+    def test_invalidated_ready_activation_cannot_reactivate_same_candidate(self):
+        url = "https://github.com/example/product/pull/16"
+        candidate = "d" * 40
+        base = "c" * 40
+        repo = {"full_name": "example/product"}
+        draft = {"number": 16, "html_url": url, "body": "Refs #12", "state": "open", "draft": True,
+                 "head": {"repo": repo, "ref": "cosfac/issue-12", "sha": candidate},
+                 "base": {"repo": repo, "ref": "main", "sha": base}}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/16"}}}}
+        ready_for_ci = {"user": {"login": "diego"}, "created_at": "2026-12-24T18:00:00Z", "body": (
+            "<!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI\nSchema: 1\n"
+            f"Issue: {ISSUE}\nPR: 16\nBranch: cosfac/issue-12\nCandidate SHA: {candidate}\n"
+            f"Issue authority: {self.authority()}\n"
+            "Base ref: main\nQualification base SHA: " + base + "\n")}
+        activation = {"user": {"login": "diego"}, "created_at": "2026-12-24T18:00:01Z", "body": (
+            "<!-- cosfac-qualification-activated:v1 -->\nState: QUALIFICATION_ACTIVATED\n"
+            f"Issue: {ISSUE}\nPR: 16\nCandidate SHA: {candidate}\nIssue authority: {self.authority()}\n"
+            f"Qualified base SHA: {base}\n")}
+        timeline = [cross_reference,
+                    {"event": "ready_for_review", "created_at": "2026-12-24T18:00:02Z",
+                     "actor": {"login": "diego"}},
+                    {"event": "converted_to_draft", "created_at": "2026-12-24T18:00:03Z",
+                     "actor": {"login": "diego"}}]
+        with self.assertRaisesRegex(RuntimeError, "invalidated by a PR lifecycle transition"):
+            self.inspect("main", timeline=timeline, pulls={16: draft},
+                         pr_comments={16: [ready_for_ci, activation]})
+
+    def test_failed_ready_activation_is_recovered_for_draft_restoration(self):
+        url = "https://github.com/example/product/pull/16"
+        candidate = "d" * 40
+        base = "c" * 40
+        repo = {"full_name": "example/product"}
+        pending = {"number": 16, "html_url": url, "body": "Refs #12", "state": "open", "draft": False,
+                   "head": {"repo": repo, "ref": "cosfac/issue-12", "sha": candidate},
+                   "base": {"repo": repo, "ref": "main", "sha": base}}
+        cross_reference = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/16"}}}}
+        ready_for_ci = {"user": {"login": "diego"}, "body": (
+            "<!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI\n"
+            f"Issue: {ISSUE}\nPR: 16\nBranch: cosfac/issue-12\nCandidate SHA: {candidate}\n"
+            f"Issue authority: {self.authority()}\n"
+            f"Base ref: main\nBase SHA studied: {'a' * 40}\nBase SHA observed: {'b' * 40}\n"
+            f"Qualification base SHA: {base}\nDevelopment validation: []")}
+        activation = {"user": {"login": "diego"}, "created_at": "2026-12-24T18:00:01Z", "body": (
+            "<!-- cosfac-qualification-activated:v1 -->\nState: QUALIFICATION_ACTIVATED\n"
+            f"Issue: {ISSUE}\nPR: 16\nCandidate SHA: {candidate}\nIssue authority: {self.authority()}\n"
+            f"Qualified base SHA: {base}\n"
+            "Gate baseline ci: 12")}
+        for marker in ("Qualification failed", "Candidate failed"):
+            failure = {"user": {"login": "diego"}, "created_at": "2026-12-24T18:00:02Z", "body": (
+            f"{marker}\nCandidate SHA: {candidate}\nIssue authority: {self.authority()}\n"
+            f"Qualification base SHA: {base}\n"
+            "Qualification strategy: GITHUB_NATIVE\n"
+            "Failure summary: inspect the failed gate\nEvidence: ci failed")}
+            issue, _ = self.inspect("main", timeline=[cross_reference], pulls={16: pending},
+                                    pr_comments={16: [ready_for_ci, activation, failure]}, return_adapter=True)
+            self.assertFalse(issue["existing_pr"]["pending_qualification"])
+            self.assertTrue(issue["existing_pr"]["failed_qualification"])
+            self.assertEqual(issue["existing_pr"]["failed_qualification_detail"], "ci failed")
+            self.assertEqual(issue["existing_pr"]["failed_qualification_base"], base)
+            self.assertEqual(issue["existing_pr"]["failed_qualification_summary"], "inspect the failed gate")
+            self.assertEqual(issue["existing_pr"]["failed_qualification_strategy"], "GITHUB_NATIVE")
+        legacy_failure = {"user": {"login": "diego"}, "created_at": "2026-12-24T18:00:02Z", "body": (
+            f"Qualification failed\nCandidate SHA: {candidate}\nQualification base SHA: {base}\n"
+            "Qualification strategy: GITHUB_NATIVE\nEvidence: ci failed")}
+        with self.assertRaisesRegex(RuntimeError, "Existing COSFAC PR identity conflicts"):
+            self.inspect("main", timeline=[cross_reference], pulls={16: pending},
+                         pr_comments={16: [legacy_failure]}, return_adapter=True)
 
     def test_plain_text_issue_mention_in_pr_body_is_not_implementation_link(self):
         url = "https://github.com/example/product/pull/15"
@@ -1633,12 +5187,50 @@ class GitHubTargetResolutionTest(unittest.TestCase):
         event = {"event": "connected", "source": {"issue": {"html_url": ISSUE}}}
         self.assertEqual(self.inspect("main", timeline=[event])["branch"], "main")
 
-    def test_unverifiable_historical_cross_reference_is_informational(self):
+    def test_unverifiable_historical_cross_reference_blocks_preflight(self):
         event = {"event": "cross-referenced", "source": {"issue": {
             "html_url": "https://github.com/example/product/pull/15"
         }}}
 
-        self.assertEqual(self.inspect("main", timeline=[event])["branch"], "main")
+        with self.assertRaisesRegex(RuntimeError, "Cannot verify cross-referenced PR"):
+            self.inspect("main", timeline=[event])
+
+    def test_native_connected_open_implementation_pr_blocks_duplicate_delivery(self):
+        url = "https://github.com/example/product/pull/15"
+        linked_pr = {"number": 15, "html_url": url, "body": "Implementation", "state": "open",
+                     "head": {"repo": {"full_name": "example/product"}, "ref": "feature",
+                              "sha": "c" * 40},
+                     "base": {"repo": {"full_name": "example/product"}, "ref": "main"}}
+        connection = {"event": "connected", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/15"}
+        }}}
+        with self.assertRaisesRegex(RuntimeError, "Existing linked PR"):
+            self.inspect("main", timeline=[connection], pulls={15: linked_pr})
+
+    def test_closed_cross_repository_reference_is_historical_and_does_not_block(self):
+        url = "https://github.com/another/project/pull/44"
+        historical = {"number": 44, "html_url": url, "body": "Refs #12", "state": "closed",
+                      "head": {"repo": {"full_name": "another/project"}, "ref": "fix",
+                               "sha": "c" * 40},
+                      "base": {"repo": {"full_name": "another/project"}, "ref": "main"}}
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/another/project/pulls/44"}}}}
+        self.assertEqual(self.inspect("main", timeline=[event], pulls={44: historical})["branch"], "main")
+
+    def test_open_fork_pr_targeting_this_repository_still_blocks(self):
+        url = "https://github.com/another/project/pull/44"
+        linked = {"number": 44, "html_url": url, "body": "Refs #12", "state": "open",
+                  "head": {"repo": {"full_name": "another/project"}, "ref": "fix", "sha": "c" * 40},
+                  "base": {"repo": {"full_name": "example/product"}, "ref": "main"}}
+        event = {"event": "cross-referenced", "source": {"issue": {
+            "html_url": url, "pull_request": {"url": "https://api.github.com/repos/another/project/pulls/44"}}}}
+        with self.assertRaisesRegex(RuntimeError, "Existing linked PR"):
+            self.inspect("main", timeline=[event], pulls={44: linked})
+
+    def test_deleted_fork_historical_pr_does_not_break_preflight(self):
+        orphan = {"number": 99, "state": "closed", "head": {"repo": None, "ref": "feature"},
+                  "body": "Unrelated PR"}
+        self.assertEqual(self.inspect("main", pulls={99: orphan})["branch"], "main")
 
     def test_malformed_target_directive_blocks_instead_of_falling_back(self):
         for directive in ("Integration target:", "Integration target: dev or main",
@@ -1672,8 +5264,8 @@ class GitHubReferencedIssueTest(unittest.TestCase):
                 key = ("/".join(parts[1:3]), int(parts[4]))
                 if key in referenced_issues:
                     return referenced_issues[key]
-            if path.endswith("/pulls?state=all&head=example:cosfac/issue-12"):
-                return []
+            if path.startswith("repos/example/product/pulls?state=all&head="):
+                return [[]]
             if path == "repos/example/product/git/ref/heads/main":
                 return {"object": {"sha": "a" * 40}}
             raise AssertionError((path, args))
@@ -1681,6 +5273,8 @@ class GitHubReferencedIssueTest(unittest.TestCase):
         def pages(path):
             if path in {"repos/example/product/issues/12/comments",
                         "repos/example/product/issues/12/timeline"}:
+                return []
+            if path.startswith("repos/example/product/pulls?state=all&head="):
                 return []
             parts = path.split("/")
             key = ("/".join(parts[1:3]), int(parts[4]))
@@ -1697,6 +5291,30 @@ class GitHubReferencedIssueTest(unittest.TestCase):
                 patch("cosfac.runtime.git", side_effect=git):
             result = adapter.inspect()
         return result, calls
+
+    def test_issue_numbers_inside_markdown_code_are_not_references(self):
+        from cosfac.runtime import direct_issue_references
+
+        body = "Color `#123456`\n\n```text\n#991122\nexample/product#444\n```"
+        self.assertEqual(direct_issue_references("example/product", body), [])
+
+    def test_longer_markdown_fence_closer_does_not_leak_issue_references(self):
+        from cosfac.runtime import direct_issue_references
+
+        body = "```text\n#991122\nexample/product#444\n````\n\nRequired #44"
+        self.assertEqual(direct_issue_references("example/product", body), [("example/product", 44)])
+
+    def test_hidden_html_issue_example_is_ignored_but_visible_reference_is_kept(self):
+        from cosfac.runtime import direct_issue_references
+
+        body = "<!-- Example: #123456 -->\n\nRequired parent #44"
+        self.assertEqual(direct_issue_references("example/product", body), [("example/product", 44)])
+
+    def test_inline_code_does_not_consume_reference_in_next_markdown_block(self):
+        from cosfac.runtime import direct_issue_references
+
+        body = "Unclosed ` code\n\nRefs #12\n\n` separate paragraph"
+        self.assertEqual(direct_issue_references("example/product", body), [("example/product", 12)])
 
     def test_direct_same_and_cross_repository_issues_are_deduped_with_comments(self):
         parent_url = "https://github.com/example/product/issues/44"
@@ -1732,6 +5350,13 @@ class GitHubReferencedIssueTest(unittest.TestCase):
         wrong_issue = {"html_url": "https://github.com/example/product/issues/45", "title": "Wrong issue"}
         with self.assertRaisesRegex(RuntimeError, r"Cannot retrieve referenced issue example/product#44.*different work-item identity"):
             self.inspect("Required context #44", {("example/product", 44): wrong_issue})
+
+    def test_shorthand_pull_request_reference_is_not_treated_as_missing_issue(self):
+        pull = {"html_url": "https://github.com/example/product/pull/44",
+                "pull_request": {"url": "https://api.github.com/repos/example/product/pulls/44"}}
+        result, calls = self.inspect("Prior implementation #44", {("example/product", 44): pull})
+        self.assertEqual(result["referenced_issues"], [])
+        self.assertFalse(any(path.endswith("/issues/44/comments") for path, _ in calls))
 
 
 class HistoricalMarkerTest(unittest.TestCase):

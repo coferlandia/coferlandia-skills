@@ -196,13 +196,13 @@ AGENTS.md        Entry point for agents
 <!-- coferlandia-latest-release:start -->
 ## Latest release
 
-**v2.40.0 — 2026-12-22**
+**v2.41.0 — 2026-12-25**
 
 | Changed skill | Version | Main change |
 |---|---:|---|
-| coferlandia-ci-adapter | 1.6.0 | Adds an optional fingerprinted Development workspace_setup contract and safely prepares repository-declared local runtimes before Developer dispatch. |
-| software-development | 4.21 | Defines a bounded technical-sufficiency assessment that preserves direct execution, blocks unavailable real evidence and inaccessible required sources, and applies decomposition gates only to decomposed work. |
-| coferlandia-project-manager | 0.12.0 | Clarifies that the PM may use technical-sufficiency criteria while retaining workflow selection and direct-plan execution. |
+| coferlandia-ci-adapter | 1.7.0 | Adds workspace preparation, tightens candidate-bound resumption and review handoffs, and keeps eligible label-triggered validation runs from canceling in-flight runs. |
+| software-development | 4.22 | Defines bounded technical sufficiency and preserves direct execution while requiring real evidence for validation and review decisions. |
+| coferlandia-project-manager | 0.13.0 | Applies technical-sufficiency criteria while retaining explicit workflow selection and direct-plan execution. |
 
 [Read the complete release notes](./RELEASE-NOTES.md)
 <!-- coferlandia-latest-release:end -->
@@ -252,14 +252,24 @@ absence of active COSFAC work or another open PR that canonically references the
 Integrated/closed PRs, historical links, and prior COSFAC comments are informational and do
 not block a new run. Administrative irregularities produce a warning when useful and the run
 continues if the active checks pass.
+The workspace lock coordinates invocations that share the same workspace parent. Separate
+machines are not coordinated; their local work can overlap, while publication leases prevent
+overwriting a remote branch.
 
-COSFAC uses a disposable checkout and a fresh read-only Codex review. Progress goes to
-stderr. Stdout contains JSON with the state, issue, PR, exact candidate and validation
-evidence. Exit 0 means `PR_READY` or, with `--integrate`, verified `COMPLETE`. On
-`BLOCKED`, inspect the reason, issue comment and preserved checkout before retrying.
+Analyst and Planner remain outside COSFAC V0 and prepare the approved issue contract.
+Their pilot allocation is GPT-6.2 Sol Medium for Analyst and GPT-6.2 Sol High for Planner.
+COSFAC uses a disposable checkout and separate Codex role sessions. Developer and Fix Agent
+rounds use `gpt-6-luna` with `high` reasoning. Development Review uses `gpt-6.2-sol` with
+`medium`; Independent Review uses `gpt-6.2-sol` with `high`.
+V0 reports task boundaries and periodic activity in stderr. Detailed Codex activity streaming
+is deferred to a future evolution. Stdout contains JSON with the state, issue, PR, exact candidate and validation
+evidence. Exit 0 means `PR_READY`. `--integrate` requests Integration, but V0 returns
+`BLOCKED` until GitHub provides a server-side operation that binds the exact qualified
+PR head and base SHAs. Branch protection and a pinned head SHA do not bind the base SHA.
+On `BLOCKED`, inspect the reason, issue comment and preserved checkout before retrying.
 The operator's explicit invocation authorizes Development on the issue scope under repository
-policy. Retry when no active work or pending candidate can conflict. Existing workspaces are
-preserved and never modified or deleted automatically. COSFAC markers are traceability history,
+policy. Retry when no active work or pending candidate can conflict. A resumed execution can reuse
+and update its preserved workspace; COSFAC never deletes the workspace automatically. COSFAC markers are traceability history,
 not controller state; no reconciliation comment is required. The run allows three total
 Development attempts, including corrections after Qualification failure. A published correction
 advances the same Draft PR and requires new Development validation, review and Qualification.
@@ -269,8 +279,10 @@ GitHub PR-event workflow gates with exact candidate evidence. A missing or broke
 blocks validation; COSFAC does not switch to WSL or another shell.
 When the base advances during Qualification, V0 re-resolves the effective candidate if
 the repository allows it and its validation policy is unchanged. It stops on unresolved
-prerequisites, linkage or evidence. Integration also requires current source synchronization,
-an unambiguous repository-approved merge method and current issue-closeout authority.
+prerequisites, linkage or evidence. Direct Integration remains blocked because GitHub's merge
+API cannot bind both the qualified PR head and base SHA in one server-side operation. A future
+merge-queue or equivalent integration path must requalify and bind that exact pair before V0
+can report `COMPLETE`.
 
 ### Claude Code
 
