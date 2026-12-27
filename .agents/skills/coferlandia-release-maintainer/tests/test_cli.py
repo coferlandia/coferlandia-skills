@@ -18,7 +18,7 @@ SCRIPT = (
 )
 
 sys.path.insert(0, str(SCRIPT.parent))
-from release_maintainer import operations  # noqa: E402
+from release_maintainer import model, operations  # noqa: E402
 
 
 def run_cli(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -301,8 +301,8 @@ class ReleaseMaintainerCliTests(unittest.TestCase):
             tracked_artifact = "skills/meta/sample-skill/nested/latest.plugin"
             listing = subprocess.CompletedProcess(
                 ["git", "ls-files"], 0, tracked_artifact + "\0", "")
-            with patch.object(operations, "run_git", return_value=listing):
-                files = list(operations.iter_package_files(self.repo))
+            with patch.object(model, "run_git", return_value=listing):
+                files = list(model.iter_package_files(self.repo))
             self.assertNotIn(self.repo / tracked_artifact, files)
         finally:
             if sys.platform == "win32":
