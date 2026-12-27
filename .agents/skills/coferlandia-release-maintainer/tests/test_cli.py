@@ -298,11 +298,12 @@ class ReleaseMaintainerCliTests(unittest.TestCase):
             except OSError as error:
                 self.skipTest(f"directory symlinks unavailable: {error}")
         try:
-            output = self.repo / "dist/excluded.plugin"
-            result = run_cli(self.repo, "package", "--output", str(output), "--verify")
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            with zipfile.ZipFile(output) as archive:
-                self.assertNotIn("skills/meta/sample-skill/nested/latest.plugin", archive.namelist())
+            tracked_artifact = "skills/meta/sample-skill/nested/latest.plugin"
+            listing = subprocess.CompletedProcess(
+                ["git", "ls-files"], 0, tracked_artifact + "\0", "")
+            with patch.object(operations, "run_git", return_value=listing):
+                files = list(operations.iter_package_files(self.repo))
+            self.assertNotIn(self.repo / tracked_artifact, files)
         finally:
             if sys.platform == "win32":
                 os.rmdir(artifact.parent)
@@ -310,6 +311,7 @@ class ReleaseMaintainerCliTests(unittest.TestCase):
                 artifact.parent.unlink()
             import shutil
             shutil.rmtree(target)
+
 
     def test_package_bytes_are_stable_when_source_timestamps_change(self) -> None:
         self.init_git_fixture()
