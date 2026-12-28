@@ -268,7 +268,7 @@ def command_environment(validation=False, worker=False):
 
 
 def command(args, *, cwd=None, stdin=None, allow_failure=False, validation=False, worker=False, activity=None, timeout=1800,
-            wait_for_output=False):
+            wait_for_output=False, strip=True):
     executable = Path(args[0]).name.casefold()
     worker = worker or executable in {"codex", "codex.exe"}
     env = command_environment(validation, worker)
@@ -385,7 +385,7 @@ def command(args, *, cwd=None, stdin=None, allow_failure=False, validation=False
             return ""
         detail = (error_output or output).strip()[-1200:]
         raise ProcessFailed(args[0], process.returncode, detail)
-    return output.strip()
+    return output.strip() if strip else output
 
 
 def git(path, *args, **kwargs):
@@ -1389,13 +1389,19 @@ class GitHub:
         if label and label in {item.get("name") for item in pull.get("labels", [])}:
             raise DeliveryBlocked("Development activation label was re-added during correction",
                                   "Reconcile the active exact-candidate Development run before publishing a correction.")
-        if git(work, "rev-parse", f"{candidate}^") != expected[0]:
-            raise RuntimeError("Correction must extend the previously published candidate")
+        try:
+            git(work, "merge-base", "--is-ancestor", expected[0], candidate)
+        except ProcessFailed as error:
+            if error.code != 1:
+                raise
+            raise RuntimeError("Correction must extend the previously published candidate") from None
         target = self.verified_push_target(work)
         self.require_issue(expected[1])
         pull = self.pull(pr, timeout=30)
         if (pull["state"] != "open" or not pull["draft"]
-                or (pull["head"]["sha"], pull["base"]["sha"]) != expected
+                or pull["head"]["sha"] != expected[0]
+                or pull["base"]["ref"] != self.integration_target
+                or self.ref(self.integration_target, timeout=30) != expected[1]
                 or (label and label in {item.get("name") for item in pull.get("labels", [])})):
             raise DeliveryBlocked("PR candidate, base, Draft state, or Development activation changed before correction push",
                                   "Reconcile the PR and Development activation before publishing the correction.")
@@ -2553,6 +2559,14 @@ class Codex:
                 trusted_agents = f"No AGENTS.md exists at authorized base {context['base']}."
         else:
             trusted_agents = "No authorized repository base was supplied for AGENTS.md instructions."
+        if context.get("policy_documentation_changes"):
+            changed_docs = ", ".join(context["policy_documentation_changes"])
+            trusted_agents += (
+                f"\n\nNote: The following policy documentation changed on the target branch since the "
+                f"candidate was originally based: {changed_docs}. Read the current instructions above and "
+                "evaluate whether they create any material incompatibility, missing authority, or unmeetable "
+                "requirement for this candidate. Do not block solely because documentation changed."
+            )
         keys = {"status": ["pass", "fix", "blocked"], "detail": None}
         if role == "development":
             if context.get("remote_development_pending"):
@@ -2575,6 +2589,13 @@ class Codex:
                 "The controller owns the terminal "
                 "validation, commit, review, publisher and later stages. Do not invoke those stages."
             )
+            if context.get("merge_conflict"):
+                instructions += (
+                    " You are resolving Git merge conflicts for an authorized base synchronization. "
+                    "Resolve only the conflicted files listed in conflicted_files while preserving the "
+                    "approved functional scope and the incoming target branch changes. Remove all conflict "
+                    "markers, run focused tests, and do not run git commit, git merge --abort, or switch branches."
+                )
         elif role == "development_review":
             instructions = (
                 f"Perform the Development-controller review phase {context.get('review_phase')}. This is not "

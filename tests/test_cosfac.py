@@ -1078,23 +1078,23 @@ class DeliveryTest(unittest.TestCase):
         with self.assertRaisesRegex(DeliveryBlocked, "different strategy"):
             require_resumed_qualification_strategy({"qualification_strategy": "GITHUB_NATIVE"}, "LOCAL")
 
-    def test_recovered_workspace_blocks_changed_repository_instructions_before_local_commands(self):
-        from cosfac.cli import require_recovered_instruction_policy
+    def test_recovered_workspace_reports_changed_repository_instructions_for_evaluation(self):
+        from cosfac.cli import recovered_instruction_policy_changes
         with patch("cosfac.cli.git", return_value="cafÃ©/AGENTS.md\0") as git_mock:
-            with self.assertRaisesRegex(DeliveryBlocked, "policy documentation changed"):
-                require_recovered_instruction_policy(self.repo, "a" * 40, "b" * 40, "c" * 40)
+            changed = recovered_instruction_policy_changes(self.repo, "a" * 40, "c" * 40)
+        self.assertEqual(changed, ["cafÃ©/AGENTS.md"])
         git_mock.assert_called_once_with(
-            self.repo, "diff", "--name-only", "--no-renames", "-z", "a" * 40, "c" * 40)
+            self.repo, "diff", "--name-only", "--no-renames", "-z", "a" * 40, "c" * 40, strip=False)
 
-    def test_recovered_workspace_blocks_changed_declared_policy_documentation(self):
-        from cosfac.cli import require_recovered_instruction_policy
+    def test_recovered_workspace_reports_changed_declared_policy_documentation(self):
+        from cosfac.cli import recovered_instruction_policy_changes
         with patch("cosfac.cli.git", return_value="docs/validation-policy.md\0") as git_mock:
-            with self.assertRaisesRegex(DeliveryBlocked, "policy documentation changed"):
-                require_recovered_instruction_policy(
-                    self.repo, "a" * 40, "b" * 40, "c" * 40,
-                    ["docs/validation-policy.md"])
+            changed = recovered_instruction_policy_changes(
+                self.repo, "a" * 40, "c" * 40,
+                ["docs/validation-policy.md"])
+        self.assertEqual(changed, ["docs/validation-policy.md"])
         git_mock.assert_called_once_with(
-            self.repo, "diff", "--name-only", "--no-renames", "-z", "a" * 40, "c" * 40)
+            self.repo, "diff", "--name-only", "--no-renames", "-z", "a" * 40, "c" * 40, strip=False)
 
     def test_resumed_remote_run_base_prefers_explicit_then_inline_evidence(self):
         from cosfac.cli import resumed_development_run_base
@@ -1879,6 +1879,249 @@ class DeliveryTest(unittest.TestCase):
         result = self.delivery()
         self.assertEqual(result["status"], "BLOCKED")
         self.assertEqual(result["last_state"], "PR_READY")
+
+    def _setup_legacy_pilot_pr(self, *, conflict=True, agents_change=True, extra_commits=3,
+                               include_exact_marker=False, subject_override=None):
+        """Build a real-Git fixture mirroring SecretarIA #2871 / PR #2986."""
+        (self.repo / "catalog.md").write_text("row: base\n", encoding="utf-8")
+        git(self.repo, "add", "catalog.md")
+        git(self.repo, "commit", "-m", "add shared catalog")
+        studied_base = git(self.repo, "rev-parse", "HEAD")
+
+        # Build the candidate branch with linear `Implement #12` commits.
+        candidate_dir = self.root / "pilot-candidate"
+        git(self.repo, "worktree", "add", "--detach", str(candidate_dir), studied_base)
+        commits = []
+        for idx in range(1, extra_commits + 1):
+            if idx == 1:
+                (candidate_dir / "value").write_text("2", encoding="utf-8")
+            (candidate_dir / "catalog.md").write_text(f"row: candidate-v{idx}\n", encoding="utf-8")
+            (candidate_dir / "round").write_text(str(idx), encoding="utf-8")
+            git(candidate_dir, "add", "value", "catalog.md", "round")
+            subject = subject_override if (subject_override and idx == extra_commits) else "Implement #12"
+            git(candidate_dir, "commit", "-m", subject)
+            commits.append(git(candidate_dir, "rev-parse", "HEAD"))
+        head = commits[-1]
+        git(self.repo, "push", str(self.repo), f"{head}:refs/heads/cosfac/issue-12")
+        git(self.repo, "worktree", "remove", str(candidate_dir))
+
+        # Advance target branch (`main`) with a conflicting file and optional AGENTS.md change.
+        if conflict:
+            (self.repo / "catalog.md").write_text("row: target-advance\n", encoding="utf-8")
+            git(self.repo, "add", "catalog.md")
+        else:
+            (self.repo / "other.md").write_text("target non-conflicting change\n", encoding="utf-8")
+            git(self.repo, "add", "other.md")
+        git(self.repo, "commit", "-m", "advance target branch")
+        if agents_change:
+            (self.repo / "AGENTS.md").write_text(
+                "Use direct squash integration into main.\nUpdated workflow note: assign issue when starting.\n",
+                encoding="utf-8",
+            )
+            git(self.repo, "add", "AGENTS.md")
+            git(self.repo, "commit", "-m", "docs(workflow): update AGENTS.md")
+        advanced_base = git(self.repo, "rev-parse", "HEAD")
+        # Restore caller's dirty file expected by self.delivery()
+        (self.repo / "value").write_text("user edit", encoding="utf-8")
+
+        self.github.base = advanced_base
+        self.github.candidate = head
+        self.github.existing_pr = {
+            "url": "https://github.com/example/product/pull/15",
+            "number": 15,
+            "head": head,
+            "base": studied_base,
+            "branch": "cosfac/issue-12",
+            "draft": True,
+        }
+        # Stale historical markers mentioning only earlier commits, NOT HEAD.
+        self.github.notes = []
+        self.github.recovery_notes = [
+            "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"
+            f"status: BLOCKED\nissue: {ISSUE}\n"
+            f"pr: https://github.com/example/product/pull/15\n"
+            f"published_candidate: {commits[0]}\n"
+            "published_branch: cosfac/issue-12\nlast_state: CANDIDATE_CREATED\n"
+            "reason: Reconcile the last observed state before retrying PR publication.",
+        ]
+        if len(commits) >= 3:
+            self.github.recovery_notes.append(
+                "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"
+                f"status: BLOCKED\nissue: {ISSUE}\n"
+                f"pr: https://github.com/example/product/pull/15\n"
+                f"published_candidate: {commits[1]}\n"
+                "published_branch: cosfac/issue-12\nlast_state: PR_PUBLISHED\n"
+                "reason: Address the Development pre-submission findings before activation."
+            )
+        if include_exact_marker:
+            self.github.recovery_notes.append(
+                "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"
+                f"published_branch: cosfac/issue-12\npublished_candidate: {head}"
+            )
+        return studied_base, advanced_base, commits
+
+    def test_legacy_pr_2986_recovery_syncs_base_resolves_conflicts_and_reaches_pr_ready(self):
+        studied_base, advanced_base, commits = self._setup_legacy_pilot_pr(
+            conflict=True, agents_change=True, extra_commits=3)
+        old_head = commits[-1]
+        seen_conflicts = []
+        seen_policy_changes = []
+
+        def worker(role, cwd, context):
+            if context.get("policy_documentation_changes"):
+                seen_policy_changes.append(list(context["policy_documentation_changes"]))
+            if role == "development" and context.get("merge_conflict"):
+                seen_conflicts.append(list(context["conflicted_files"]))
+                self.assertEqual(context["base"], advanced_base)
+                self.assertIn("AGENTS.md", context.get("policy_documentation_changes", []))
+                (cwd / "catalog.md").write_text("row: merged-target-and-candidate\n", encoding="utf-8")
+                return {"status": "pass", "detail": "Resolved catalog.md conflict preserving both changes"}
+            return self.worker(role, cwd, context)
+
+        result = self.delivery(worker=worker)
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(result["pr"], "https://github.com/example/product/pull/15")
+        self.assertNotIn("draft", self.github.events)
+        self.assertIn("updated", self.github.events)
+        self.assertEqual(seen_conflicts, [["catalog.md"]])
+        self.assertTrue(any("AGENTS.md" in paths for paths in seen_policy_changes))
+        new_head = result["candidate"]
+        self.assertNotEqual(new_head, old_head)
+        # First parent preserves the previous candidate HEAD; second parent is the advanced base.
+        self.assertEqual(git(result["workspace"], "rev-parse", f"{new_head}^1"), old_head)
+        self.assertEqual(git(result["workspace"], "rev-parse", f"{new_head}^2"), advanced_base)
+        self.assertEqual(result["qualified_against"], advanced_base)
+        self.assertTrue(any("Rounds: unknown" in note for note in self.github.notes))
+
+    def test_legacy_pr_recovery_auto_merges_clean_base_advance_with_agents_change(self):
+        studied_base, advanced_base, commits = self._setup_legacy_pilot_pr(
+            conflict=False, agents_change=True, extra_commits=2)
+        old_head = commits[-1]
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(self.developments, 0)
+        self.assertNotIn("draft", self.github.events)
+        self.assertIn("updated", self.github.events)
+        new_head = result["candidate"]
+        self.assertNotEqual(new_head, old_head)
+        self.assertEqual(git(result["workspace"], "rev-parse", f"{new_head}^1"), old_head)
+        self.assertEqual(git(result["workspace"], "rev-parse", f"{new_head}^2"), advanced_base)
+        self.assertEqual(result["qualified_against"], advanced_base)
+
+    def test_legacy_pr_recovery_blocks_when_conflict_cannot_be_resolved(self):
+        self._setup_legacy_pilot_pr(conflict=True, agents_change=False, extra_commits=2)
+
+        def worker(role, cwd, context):
+            if role == "development" and context.get("merge_conflict"):
+                return {"status": "blocked", "detail": "Conflicting domain semantics require human decision"}
+            return self.worker(role, cwd, context)
+
+        result = self.delivery(worker=worker)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("conflict", result["reason"].lower())
+        self.assertNotIn("updated", self.github.events)
+        self.assertNotIn("draft", self.github.events)
+
+    def test_legacy_pr_recovery_blocks_when_validation_fails_at_exhausted_budget(self):
+        self._setup_legacy_pilot_pr(conflict=True, agents_change=False, extra_commits=3)
+
+        def worker(role, cwd, context):
+            if role == "development" and context.get("merge_conflict"):
+                (cwd / "catalog.md").write_text("row: merged\n", encoding="utf-8")
+                return {"status": "pass", "detail": "Resolved conflict"}
+            return self.worker(role, cwd, context)
+
+        # Make the candidate's `value` invalid before recovery? Instead simulate validation check failing.
+        def failing_command(*args, **kwargs):
+            if kwargs.get("validation") and any("assert Path('value')" in str(a) for a in args[0]):
+                raise ProcessFailed("bash", 1, "validation failed")
+            return command(*args, **kwargs)
+
+        with patch("cosfac.cli.command", side_effect=failing_command):
+            result = self.delivery(worker=worker)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("Correction limit exhausted", result["reason"])
+        self.assertEqual(self.developments, 0)
+
+    def test_legacy_pr_recovery_blocks_when_conflict_resolver_edits_out_of_scope_file(self):
+        self._setup_legacy_pilot_pr(conflict=True, agents_change=False, extra_commits=2)
+
+        def worker(role, cwd, context):
+            if role == "development" and context.get("merge_conflict"):
+                (cwd / "catalog.md").write_text("row: merged\n", encoding="utf-8")
+                (cwd / "value").write_text("999", encoding="utf-8")  # out of conflict scope!
+                return {"status": "pass", "detail": "Resolved conflict"}
+            return self.worker(role, cwd, context)
+
+        result = self.delivery(worker=worker)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("outside the conflict set", result["reason"])
+
+    def test_legacy_pr_recovery_blocks_when_conflict_resolver_stages_out_of_scope_file(self):
+        self._setup_legacy_pilot_pr(conflict=True, agents_change=False, extra_commits=2)
+
+        def worker(role, cwd, context):
+            if role == "development" and context.get("merge_conflict"):
+                (cwd / "catalog.md").write_text("row: merged\n", encoding="utf-8")
+                (cwd / "value").write_text("999", encoding="utf-8")
+                git(cwd, "add", "value")  # staged out-of-scope edit!
+                return {"status": "pass", "detail": "Resolved conflict"}
+            return self.worker(role, cwd, context)
+
+        result = self.delivery(worker=worker)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("outside the conflict set", result["reason"])
+
+    def test_legacy_pr_recovery_blocks_on_conflicting_ancestor_authority(self):
+        _, _, commits = self._setup_legacy_pilot_pr(conflict=False, agents_change=False, extra_commits=2)
+        self.github.recovery_notes = [
+            "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"
+            f"status: BLOCKED\nissue: {ISSUE}\n"
+            "pr: https://github.com/example/product/pull/15\n"
+            f"published_candidate: {commits[0]}\n"
+            "published_branch: cosfac/issue-12\n"
+            "Issue authority: stale-authority\nBase ref: main"
+        ]
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("authority or Base ref", result["reason"])
+
+    def test_legacy_pr_recovery_blocks_without_authenticated_cosfac_marker(self):
+        self._setup_legacy_pilot_pr(conflict=False, agents_change=False, extra_commits=2)
+        self.github.recovery_notes = []  # zero authenticated COSFAC markers!
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("no exact candidate and round evidence", result["reason"])
+
+    def test_legacy_pr_recovery_blocks_when_remote_head_changes_concurrently(self):
+        self._setup_legacy_pilot_pr(conflict=False, agents_change=False, extra_commits=2)
+        self.github.candidate = "f" * 40  # diverges from existing_pr["head"]
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("head changed during recovery preflight", result["reason"])
+
+    def test_legacy_pr_recovery_blocks_when_history_is_contradictory_or_ambiguous(self):
+        self._setup_legacy_pilot_pr(
+            conflict=False, agents_change=False, extra_commits=2,
+            subject_override="unrelated manual edit")
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertRegex(result["reason"].lower(), r"ambiguous|no exact candidate and round evidence")
 
 
 class ValidationShellTest(unittest.TestCase):
@@ -3107,8 +3350,8 @@ class GitHubAdapterTest(unittest.TestCase):
                 return args[1].split("=", 1)[1]
             if args == ("remote", "get-url", "--push", "--all", "origin"):
                 return "https://github.com/example/product.git"
-            if args[:2] == ("rev-parse", f"{'f' * 40}^"):
-                return self.head
+            if args[:2] == ("merge-base", "--is-ancestor") and args[2:] == (self.head, "f" * 40):
+                return ""
             raise AssertionError(args)
 
         self.adapter.pull = unittest.mock.Mock(side_effect=[initial, changed])
@@ -4730,7 +4973,7 @@ class GitHubAdapterTest(unittest.TestCase):
                      args[1].split("=", 1)[1] if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac")
                      else "https://github.com/example/product.git" if args == ("remote", "get-url", "--push", "--all", "origin")
                     else "" if args[:1] == ("push",)
-                   else old if args[:2] == ("rev-parse", f"{candidate}^")
+                   else "" if args[:2] == ("merge-base", "--is-ancestor") and args[2:] == (old, candidate)
                    else (branch.pop(0) + "\trefs/heads/cosfac/issue-12")), \
              patch("cosfac.runtime.time.sleep"):
             with patch.object(adapter, "pull", side_effect=lambda pr, timeout=1800: {
@@ -4765,8 +5008,8 @@ class GitHubAdapterTest(unittest.TestCase):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
                 return ""
-            if args[:2] == ("rev-parse", f"{candidate}^"):
-                return old
+            if args[:2] == ("merge-base", "--is-ancestor") and args[2:] == (old, candidate):
+                return ""
             if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
                 return f"{old}\trefs/heads/cosfac/issue-12"
             raise AssertionError(args)
@@ -4796,8 +5039,8 @@ class GitHubAdapterTest(unittest.TestCase):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
                 return ""
-            if args[:2] == ("rev-parse", f"{candidate}^"):
-                return old
+            if args[:2] == ("merge-base", "--is-ancestor") and args[2:] == (old, candidate):
+                return ""
             if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
                 return f"{candidate}\trefs/heads/{self.adapter.branch}"
             raise AssertionError(args)
@@ -4831,8 +5074,8 @@ class GitHubAdapterTest(unittest.TestCase):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
                 return ""
-            if args[:2] == ("rev-parse", f"{candidate}^"):
-                return old
+            if args[:2] == ("merge-base", "--is-ancestor") and args[2:] == (old, candidate):
+                return ""
             if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
                 return f"{candidate}\trefs/heads/cosfac/issue-12"
             raise AssertionError(args)
@@ -4868,8 +5111,8 @@ class GitHubAdapterTest(unittest.TestCase):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
                 return ""
-            if args[:2] == ("rev-parse", f"{candidate}^"):
-                return old
+            if args[:2] == ("merge-base", "--is-ancestor") and args[2:] == (old, candidate):
+                return ""
             if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
                 return f"{candidate}\trefs/heads/cosfac/issue-12"
             raise AssertionError(args)
@@ -4879,7 +5122,7 @@ class GitHubAdapterTest(unittest.TestCase):
              patch.object(adapter, "pull", side_effect=[pull, pull,
                    {**pull, "head": {**pull["head"], "sha": candidate}}]), \
              patch.object(adapter, "snapshot", return_value=(old, self.base)), \
-             patch.object(GitHub, "ref", return_value=advanced_base), \
+             patch.object(GitHub, "ref", side_effect=[self.base, advanced_base]), \
              patch("cosfac.runtime.git", side_effect=fake_git):
             with self.assertRaisesRegex(RuntimeError, "Base changed") as failure:
                 adapter.update(Path.cwd(), self.pr, (old, self.base), candidate)
@@ -4904,8 +5147,8 @@ class GitHubAdapterTest(unittest.TestCase):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
                 raise RuntimeError("push acknowledgement lost")
-            if args[:2] == ("rev-parse", f"{candidate}^"):
-                return old
+            if args[:2] == ("merge-base", "--is-ancestor") and args[2:] == (old, candidate):
+                return ""
             if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
                 return f"{candidate}\trefs/heads/cosfac/issue-12"
             raise AssertionError(args)
@@ -4936,8 +5179,8 @@ class GitHubAdapterTest(unittest.TestCase):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
                 raise KeyboardInterrupt()
-            if args[:2] == ("rev-parse", f"{candidate}^"):
-                return old
+            if args[:2] == ("merge-base", "--is-ancestor") and args[2:] == (old, candidate):
+                return ""
             if args[:2] == ("ls-remote", "https://github.com/example/product.git"):
                 return f"{candidate}\trefs/heads/cosfac/issue-12"
             raise AssertionError(args)
@@ -6179,3 +6422,62 @@ class HistoricalMarkerTest(unittest.TestCase):
         from cosfac.runtime import GitHub
         adapter = GitHub("example/product", 12, Path.cwd())
         self.assertIsNotNone(adapter)
+
+    def test_update_allows_advanced_live_target_when_pr_payload_base_lags(self):
+        from cosfac.runtime import GitHub
+        old_head = "a" * 40
+        new_head = "b" * 40
+        pr_payload_base = "c" * 40
+        live_target_base = "d" * 40
+        adapter = GitHub("example/product", 12, Path.cwd())
+        adapter.branch = "cosfac/issue-12"
+        adapter.integration_target = "dev"
+        adapter.published = 15
+        pr_url = "https://github.com/example/product/pull/15"
+        pull = {
+            "state": "open", "draft": True, "labels": [],
+            "head": {"sha": old_head, "ref": "cosfac/issue-12"},
+            "base": {"sha": pr_payload_base, "ref": "dev"},
+        }
+        pulled_after = {
+            "state": "open", "draft": True, "labels": [],
+            "head": {"sha": new_head, "ref": "cosfac/issue-12"},
+            "base": {"sha": pr_payload_base, "ref": "dev"},
+        }
+        with patch.object(adapter, "require_issue"), \
+             patch.object(adapter, "pull", side_effect=[pull, pull, pulled_after]), \
+             patch.object(adapter, "snapshot", return_value=(old_head, live_target_base)), \
+             patch.object(adapter, "ref", return_value=live_target_base), \
+             patch.object(adapter, "verified_push_target", return_value="https://github.com/example/product.git"), \
+             patch("cosfac.runtime.git", side_effect=["", "", new_head]):
+            adapter.update(Path.cwd(), pr_url, (old_head, live_target_base), new_head)
+
+    def test_recovered_candidate_rounds_walks_first_parent_of_sync_merge(self):
+        from cosfac.cli import recovered_candidate_rounds
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            git(repo, "init", "-b", "main")
+            git(repo, "config", "user.name", "Fixture")
+            git(repo, "config", "user.email", "fixture@example.invalid")
+            (repo / "f").write_text("base\n", encoding="utf-8")
+            git(repo, "add", "f")
+            git(repo, "commit", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD")
+
+            git(repo, "checkout", "-b", "work", base)
+            (repo / "f").write_text("impl1\n", encoding="utf-8")
+            git(repo, "add", "f")
+            git(repo, "commit", "-m", "Implement #12")
+            impl1 = git(repo, "rev-parse", "HEAD")
+
+            git(repo, "checkout", "main")
+            (repo / "other").write_text("advance\n", encoding="utf-8")
+            git(repo, "add", "other")
+            git(repo, "commit", "-m", "advance main")
+
+            git(repo, "checkout", "work")
+            git(repo, "merge", "--no-edit", "main")
+            merged = git(repo, "rev-parse", "HEAD")
+
+            self.assertEqual(recovered_candidate_rounds(repo, merged, 12, base), 1)
+            self.assertEqual(git(repo, "rev-parse", f"{merged}^1"), impl1)

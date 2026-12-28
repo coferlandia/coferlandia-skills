@@ -126,16 +126,147 @@ def validate_resumed_local_development_evidence(evidence, commands, development_
     return completed
 
 
-def require_recovered_instruction_policy(work, candidate_base, candidate, current_base, documentation=()):
+def recovered_instruction_policy_changes(work, candidate_base, current_base, documentation=(), candidate=None):
     protected = {"agents.md", *(Path(item).as_posix().casefold() for item in documentation)}
-    for left, right in ((candidate_base, current_base), (candidate_base, candidate)):
-        changed = git(work, "diff", "--name-only", "--no-renames", "-z", left, right)
-        if any(Path(path).as_posix().casefold() in protected
-               or Path(path).name.casefold() == "agents.md"
-               for path in changed.split("\0") if path):
+    changed_paths = set()
+    pairs = [(candidate_base, current_base)]
+    if candidate:
+        pairs.append((candidate_base, candidate))
+    for left, right in pairs:
+        changed = git(work, "diff", "--name-only", "--no-renames", "-z", left, right, strip=False)
+        for path in changed.split("\0"):
+            if not path:
+                continue
+            posix = Path(path).as_posix()
+            if posix.casefold() in protected or Path(path).name.casefold() == "agents.md":
+                changed_paths.add(posix)
+    return sorted(changed_paths)
+
+
+def check_staged_conflict_markers(work, conflicted):
+    proc = subprocess.run(
+        ["git", "--literal-pathspecs", "diff", "--cached", "--check", "--", *conflicted],
+        cwd=work, env=command_environment(), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", check=False,
+    )
+    if proc.returncode == 0:
+        return
+    output = f"{proc.stdout}\n{proc.stderr}"
+    if proc.returncode == 2:
+        if "leftover conflict marker" in output:
             raise DeliveryBlocked(
-                "Recovered repository policy documentation changed since workspace setup was authorized",
-                "Review the current repository policy and reconcile the recovered candidate before running local commands.")
+                f"Merge conflict markers remain in: {', '.join(conflicted)}",
+                "Remove all Git conflict markers before retrying.")
+        return
+    raise RuntimeError(f"Git conflict-marker check failed (exit {proc.returncode}): {output.strip()}")
+
+
+def synchronize_candidate_with_base(work, worker, context, result, github, old_head, target_base,
+                                    policy_changes=()):
+    branch = context["branch"]
+    prepare_base_ref(work, branch, target_base, github.fetch_base)
+    try:
+        git(work, "merge-base", "--is-ancestor", target_base, old_head)
+        return None
+    except ProcessFailed as error:
+        if error.code != 1:
+            raise
+    if not policy_changes:
+        try:
+            git(work, "merge-tree", "--write-tree", target_base, old_head)
+            progress(f"[Base Sync] clean merge-tree with {branch}@{target_base[:8]} - preserving candidate {old_head[:8]}")
+            return None
+        except ProcessFailed as error:
+            if error.code != 1:
+                raise
+    progress(f"[Base Sync] merging {branch}@{target_base[:8]} into candidate {old_head[:8]}")
+    conflict_error = None
+    try:
+        git(work, "merge", "--no-edit", "--no-commit", target_base)
+    except ProcessFailed as error:
+        conflict_error = error
+    conflicted = [path for path in git(work, "diff", "--name-only", "--diff-filter=U", "-z", strip=False).split("\0") if path]
+    if conflict_error is not None and not conflicted:
+        git(work, "merge", "--abort", allow_failure=True)
+        raise DeliveryBlocked(f"Could not synchronize candidate with {branch}@{target_base[:8]}: {conflict_error}",
+                              "Resolve the synchronization failure before retrying.") from None
+    if conflicted:
+        progress(f"[Base Sync] conflicts detected ({len(conflicted)}): {', '.join(conflicted)}")
+        allowed = set(conflicted)
+        before_index = git(work, "ls-files", "-s", "-z", strip=False)
+        identity = workspace_identity(work, branch, old_head, target_base)
+        resolution = worker_result(worker, "development", work, {
+            **context,
+            "base": target_base,
+            "candidate": old_head,
+            "merge_conflict": True,
+            "conflicted_files": conflicted,
+            "policy_documentation_changes": list(policy_changes),
+            "agent_role": "Developer (Conflict Resolution)",
+            "workspace_identity": identity,
+        })
+        result.setdefault("agent_runs", []).append(resolution["_cosfac_execution"])
+        if resolution["status"] != "pass":
+            git(work, "merge", "--abort", allow_failure=True)
+            raise DeliveryBlocked(
+                f"Merge conflict could not be resolved: {resolution['detail']}",
+                "Resolve the conflicting changes against the current target branch before retrying.")
+        if git(work, "rev-parse", "HEAD") != old_head:
+            git(work, "merge", "--abort", allow_failure=True)
+            raise RuntimeError("Conflict resolver moved HEAD outside its authority")
+        if git(work, "rev-parse", "MERGE_HEAD", allow_failure=True) != target_base:
+            git(work, "merge", "--abort", allow_failure=True)
+            raise RuntimeError("Conflict resolver altered the pending merge target")
+        after_index = git(work, "ls-files", "-s", "-z", strip=False)
+        changed_index_paths = set()
+        if after_index != before_index:
+            before_lines = set(before_index.split("\0"))
+            after_lines = set(after_index.split("\0"))
+            for line in before_lines ^ after_lines:
+                if "\t" in line:
+                    changed_index_paths.add(line.split("\t", 1)[1])
+        unstaged = {path for path in git(work, "diff", "--name-only", "-z", strip=False).split("\0") if path}
+        untracked = {path for path in git(work, "ls-files", "--others", "--exclude-standard", "-z", strip=False).split("\0") if path}
+        out_of_scope = sorted(((unstaged | changed_index_paths) - allowed) | untracked)
+        if out_of_scope:
+            git(work, "merge", "--abort", allow_failure=True)
+            raise DeliveryBlocked(
+                f"Conflict resolution modified files outside the conflict set: {', '.join(out_of_scope)}",
+                "Resolve only the conflicted files before retrying synchronization.")
+        git(work, "--literal-pathspecs", "add", "--", *conflicted)
+        if git(work, "ls-files", "-u"):
+            git(work, "merge", "--abort", allow_failure=True)
+            raise DeliveryBlocked("Merge conflict remains unresolved after Developer pass",
+                                  "Complete conflict resolution for all unmerged files before retrying.")
+        check_staged_conflict_markers(work, conflicted)
+        git(work, "commit", "--no-edit")
+        new_head = git(work, "rev-parse", "HEAD")
+        resolution["_cosfac_execution"]["candidate"] = new_head
+        progress(f"[Base Sync] conflicts resolved - candidate {new_head[:8]}")
+    else:
+        git(work, "commit", "--no-edit")
+        new_head = git(work, "rev-parse", "HEAD")
+        progress(f"[Base Sync] clean merge - candidate {new_head[:8]}")
+    if (git(work, "rev-parse", f"{new_head}^1") != old_head
+            or git(work, "rev-parse", f"{new_head}^2") != target_base):
+        raise RuntimeError("Synchronized candidate does not preserve the exact candidate and base parents")
+    if git(work, "diff", "--name-only", target_base, new_head, "--",
+           PROFILE, DEVELOPMENT, ".github/workflows"):
+        raise RuntimeError("Synchronized candidate changed validation contracts or GitHub Actions workflows")
+    if hasattr(github, "development_evidence_identity"):
+        github.development_evidence_identity = None
+    result["candidate"] = new_head
+    result["synced_candidate"] = new_head
+    result["base"] = target_base
+    result["base_observed"] = target_base
+    result["development_freeze_base"] = target_base
+    result["synced_target_base"] = target_base
+    result["last_state"] = "CANDIDATE_CREATED"
+    result["validations"] = []
+    result.pop("development_evidence", None)
+    result.pop("development_run_base", None)
+    result.pop("remote_development", None)
+    return new_head
 
 
 def resumed_development_run_base(handoff):
@@ -597,14 +728,24 @@ def workspace_identity(work, logical_branch, head_sha, logical_base_sha):
             "logical_branch": logical_branch, "logical_base_sha": logical_base_sha}
 
 
-def recovered_candidate_base(work, candidate, issue_number):
+def recovered_candidate_base(work, candidate, issue_number, target_base=None):
     commit = candidate
     expected_subject = f"Implement #{issue_number}"
-    for _ in range(MAX_ROUNDS):
+    for _ in range(MAX_ROUNDS + 5):
         subject = git(work, "show", "-s", "--format=%s", commit)
+        parents = git(work, "show", "-s", "--format=%P", commit).split()
+        if len(parents) == 2 and subject.startswith("Merge "):
+            if target_base:
+                try:
+                    git(work, "merge-base", "--is-ancestor", commit, target_base)
+                    return commit
+                except ProcessFailed as error:
+                    if error.code != 1:
+                        raise
+            commit = parents[0]
+            continue
         if subject != expected_subject:
             return commit
-        parents = git(work, "show", "-s", "--format=%P", commit).split()
         if len(parents) != 1:
             raise RuntimeError("Cannot verify the original base of the recovered COSFAC candidate")
         commit = parents[0]
@@ -626,6 +767,11 @@ def recovered_candidate_rounds(work, candidate, issue_number, candidate_base):
     while commit != candidate_base:
         parents = git(work, "show", "-s", "--format=%P", commit).split()
         subject = git(work, "show", "-s", "--format=%s", commit)
+        if len(parents) == 2 and subject.startswith("Merge "):
+            if parents[1] == candidate_base:
+                return rounds
+            commit = parents[0]
+            continue
         if subject != expected_subject:
             if commit == candidate and parents == [candidate_base]:
                 return 0
@@ -929,7 +1075,11 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
     if pr:
         # The PR head is the publication identity; the JSON field is only a report.
         published_head, published_base = github.snapshot(pr)
+        synced_base = result.get("synced_target_base")
         if published_head != candidate:
+            if synced_base and (published_base != synced_base
+                                or published_head != result.get("published_candidate")):
+                raise RuntimeError("PR head or target branch changed during synchronization; reconcile before updating Draft")
             try:
                 if isinstance(github, GitHub):
                     github.update(work, pr, (published_head, published_base), candidate, validation)
@@ -945,6 +1095,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
         pr = github.publish(work, branch, candidate, context["title"])
         result["pr"] = pr
     result.update(published_branch=branch, published_candidate=candidate, last_state="PR_PUBLISHED")
+    result.pop("synced_candidate", None)
     github.evidence(pr, (
         "<!-- cosfac-candidate:v1 -->\n"
         f"Issue: {url}\nPR: {pr.rsplit('/', 1)[1]}\nCandidate SHA: {candidate}\n"
@@ -1286,6 +1437,8 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             recovery = None
             legacy_publication = None
             legacy_ready_handoff = None
+            prior_owned_publications = []
+            conflicting_ancestor_authority = False
             for note in resumed.get("comments", []):
                 body = note.get("body") or ""
                 fields = normalize_recovery_fields(
@@ -1307,6 +1460,17 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                     exact_legacy_candidate = (
                         fields.get("published_branch") == resumed["branch"]
                         and fields.get("published_candidate") == resumed["head"])
+                    if (fields.get("published_branch") == resumed["branch"]
+                            and re.fullmatch(r"[0-9a-f]{40}", fields.get("published_candidate", ""))
+                            and (not fields.get("issue") or issue_identity_matches(fields.get("issue"), url))
+                            and (not fields.get("pr") or fields["pr"].rstrip("/") in
+                                 (str(resumed["number"]), resumed["url"].rstrip("/")))):
+                        if ((fields.get("Issue authority")
+                             and fields["Issue authority"] != github.approved_authority)
+                                or (fields.get("Base ref") and fields["Base ref"] != issue["branch"])):
+                            conflicting_ancestor_authority = True
+                        else:
+                            prior_owned_publications.append(fields)
                     if (exact_legacy_candidate
                             and ((fields.get("Issue authority")
                                   and fields["Issue authority"] != github.approved_authority)
@@ -1408,7 +1572,33 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                     recovered_candidate_rounds(work, resumed["head"], number, candidate_base)
                     starting_round = MAX_ROUNDS - 1
             else:
-                raise RuntimeError("Recovered PR has no exact candidate and round evidence")
+                if conflicting_ancestor_authority:
+                    raise RuntimeError("Legacy recovery evidence conflicts with current Issue authority or Base ref")
+                # Fall back to verifiable Git/GitHub provenance only when an authenticated
+                # historical COSFAC record binds this PR/branch to an ancestor of HEAD.
+                verified_ancestor = None
+                for record in reversed(prior_owned_publications):
+                    prior_sha = record["published_candidate"]
+                    if not git(work, "cat-file", "-t", prior_sha, allow_failure=True):
+                        continue
+                    try:
+                        git(work, "merge-base", "--is-ancestor", prior_sha, resumed["head"])
+                        verified_ancestor = prior_sha
+                        break
+                    except ProcessFailed as error:
+                        if error.code != 1:
+                            raise
+                if not verified_ancestor:
+                    raise RuntimeError("Recovered PR has no exact candidate and round evidence")
+                candidate_base = recovered_candidate_base(work, resumed["head"], number, target_base=base)
+                require_recovered_candidate_lineage(work, candidate_base, resumed["head"])
+                verified_rounds = recovered_candidate_rounds(work, resumed["head"], number, candidate_base)
+                if not 1 <= verified_rounds <= MAX_ROUNDS:
+                    raise RuntimeError("Recovered PR has no exact candidate and round evidence")
+                result["recovery_rounds_unknown"] = True
+                starting_round = MAX_ROUNDS - 1
+                progress(f"[Recovery] PR #{resumed['number']} - verified via Git/GitHub provenance "
+                         f"(ancestor {verified_ancestor[:8]}; {verified_rounds} commit(s); rounds unknown)")
             if legacy_ready_handoff and legacy_ready_handoff.get("Base SHA observed"):
                 result["development_freeze_base"] = legacy_ready_handoff["Base SHA observed"]
             elif recovery and recovery.get("Base SHA observed"):
@@ -1449,14 +1639,19 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                           base_observed=base, last_state="PR_PUBLISHED")
             progress(f"[Recovery] PR #{resumed['number']} - HEAD {resumed['head'][:8]}")
         result["workspace"] = str(work)
+        policy_documentation_changes = []
         if resumed:
             github.fetch_base(work, base)
             historical_validation = configuration(work, DEVELOPMENT, context_base)
             current_validation = configuration(work, DEVELOPMENT, base)
-            require_recovered_instruction_policy(
-                work, context_base, resumed["head"], base,
+            policy_documentation_changes = recovered_instruction_policy_changes(
+                work, context_base, base,
                 (*historical_validation.get("documentation", []),
-                 *current_validation.get("documentation", [])))
+                 *current_validation.get("documentation", [])),
+                candidate=resumed["head"])
+            if policy_documentation_changes:
+                progress(f"[Recovery] policy documentation changed on base "
+                         f"({', '.join(policy_documentation_changes)}) - evaluating against current instructions")
             require_recovered_workspace_setup(historical_validation, current_validation)
         validation = configuration(work, DEVELOPMENT, context_base if resumed else None)
         config = configuration(work, PROFILE, context_base if resumed else None)
@@ -1475,6 +1670,8 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         claim = github.start()
         result["last_state"] = "IN_PROGRESS"
         context = {**issue, "base": context_base, "url": url, "number": number, "integrate": integrate}
+        if policy_documentation_changes:
+            context["policy_documentation_changes"] = policy_documentation_changes
         pending_qualification = bool(resumed and resumed.get("pending_qualification"))
         if pending_qualification:
             github.qualification_activation_at = resumed.get("qualification_activation_at")
@@ -1494,6 +1691,17 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             context["preparation"] = result["preparation"]
         feedback = (resumed.get("failed_qualification_summary")
                     or resumed.get("failed_qualification_detail", "")) if resumed else ""
+        if resumed and policy_documentation_changes:
+            policy_context = {**context, "base": base, "candidate": resumed["head"]}
+            result["candidate"] = resumed["head"]
+            prepare_base_ref(work, issue["branch"], base, github.fetch_base)
+            verdict = development_review(work, root, worker, policy_context, result,
+                                         current_validation, starting_round, "policy-reconciliation")
+            if verdict["status"] != "pass":
+                raise DeliveryBlocked(
+                    f"Updated repository policy blocks recovery: {verdict['detail']}",
+                    "Resolve the policy incompatibility before running local setup or validation.")
+            prepare_base_ref(work, issue["branch"], context_base, github.fetch_base)
         if resumed:
             prepared = ("workspace_setup" not in validation
                         or workspace_preparation_record(root, validation, context_base, resumed["head"]))
@@ -1522,6 +1730,22 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             value = git(checkout, "config", "--get", key, allow_failure=True)
             if value:
                 git(work, "config", key, value)
+        if resumed and not pending_qualification and context_base != base:
+            synced = synchronize_candidate_with_base(
+                work, worker, context, result, github, resumed["head"], base,
+                policy_changes=policy_documentation_changes)
+            if synced:
+                context_base = base
+                context["base"] = base
+                context["candidate"] = synced
+                validation = configuration(work, DEVELOPMENT, base)
+                config = configuration(work, PROFILE, base)
+                development_contract.validate_development_contract(validation, verify_fingerprint=True)
+                validation.setdefault("fingerprint", development_contract.development_fingerprint(validation))
+                fingerprint = profile_contract.profile_fingerprint(config)
+                profile_contract.validate_profile(config, verify_fingerprint=True)
+                resumed_entry = True
+                progress(f"[Revalidation] candidate {synced[:8]} invalidated prior evidence after base sync")
         for round_number in range(starting_round, MAX_ROUNDS):
             result["rounds"] = round_number + 1
             try:
@@ -1590,7 +1814,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                     result["stage"] = "Independent Review"
                 else:
                     result["stage"] = "Development and independent review"
-                    parent = result.get("published_candidate", base)
+                    parent = result.get("synced_candidate") or result.get("published_candidate", base)
                     completed = develop(work, root, worker, github, context, result, validation, runner,
                                         round_number, parent, feedback)
                 assessment = None
