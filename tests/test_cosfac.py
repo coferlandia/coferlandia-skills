@@ -59,6 +59,7 @@ class GitHub:
                 "development_base": self.development_base, "integration_target": self.integration_target,
                 "branch": self.integration_target, "base": self.base,
                 "referenced_issues": getattr(self, "referenced_issues", []),
+                "private_context": getattr(self, "private_context", False),
                 "existing_pr": ({**self.existing_pr,
                     "comments": [{"body": body} for body in self.notes + self.recovery_notes]}
                     if self.existing_pr else None)}
@@ -295,6 +296,26 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual((self.repo / "value").read_text(encoding="utf-8"), "user edit")
         self.assertEqual(git(self.repo, "branch", "--show-current"), self.caller_branch)
         return result
+
+    def test_private_issue_context_does_not_reach_final_cli_json(self):
+        from cosfac import cli
+
+        private_text = "Original private issue text must stay private."
+        self.github.private_context = True
+
+        def worker(role, cwd, context):
+            verdict = self.worker(role, cwd, context)
+            if role == "review":
+                verdict.update(status="fix", important=1, detail=private_text)
+            return verdict
+
+        result = self.delivery(worker=worker)
+        stdout = io.StringIO()
+        with patch.object(sys, "argv", ["cosfac", ISSUE]), patch.object(cli, "deliver", return_value=result), \
+             redirect_stdout(stdout):
+            cli.main()
+        self.assertNotIn(private_text, stdout.getvalue())
+        self.assertNotIn(private_text, result["reason"])
 
     def test_ready_qualification_resume_revalidates_remote_development_without_reactivation(self):
         from cosfac.cli import qualify
@@ -1979,6 +2000,13 @@ class ValidationContractTest(unittest.TestCase):
 
 
 class CodexRoleTest(unittest.TestCase):
+    def test_private_review_context_is_omitted_from_public_evidence_findings(self):
+        from cosfac.cli import review_findings
+
+        assessment = {"detail": "Copied private issue text must not be published."}
+        context = {"private_context": True, "referenced_issues": []}
+        self.assertNotIn("Copied private issue text", review_findings(assessment, context))
+
     def test_terminal_progress_does_not_echo_model_authored_details(self):
         from cosfac.cli import worker_result
         from contextlib import redirect_stderr
@@ -4555,12 +4583,14 @@ class GitHubAdapterTest(unittest.TestCase):
                 return ""
             raise AssertionError(args)
 
-        with patch.object(self.adapter, "require_issue", side_effect=[None, RuntimeError("authority changed")]), \
+        with patch.object(self.adapter, "require_issue",
+                          side_effect=[None, None, RuntimeError("authority changed")]) as authority, \
              patch.object(self.adapter, "require_no_open_linked_pr"), \
              patch.object(self.adapter, "api") as api, patch("cosfac.runtime.git", side_effect=fake_git):
             with self.assertRaisesRegex(RuntimeError, "authority changed"):
                 self.adapter.publish(Path.cwd(), self.adapter.branch, self.head, "Title")
         self.assertEqual(sum(args[:1] == ("push",) for args in calls), 1)
+        self.assertEqual(authority.call_count, 3)
         api.assert_not_called()
 
     def test_publication_rechecks_linked_pr_after_push_before_creation(self):
@@ -4928,13 +4958,15 @@ class GitHubTargetResolutionTest(unittest.TestCase):
             if api_calls is not None:
                 api_calls.append(path)
             if path == "repos/coferlandia/private":
-                return {"private": True}
+                return {"full_name": "coferlandia/private", "owner": {"id": 309532307},
+                        "private": True}
             if path.startswith("repos/coferlandia/private/issues/"):
                 reference_number = int(path.rsplit("/", 1)[1])
                 return {"html_url": f"https://github.com/coferlandia/private/issues/{reference_number}",
                         "title": "Private issue", "body": "Restricted context"}
             if path == f"repos/{repo}":
-                return {"permissions": {"push": True}, "default_branch": "main"}
+                return {"full_name": repo, "owner": {"id": 1}, "private": False,
+                        "permissions": {"push": True}, "default_branch": "main"}
             if path == "user":
                 return {"login": "diego"}
             if path == f"repos/{repo}/issues/{number}":
@@ -5719,9 +5751,14 @@ class GitHubTargetResolutionTest(unittest.TestCase):
 
 
 class GitHubReferencedIssueTest(unittest.TestCase):
-    def inspect(self, body, referenced_issues=None, fetch_error=None, private_repos=()):
-        adapter = GitHubAdapter("example/product", 12, Path.cwd())
-        main_issue = {"html_url": ISSUE, "state": "open", "body": body, "title": "Change"}
+    def inspect(self, body, referenced_issues=None, fetch_error=None, private_repos=(),
+                owner_ids=None, repository="example/product", repository_names=None, repository_ids=None):
+        adapter = GitHubAdapter(repository, 12, Path.cwd())
+        issue_url = f"https://github.com/{repository}/issues/12"
+        owner_ids = owner_ids or {}
+        repository_names = repository_names or {}
+        repository_ids = repository_ids or {}
+        main_issue = {"html_url": issue_url, "state": "open", "body": body, "title": "Change"}
         referenced_issues = referenced_issues or {}
         calls = []
 
@@ -5729,13 +5766,16 @@ class GitHubReferencedIssueTest(unittest.TestCase):
             calls.append((path, args))
             if path.startswith("repos/") and path.count("/") == 2:
                 repo = path.removeprefix("repos/")
-                return {"private": repo in private_repos, "permissions": {"push": True},
+                default_owner_id = 309532307 if repo.startswith("coferlandia/") else 1
+                default_repository_id = 1 if repo == repository else 2
+                return {"id": repository_ids.get(repo, default_repository_id),
+                        "full_name": repository_names.get(repo, repo),
+                        "owner": {"id": owner_ids.get(repo, default_owner_id)},
+                        "private": repo in private_repos, "permissions": {"push": True},
                         "default_branch": "main"}
-            if path == "repos/example/product":
-                return {"permissions": {"push": True}, "default_branch": "main"}
             if path == "user":
                 return {"login": "diego"}
-            if path == "repos/example/product/issues/12":
+            if path == f"repos/{repository}/issues/12":
                 return main_issue
             if path.startswith("repos/") and "/issues/" in path:
                 if fetch_error and path.endswith(fetch_error[0]):
@@ -5744,17 +5784,17 @@ class GitHubReferencedIssueTest(unittest.TestCase):
                 key = ("/".join(parts[1:3]), int(parts[4]))
                 if key in referenced_issues:
                     return referenced_issues[key]
-            if path.startswith("repos/example/product/pulls?state=all&head="):
+            if path.startswith(f"repos/{repository}/pulls?state=all&head="):
                 return [[]]
-            if path == "repos/example/product/git/ref/heads/main":
+            if path == f"repos/{repository}/git/ref/heads/main":
                 return {"object": {"sha": "a" * 40}}
             raise AssertionError((path, args))
 
         def pages(path):
-            if path in {"repos/example/product/issues/12/comments",
-                        "repos/example/product/issues/12/timeline"}:
+            if path in {f"repos/{repository}/issues/12/comments",
+                        f"repos/{repository}/issues/12/timeline"}:
                 return []
-            if path.startswith("repos/example/product/pulls?state=all&head="):
+            if path.startswith(f"repos/{repository}/pulls?state=all&head="):
                 return []
             parts = path.split("/")
             key = ("/".join(parts[1:3]), int(parts[4]))
@@ -5799,10 +5839,10 @@ class GitHubReferencedIssueTest(unittest.TestCase):
     def test_direct_same_and_cross_repository_issues_are_deduped_with_comments(self):
         parent_url = "https://github.com/example/product/issues/44"
         provider_url = "https://github.com/coferlandia/ARCA-MCP/issues/131"
-        parent = {"html_url": parent_url, "number": 44, "title": "Parent Epic", "body": "Parent invariants.",
+        parent = {"html_url": parent_url, "id": 10044, "number": 44, "title": "Parent Epic", "body": "Parent invariants.",
                   "comments": [{"id": 1, "user": {"login": "owner"}, "body": "Keep scope bounded.",
                                 "html_url": parent_url + "#issuecomment-1", "created_at": "2026-01-01T00:00:00Z"}]}
-        provider = {"html_url": provider_url, "number": 131, "title": "Provider contract",
+        provider = {"html_url": provider_url, "id": 20131, "number": 131, "title": "Provider contract",
                     "body": "Structured diagnostics.",
                     "comments": [{"id": 2, "user": {"login": "owner"}, "body": "Preserve compatibility.",
                                   "html_url": provider_url + "#issuecomment-2", "created_at": "2026-01-02T00:00:00Z"}]}
@@ -5818,6 +5858,9 @@ class GitHubReferencedIssueTest(unittest.TestCase):
         self.assertEqual(references[0]["body"], "Parent invariants.")
         self.assertEqual(references[0]["comments"][0]["author"], "owner")
         self.assertEqual(references[0]["comments"][0]["url"], parent_url + "#issuecomment-1")
+        self.assertEqual(references[1]["private"], False)
+        self.assertEqual(sum(path == "repos/coferlandia/ARCA-MCP/issues/131/comments" for path, _ in calls), 0)
+        self.assertEqual(sum(path == "repos/coferlandia/ARCA-MCP/issues/131" for path, _ in calls), 1)
         self.assertEqual(sum(path == "repos/example/product/issues/44" for path, _ in calls), 1)
         self.assertEqual(sum(path == "repos/coferlandia/ARCA-MCP/issues/131" for path, _ in calls), 1)
         self.assertNotIn(("repos/example/product/issues/99", ()), calls)
@@ -5837,6 +5880,182 @@ class GitHubReferencedIssueTest(unittest.TestCase):
                 ("coferlandia/secret", 44): {"html_url": "https://github.com/coferlandia/secret/issues/44",
                                                "body": "restricted"}},
                 private_repos={"coferlandia/secret"})
+
+    def test_private_same_owner_issue_is_loaded_when_both_repositories_are_private(self):
+        source = "coferlandia/coferlandia-skills"
+        target = "coferlandia/ARCA-MCP"
+        issue_url = f"https://github.com/{target}/issues/131"
+        result, _ = self.inspect(
+            f"Approved contract: {target}#131",
+            {(target, 131): {"html_url": issue_url, "id": 20131, "number": 131, "title": "Provider contract",
+                             "body": "Private approved context."}},
+            private_repos={source, target}, owner_ids={source: 309532307, target: 309532307},
+            repository=source,
+        )
+        self.assertEqual(result["referenced_issues"][0]["body"], "Private approved context.")
+        self.assertTrue(result["referenced_issues"][0]["private"])
+
+    def test_private_reference_from_public_repository_is_blocked_even_for_same_owner(self):
+        source = "coferlandia/coferlandia-skills"
+        target = "coferlandia/ARCA-MCP"
+        with self.assertRaisesRegex(RuntimeError, "private repository"):
+            self.inspect(
+                f"Approved contract: {target}#131",
+                {(target, 131): {"html_url": f"https://github.com/{target}/issues/131",
+                                 "body": "restricted"}},
+                private_repos={target}, owner_ids={source: 309532307, target: 309532307},
+                repository=source,
+            )
+
+    def test_private_reference_from_another_owner_is_blocked_when_both_are_private(self):
+        source = "coferlandia/coferlandia-skills"
+        target = "other-owner/private"
+        with self.assertRaisesRegex(RuntimeError, "private repository"):
+            self.inspect(
+                f"Approved contract: {target}#131",
+                {(target, 131): {"html_url": f"https://github.com/{target}/issues/131",
+                                 "body": "restricted"}},
+                private_repos={source, target}, owner_ids={source: 309532307, target: 42},
+                repository=source,
+            )
+
+    def test_private_reference_rejects_non_integer_matching_owner_ids(self):
+        source = "coferlandia/coferlandia-skills"
+        target = "coferlandia/ARCA-MCP"
+        with self.assertRaisesRegex(RuntimeError, "private repository"):
+            self.inspect(
+                f"Approved contract: {target}#131",
+                {(target, 131): {"html_url": f"https://github.com/{target}/issues/131",
+                                 "body": "restricted"}},
+                private_repos={source, target},
+                owner_ids={source: "309532307", target: "309532307"}, repository=source,
+            )
+
+    def test_private_reference_rejects_mismatched_source_repository_identity(self):
+        source = "coferlandia/coferlandia-skills"
+        target = "coferlandia/ARCA-MCP"
+        with self.assertRaisesRegex(RuntimeError, "private repository"):
+            self.inspect(
+                f"Approved contract: {target}#131",
+                {(target, 131): {"html_url": f"https://github.com/{target}/issues/131",
+                                 "body": "restricted"}},
+                private_repos={source, target},
+                owner_ids={source: 309532307, target: 309532307}, repository=source,
+                repository_names={source: "coferlandia/other-repo"},
+            )
+
+    def test_publication_rechecks_authenticated_access_to_exact_private_issue(self):
+        source = "coferlandia/coferlandia-skills"
+        target = "coferlandia/ARCA-MCP"
+        adapter = GitHubAdapter(source, 12, Path.cwd())
+        adapter.login = "diego"
+        adapter.approved_body = f"Approved contract: {target}#131"
+        adapter.approved_comments = []
+        adapter.default_branch = adapter.development_base = adapter.integration_target = "main"
+        adapter.repository_metadata = {"id": 1, "full_name": source, "private": True,
+                                       "owner": {"id": 309532307}}
+        adapter.source_repository_identity = {"repository_id": 1, "owner_id": 309532307}
+        adapter.private_context = True
+        adapter.private_referenced_repositories = [{"repository": target, "repository_id": 2,
+                                                    "owner_id": 309532307, "number": 131,
+                                                    "issue_id": 20131}]
+        issue = {"html_url": f"https://github.com/{source}/issues/12", "state": "open",
+                 "body": adapter.approved_body}
+
+        def api(path, *args):
+            if path == f"repos/{source}":
+                return {"id": 1, "full_name": source, "private": True,
+                        "owner": {"id": 309532307}, "default_branch": "main"}
+            if path == f"repos/{target}":
+                return {"id": 2, "full_name": target, "private": True, "owner": {"id": 309532307}}
+            if path == f"repos/{target}/issues/131":
+                raise RuntimeError("authenticated access to private issue was revoked")
+            raise AssertionError((path, args))
+
+        with patch.object(adapter, "current_issue", return_value=issue), \
+             patch.object(adapter, "repository", side_effect=lambda **kwargs: api(f"repos/{source}")), \
+             patch.object(adapter, "api", side_effect=api), patch.object(adapter, "pages", return_value=[]), \
+             patch("cosfac.runtime.git", return_value="main"):
+            with self.assertRaisesRegex(RuntimeError, "authenticated access to private issue was revoked"):
+                adapter.require_issue()
+
+    def test_publication_blocks_if_source_repository_became_public(self):
+        source = "coferlandia/coferlandia-skills"
+        target = "coferlandia/ARCA-MCP"
+        adapter = GitHubAdapter(source, 12, Path.cwd())
+        adapter.login = "diego"
+        adapter.approved_body = f"Approved contract: {target}#131"
+        adapter.approved_comments = []
+        adapter.default_branch = adapter.development_base = adapter.integration_target = "main"
+        adapter.repository_metadata = {"id": 1, "full_name": source, "private": True,
+                                       "owner": {"id": 309532307}}
+        adapter.source_repository_identity = {"repository_id": 1, "owner_id": 309532307}
+        adapter.private_context = True
+        adapter.private_referenced_repositories = [{"repository": target, "repository_id": 2,
+                                                    "owner_id": 309532307, "number": 131,
+                                                    "issue_id": 20131}]
+        source_reads = []
+        issue = {"html_url": f"https://github.com/{source}/issues/12", "state": "open",
+                 "body": adapter.approved_body}
+
+        def api(path, *args):
+            if path == f"repos/{source}/issues/12":
+                return issue
+            if path == f"repos/{source}":
+                source_reads.append(path)
+                return {"id": 1, "full_name": source, "private": len(source_reads) == 1,
+                        "owner": {"id": 309532307},
+                        "default_branch": "main"}
+            if path == f"repos/{target}":
+                return {"id": 2, "full_name": target, "private": True, "owner": {"id": 309532307}}
+            if path == f"repos/{target}/issues/131":
+                return {"id": 20131, "html_url": f"https://github.com/{target}/issues/131"}
+            raise AssertionError((path, args))
+
+        with patch.object(adapter, "api", side_effect=api), patch.object(adapter, "pages", return_value=[]), \
+             patch.object(adapter, "verified_push_target") as push_target, \
+             patch.object(adapter, "require_no_open_linked_pr"), \
+             patch("cosfac.runtime.git", return_value="main") as git_call:
+            with self.assertRaisesRegex(RuntimeError, "Private issue context authorization changed"):
+                adapter.publish(Path.cwd(), "cosfac/issue-12", "a" * 40, "Approved work")
+        push_target.assert_called_once()
+        self.assertFalse(any(call.args[1:2] == ("push",) for call in git_call.call_args_list))
+
+    def test_publication_blocks_if_private_reference_repository_was_replaced(self):
+        source = "coferlandia/coferlandia-skills"
+        target = "coferlandia/ARCA-MCP"
+        adapter = GitHubAdapter(source, 12, Path.cwd())
+        adapter.login = "diego"
+        adapter.approved_body = f"Approved contract: {target}#131"
+        adapter.approved_comments = []
+        adapter.default_branch = adapter.development_base = adapter.integration_target = "main"
+        adapter.repository_metadata = {"id": 1, "full_name": source, "private": True,
+                                       "owner": {"id": 309532307}}
+        adapter.source_repository_identity = {"repository_id": 1, "owner_id": 309532307}
+        adapter.private_context = True
+        adapter.private_referenced_repositories = [{"repository": target, "repository_id": 2,
+                                                    "owner_id": 309532307, "number": 131,
+                                                    "issue_id": 20131}]
+        issue = {"html_url": f"https://github.com/{source}/issues/12", "state": "open",
+                 "body": adapter.approved_body}
+
+        def api(path, *args):
+            if path == f"repos/{source}/issues/12":
+                return issue
+            if path == f"repos/{source}":
+                return {"id": 1, "full_name": source, "private": True, "owner": {"id": 309532307},
+                        "default_branch": "main"}
+            if path == f"repos/{target}":
+                return {"id": 3, "full_name": target, "private": True, "owner": {"id": 309532307}}
+            raise AssertionError((path, args))
+
+        with patch.object(adapter, "api", side_effect=api), patch.object(adapter, "pages", return_value=[]), \
+             patch.object(adapter, "verified_push_target") as push_target, \
+             patch.object(adapter, "require_no_open_linked_pr"), \
+             patch("cosfac.runtime.git", return_value="main"):
+            with self.assertRaisesRegex(RuntimeError, "Private issue context authorization changed"):
+                adapter.publish(Path.cwd(), "cosfac/issue-12", "a" * 40, "Approved work")
+        push_target.assert_not_called()
 
 
     def test_shorthand_pull_request_reference_is_not_treated_as_missing_issue(self):

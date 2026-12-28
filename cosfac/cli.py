@@ -748,6 +748,19 @@ def independent_review(work, root, worker, context, result, completed, round_num
     return assessment
 
 
+def has_private_issue_context(context):
+    return (context.get("private_context") is True
+            or any(reference.get("private") is True
+                   for reference in (context.get("referenced_issues") or [])
+                   if isinstance(reference, dict)))
+
+
+def review_findings(assessment, context):
+    if has_private_issue_context(context):
+        return "Private issue context omitted from public evidence."
+    return "\n".join(f"> {line.replace('<', '&lt;')}" for line in assessment["detail"].splitlines())
+
+
 def development_review(work, root, worker, context, result, validation, round_number, phase):
     candidate = result["candidate"]
     observed_base = result["base_observed"]
@@ -1035,7 +1048,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
     disposition = f"\nWork-item closeout: {closeout}"
     if closeout == "KEEP_OPEN":
         disposition += f"\nCloseout authority: {url}"
-    findings = "\n".join(f"> {line.replace('<', '&lt;')}" for line in assessment["detail"].splitlines())
+    findings = review_findings(assessment, context)
     github.evidence(pr, (
         f"<!-- independent-review:v1 -->\nTarget: PR #{pr_number}\nHead reviewed: {candidate}\n"
         f"Base reviewed: {context['branch']}@{result['base_observed']}\nCritical: {assessment['critical']}\n"
@@ -1101,8 +1114,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
                 github.confirm_development_remote(validation, expected, validation["fingerprint"], timeout=30)
             qualification_base(work, github, candidate, current_base, base,
                                assessment, validation, config)
-            refreshed_findings = "\n".join(
-                f"> {line.replace('<', '&lt;')}" for line in assessment["detail"].splitlines())
+            refreshed_findings = review_findings(assessment, context)
             github.evidence(pr, (
                 f"<!-- independent-review:v1 -->\nTarget: PR #{pr.rsplit('/', 1)[1]}\n"
                 f"Head reviewed: {candidate}\nBase reviewed: {context['branch']}@{current_base}\n"
@@ -1549,10 +1561,13 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                     raise DeliveryBlocked(f"Correction limit exhausted: {feedback}",
                                           "Review the last failed check or review before starting another run.") from None
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, KeyboardInterrupt) as error:
-        result["reason"] = str(error) or "Interrupted. Reconcile the issue, PR and preserved checkout before retrying."
+        private_context = has_private_issue_context(locals().get("context") or {})
+        result["reason"] = ("Private issue context omitted from output." if private_context else
+                            str(error) or "Interrupted. Reconcile the issue, PR and preserved checkout before retrying.")
         result["blocked_stage"] = result["stage"]
-        result["public_reason"] = getattr(error, "public_reason",
-            f"Reconcile the last observed state before retrying {result['stage']}.")
+        safe_public_reason = (getattr(error, "public_reason", None)
+                              if isinstance(error, DeliveryBlocked) else None)
+        result["public_reason"] = (safe_public_reason or f"Reconcile the last observed state before retrying {result['stage']}.")
         result["last_state"] = getattr(error, "last_state", result["last_state"])
         if hasattr(error, "published_branch"):
             published_pr = getattr(error, "published_pr", None)

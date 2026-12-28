@@ -484,6 +484,10 @@ class GitHub:
         self.number = number
         self.checkout = checkout
         self.endpoint = f"repos/{repo}"
+        self.repository_metadata = None
+        self.private_referenced_repositories = []
+        self.private_context = False
+        self.source_repository_identity = None
         self.issue = f"{self.endpoint}/issues/{number}"
         self.url = f"https://github.com/{repo}/issues/{number}"
         self.branch = f"cosfac/issue-{number}"
@@ -515,6 +519,26 @@ class GitHub:
 
     def repository(self, timeout=1800):
         return self.api(self.endpoint) if timeout == 1800 else self.api(self.endpoint, timeout=timeout)
+
+    def private_repository_matches(self, expected_repo, metadata, repository_id=None, owner_id=None):
+        name = metadata.get("full_name")
+        current_repository_id = metadata.get("id")
+        current_owner_id = (metadata.get("owner") or {}).get("id")
+        return (metadata.get("private") is True
+                and isinstance(name, str) and name.casefold() == expected_repo.casefold()
+                and type(current_repository_id) is int and current_repository_id > 0
+                and type(current_owner_id) is int and current_owner_id > 0
+                and (repository_id is None or current_repository_id == repository_id)
+                and (owner_id is None or current_owner_id == owner_id))
+
+    def private_repositories_share_owner(self, target_repo, source_metadata, target_metadata):
+        source_owner = (source_metadata.get("owner") or {}).get("id")
+        target_owner = (target_metadata.get("owner") or {}).get("id")
+        return (self.private_repository_matches(self.repo, source_metadata)
+                and self.private_repository_matches(target_repo, target_metadata)
+                and source_owner == target_owner
+                and (target_repo.casefold() != self.repo.casefold()
+                     or target_metadata.get("id") == source_metadata.get("id")))
 
     def verified_push_target(self, work=None):
         targets = git(self.checkout, "remote", "get-url", "--push", "--all", "origin").splitlines()
@@ -562,13 +586,26 @@ class GitHub:
                 if issue.get("html_url", "").lower() != expected_url.lower():
                     raise RuntimeError("GitHub returned a different work-item identity")
                 metadata = self.api(f"repos/{repo}")
-                if metadata.get("private") is True and repo.casefold() != self.repo.casefold():
-                    raise RuntimeError("referenced issue is in a private repository")
+                target_name = metadata.get("full_name")
+                if not isinstance(target_name, str) or target_name.casefold() != repo.casefold():
+                    raise RuntimeError("GitHub returned a different referenced-repository identity")
+                if metadata.get("private") is True:
+                    if not self.private_repositories_share_owner(repo, self.repository_metadata or {}, metadata):
+                        raise RuntimeError("referenced issue is in a private repository")
+                    if type(issue.get("id")) is not int or issue["id"] <= 0:
+                        raise RuntimeError("GitHub did not return the private referenced-issue identity")
+                    snapshot = {"repository": repo, "repository_id": metadata["id"],
+                                "owner_id": metadata["owner"]["id"], "number": number,
+                                "issue_id": issue["id"]}
+                    if snapshot not in self.private_referenced_repositories:
+                        self.private_referenced_repositories.append(snapshot)
+                    self.private_context = True
                 comments = self.pages(f"repos/{repo}/issues/{number}/comments")
             except (RuntimeError, OSError, ValueError, KeyError, TypeError) as error:
                 raise RuntimeError(f"Cannot retrieve referenced issue {repo}#{number}: {error}") from error
             result.append({
                 "repository": repo, "number": number, "url": expected_url,
+                "private": metadata.get("private") is True,
                 "title": issue.get("title", ""), "body": issue.get("body") or "",
                 "comments": [{
                     "id": item.get("id"), "author": item.get("user", {}).get("login", "unknown"),
@@ -589,6 +626,10 @@ class GitHub:
 
     def inspect(self):
         repo = self.repository()
+        self.repository_metadata = repo
+        self.private_context = repo.get("private") is True
+        source_owner_id = (repo.get("owner") or {}).get("id")
+        self.source_repository_identity = {"repository_id": repo.get("id"), "owner_id": source_owner_id}
         self.login = self.api("user")["login"]
         if not repo.get("permissions", {}).get("push"):
             raise RuntimeError("The local GitHub identity needs write permission in the issue repository")
@@ -1139,7 +1180,8 @@ class GitHub:
                 "base": target_sha, "comments": [
                     {"author": item["user"]["login"], "body": item["body"], "url": item["html_url"]}
                     for item in comments
-                ], "referenced_issues": referenced_issues, "existing_pr": resumed_pr}
+                ], "referenced_issues": referenced_issues, "private_context": self.private_context,
+                "existing_pr": resumed_pr}
 
     def start(self):
         body = f"<!-- cosfac:v1 -->\nCOSFAC: IN_PROGRESS\nStarted: {datetime.now(timezone.utc).isoformat()}"
@@ -1207,6 +1249,29 @@ class GitHub:
             return value
         item = self.current_issue() if not bounded else self.current_issue(timeout=remaining())
         repo = self.repository() if not bounded else self.repository(timeout=remaining())
+        source_identity = self.source_repository_identity or {}
+        if (self.private_context and not self.private_repository_matches(
+                self.repo, repo, source_identity.get("repository_id"), source_identity.get("owner_id"))):
+            raise RuntimeError("Private issue context authorization changed before publication")
+        for snapshot in self.private_referenced_repositories:
+            target_repo = snapshot["repository"]
+            metadata = self.api(f"repos/{target_repo}") if not bounded else self.api(
+                f"repos/{target_repo}", timeout=remaining())
+            if not self.private_repositories_share_owner(target_repo, repo, metadata):
+                raise RuntimeError("Private issue context authorization changed before publication")
+            if (metadata.get("id") != snapshot["repository_id"]
+                    or (metadata.get("owner") or {}).get("id") != snapshot["owner_id"]):
+                raise RuntimeError("Private issue context authorization changed before publication")
+            referenced = (self.api(f"repos/{target_repo}/issues/{snapshot['number']}") if not bounded else
+                          self.api(f"repos/{target_repo}/issues/{snapshot['number']}", timeout=remaining()))
+            expected_url = f"https://github.com/{target_repo}/issues/{snapshot['number']}"
+            if (referenced.get("html_url", "").casefold() != expected_url.casefold()
+                    or referenced.get("id") != snapshot["issue_id"]):
+                raise RuntimeError("Private issue context authorization changed before publication")
+            if not bounded:
+                self.pages(f"repos/{target_repo}/issues/{snapshot['number']}/comments")
+            else:
+                self.pages(f"repos/{target_repo}/issues/{snapshot['number']}/comments", timeout=remaining())
         comments = (self.pages(f"{self.issue}/comments") if not bounded else
                     self.pages(f"{self.issue}/comments", timeout=remaining()))
         approved_comments = [
@@ -1236,6 +1301,7 @@ class GitHub:
         self.require_no_open_linked_pr()
         self.branch = branch
         target = self.verified_push_target(work)
+        self.require_issue()
         progress(f"[Publication] creating Draft PR from candidate {candidate[:8]}")
         ref = f"refs/heads/{branch}"
         # A creation-only lease prevents overwriting a branch that appeared concurrently.
@@ -1323,6 +1389,7 @@ class GitHub:
         if git(work, "rev-parse", f"{candidate}^") != expected[0]:
             raise RuntimeError("Correction must extend the previously published candidate")
         target = self.verified_push_target(work)
+        self.require_issue(expected[1])
         pull = self.pull(pr, timeout=30)
         if (pull["state"] != "open" or not pull["draft"]
                 or (pull["head"]["sha"], pull["base"]["sha"]) != expected
