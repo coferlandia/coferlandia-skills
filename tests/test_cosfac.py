@@ -3878,6 +3878,9 @@ class GitHubAdapterTest(unittest.TestCase):
              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
              patch.object(self.adapter, "development_run", return_value=None), \
              patch.object(self.adapter, "require_issue", side_effect=RuntimeError("Issue changed")) as check, \
+             patch("cosfac.runtime.time.monotonic",
+                   side_effect=[1_000_000, 1_000_000, 1_000_000, 1_000_000,
+                                999_999.9999999999]), \
              patch.object(self.adapter, "development_label") as label:
             with self.assertRaisesRegex(RuntimeError, "Issue changed"):
                 self.adapter.validate_development_remote(self.pr, contract, "f" * 64,
