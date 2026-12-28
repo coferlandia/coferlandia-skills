@@ -1586,7 +1586,7 @@ class GitHub:
 
     def development_label(self, pr, label, enabled, expected=None, timeout=1800):
         deadline = time.monotonic() + timeout
-        remaining = lambda: max(0.1, deadline - time.monotonic())
+        remaining = lambda: min(timeout, max(0.1, deadline - time.monotonic()))
         number = int(pr.rsplit("/", 1)[1])
         pull = self.pull(pr) if timeout == 1800 else self.pull(pr, timeout=remaining())
         owner = self.development_label_owner
@@ -2041,7 +2041,7 @@ class GitHub:
         if not identity or identity[0] != expected[0] or identity[4] != fingerprint:
             raise RuntimeError("No exact Development Validation evidence is available for this candidate")
         deadline = time.monotonic() + timeout
-        remaining = lambda: max(0.1, deadline - time.monotonic())
+        remaining = lambda: min(timeout, max(0.1, deadline - time.monotonic()))
         current = self.development_run(contract, identity[1], expected[0], identity[5], fingerprint, "",
                                        timeout=remaining())
         if (not current or current.get("_cosfac_inconclusive")
@@ -2220,7 +2220,7 @@ class GitHub:
 
     def confirm_qualification(self, pr, profile, expected, effective, timeout=1800):
         deadline = time.monotonic() + timeout
-        remaining = lambda: max(0.1, deadline - time.monotonic())
+        remaining = lambda: min(timeout, max(0.1, deadline - time.monotonic()))
         if (self.snapshot(pr, timeout=remaining()) != expected
                 or self.effective(pr, expected, profile["identity"]["base_sensitive"], timeout=remaining()) != effective):
             raise RuntimeError(f"Candidate or base changed after GitHub Qualification: {pr}")
@@ -2287,7 +2287,7 @@ class GitHub:
                 or config["merge_group"]["authoritative_when_present"]):
             raise RuntimeError("Unsupported GitHub Qualification contract; consult the repository policy")
         deadline = time.monotonic() + 600
-        remaining = lambda: max(0.1, deadline - time.monotonic())
+        remaining = lambda: min(600, max(0.1, deadline - time.monotonic()))
         pull = self.pull(pr, timeout=remaining())
         number = pull["number"]
         effective = self.effective(pr, expected, profile["identity"]["base_sensitive"], timeout=remaining())

@@ -3348,7 +3348,9 @@ class GitHubAdapterTest(unittest.TestCase):
                  "conclusion": "success", "head_sha": self.head, "steps": [
                      {"name": "Set up Python", "conclusion": "success"},
                      {"name": "Run project tests", "conclusion": "success"}]}]) as jobs:
-            self.adapter.confirm_development_remote(contract, (self.head, newer_base), "f" * 64)
+            with patch("cosfac.runtime.time.monotonic",
+                       side_effect=[1_000_000, 1_000_000, 999_999.9999999999, 1_000_000]):
+                self.adapter.confirm_development_remote(contract, (self.head, newer_base), "f" * 64)
         self.assertEqual(run.call_args.args[3], self.base)
         jobs.assert_called_once_with(run.return_value, "Development Validation / Gate", self.head,
                                      timeout=unittest.mock.ANY)
