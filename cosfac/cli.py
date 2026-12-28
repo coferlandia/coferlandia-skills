@@ -613,15 +613,26 @@ def recovered_candidate_base(work, candidate, issue_number):
     return commit
 
 
-def recovered_candidate_rounds(work, candidate, issue_number):
+def recovered_candidate_rounds(work, candidate, issue_number, candidate_base):
+    try:
+        git(work, "merge-base", "--is-ancestor", candidate_base, candidate)
+    except ProcessFailed as error:
+        if error.code != 1:
+            raise
+        raise RuntimeError("Recovered candidate studied base is not an ancestor of its history") from None
     commit = candidate
     expected_subject = f"Implement #{issue_number}"
     rounds = 0
-    while git(work, "show", "-s", "--format=%s", commit) == expected_subject:
+    while commit != candidate_base:
+        parents = git(work, "show", "-s", "--format=%P", commit).split()
+        subject = git(work, "show", "-s", "--format=%s", commit)
+        if subject != expected_subject:
+            if commit == candidate and parents == [candidate_base]:
+                return 0
+            raise RuntimeError("Recovered candidate history is ambiguous before its studied base")
         rounds += 1
         if rounds > MAX_ROUNDS:
             raise RuntimeError("Recovered COSFAC candidate exceeds the supported correction history")
-        parents = git(work, "show", "-s", "--format=%P", commit).split()
         if len(parents) != 1:
             raise RuntimeError("Cannot verify the original base of the recovered COSFAC candidate")
         commit = parents[0]
@@ -897,6 +908,7 @@ def validate_qualification_decisions(work, context, result, assessment, integrat
 def qualify(work, root, github, worker, context, result, assessment, validation, config, fingerprint, runner, round_number):
     url, number, base, integrate = (context[key] for key in ("url", "number", "base", "integrate"))
     candidate = result["candidate"]
+    round_evidence = "unknown" if result.get("recovery_rounds_unknown") else str(round_number + 1)
     development_identity = getattr(github, "development_evidence_identity", None)
     matching_identity = (development_identity if development_identity and development_identity[0] == candidate
                          else None)
@@ -910,7 +922,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
     branch = context.get("publication_branch", f"cosfac/issue-{number}")
     pr = result["pr"]
     github.candidate_evidence(
-        branch, candidate, base, round_number + 1,
+        branch, candidate, base, "unknown" if result.get("recovery_rounds_unknown") else round_number + 1,
         result.get("development_freeze_base") or result.get("base_observed") or base,
         [entry for entry in result.get("agent_runs", []) if entry.get("candidate") == candidate])
     progress(f"[Qualification] starting - round {round_number + 1}/{MAX_ROUNDS} - candidate {candidate[:8]}")
@@ -937,7 +949,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
         "<!-- cosfac-candidate:v1 -->\n"
         f"Issue: {url}\nPR: {pr.rsplit('/', 1)[1]}\nCandidate SHA: {candidate}\n"
         f"Issue authority: {github.approved_authority}\nBase ref: {context['branch']}\n"
-        f"Base SHA studied: {base}\nRounds: {round_number + 1}"
+        f"Base SHA studied: {base}\nRounds: {round_evidence}"
     ))
     head, current_base = github.snapshot(pr)
     if head != candidate:
@@ -1066,7 +1078,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
         f"Issue authority: {github.approved_authority}\n"
         f"Base SHA studied: {base}\nBase SHA observed: {development_freeze_base}\n"
         f"Qualification base SHA: {result['base_observed']}\n"
-        f"Rounds: {round_number + 1}\nImplementation: COMPLETE\n"
+        f"Rounds: {round_evidence}\nImplementation: COMPLETE\n"
         f"Development validation: {json.dumps(result['validations'])}\n"
         f"Development mode: {'GITHUB_ACTIONS' if remote else 'LOCAL'}\n"
         f"Agent model evidence: {json.dumps(result.get('agent_runs', []))}\n"
@@ -1134,7 +1146,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
                 f"Issue authority: {github.approved_authority}\n"
                 f"Base SHA studied: {base}\nBase SHA observed: {development_freeze_base}\n"
                 f"Qualification base SHA: {current_base}\n"
-                f"Rounds: {round_number + 1}\nImplementation: COMPLETE\n"
+                f"Rounds: {round_evidence}\nImplementation: COMPLETE\n"
                 f"Development validation: {json.dumps(result['validations'])}\n"
                 f"Development mode: {'GITHUB_ACTIONS' if remote else 'LOCAL'}\n"
                 f"Agent model evidence: {json.dumps(result.get('agent_runs', []))}\n"
@@ -1219,6 +1231,14 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             github.push_target = git(checkout, "remote", "get-url", "--push", "origin")
         issue = github.inspect()
         resumed = issue.get("existing_pr")
+        if resumed and resumed.get("failed_qualification") and not resumed["draft"]:
+            failed_base = (resumed.get("failed_qualification_base")
+                           or resumed.get("qualification_activation_base"))
+            if not failed_base:
+                raise DeliveryBlocked("Failed Qualification has no recorded base identity",
+                                      "Reconcile the failure evidence against its activation before recovery.")
+            github.restore_failed_qualification_draft(resumed["url"], (resumed["head"], failed_base))
+            resumed["draft"] = True
         if resumed:
             result.update(pr=resumed["url"], candidate=resumed["head"], observed_pr=resumed["url"],
                           observed_candidate=resumed["head"])
@@ -1229,7 +1249,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         if resumed and not resumed.get("failed_qualification") and not resumed["draft"] \
                 and not resumed.get("pending_qualification"):
             progress(f"[Recovery] PR #{resumed['number']} - restoring Draft after interrupted integration")
-            github.restore_draft(resumed["url"], (resumed["head"], resumed["base"]))
+            github.restore_draft(resumed["url"], (resumed["head"], issue["base"]))
             resumed["draft"] = True
         progress(f"[Preflight] OK - {repository} #{number} - target {issue['integration_target']}")
         worker = worker or Codex()
@@ -1257,8 +1277,9 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         starting_round = 0
         context_base = base
         if resumed:
-            if github.snapshot(resumed["url"]) != (resumed["head"], resumed["base"]):
-                raise RuntimeError("Existing COSFAC PR changed during recovery preflight")
+            observed_head, _ = github.snapshot(resumed["url"])
+            if observed_head != resumed["head"]:
+                raise RuntimeError("Existing COSFAC PR head changed during recovery preflight")
             if not reusable:
                 github.fetch_base(work, resumed["head"])
                 git(work, "checkout", "--detach", resumed["head"])
@@ -1278,14 +1299,24 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                             and fields.get("Issue authority") == github.approved_authority
                             and fields.get("Base ref") == issue["branch"]
                             and fields.get("Base SHA studied")
-                            and (not fields.get("Rounds") or fields["Rounds"].isdecimal())):
+                            and (not fields.get("Rounds") or fields["Rounds"].isdecimal()
+                                 or fields["Rounds"].lower() == "unknown")):
                         legacy_ready_handoff = fields
                 if body.startswith("<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"):
                     fields = dict(line.split(": ", 1) for line in body.splitlines() if ": " in line)
-                    if (fields.get("published_branch") == resumed["branch"]
-                            and fields.get("published_candidate") == resumed["head"]
-                            and fields.get("Issue authority") == github.approved_authority
-                            and fields.get("Base ref") == issue["branch"]):
+                    exact_legacy_candidate = (
+                        fields.get("published_branch") == resumed["branch"]
+                        and fields.get("published_candidate") == resumed["head"])
+                    if (exact_legacy_candidate
+                            and ((fields.get("Issue authority")
+                                  and fields["Issue authority"] != github.approved_authority)
+                                 or (fields.get("Base ref") and fields["Base ref"] != issue["branch"]))):
+                        raise RuntimeError("Legacy recovery evidence conflicts with current Issue authority or Base ref")
+                    if exact_legacy_candidate and fields.get("pr"):
+                        recorded_pr = fields["pr"].rstrip("/")
+                        if recorded_pr not in (str(resumed["number"]), resumed["url"].rstrip("/")):
+                            raise RuntimeError("Legacy recovery evidence conflicts with the exact PR")
+                    if exact_legacy_candidate:
                         legacy_publication = fields
                 if not body.startswith(("<!-- cosfac-candidate-recovery:v1 -->\n",
                                         "<!-- cosfac-candidate:v1 -->\n")):
@@ -1300,13 +1331,37 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                         or fields.get("Base ref") != issue["branch"]):
                     raise RuntimeError("Recovered candidate evidence does not match the current Issue authority or Base ref")
                 if (exact_candidate_evidence and fields.get("Base SHA studied") and fields.get("Rounds")):
-                    if recovery and (recovery["Base SHA studied"], recovery["Rounds"]) != (
-                            fields["Base SHA studied"], fields["Rounds"]):
+                    if recovery and recovery["Base SHA studied"] != fields["Base SHA studied"]:
                         raise RuntimeError("Conflicting recovery evidence for the exact PR candidate")
+                    if recovery and recovery["Rounds"] != fields["Rounds"]:
+                        if "unknown" in (recovery["Rounds"].lower(), fields["Rounds"].lower()):
+                            fields["Rounds"] = "unknown"
+                        else:
+                            raise RuntimeError("Conflicting recovery evidence for the exact PR candidate")
                     recovery = fields
+            recorded_observed_base = ((legacy_ready_handoff or {}).get("Base SHA observed")
+                                      or (legacy_ready_handoff or {}).get("Base SHA synchronized")
+                                      or (legacy_publication or {}).get("Base SHA observed")
+                                      or (legacy_publication or {}).get("Base SHA synchronized"))
+            if recorded_observed_base:
+                try:
+                    git(work, "merge-base", "--is-ancestor", recorded_observed_base, base)
+                except ProcessFailed as error:
+                    if error.code != 1:
+                        raise
+                    raise RuntimeError("Recovered candidate observed base is outside the authorized target history") from None
             if recovery:
                 candidate_base = recovery["Base SHA studied"]
-                starting_round = recovery_round(recovery["Rounds"], resumed.get("failed_qualification"))
+                if recovery["Rounds"].lower() == "unknown":
+                    recovered_candidate_rounds(work, resumed["head"], number, candidate_base)
+                    result["recovery_rounds_unknown"] = True
+                    starting_round = MAX_ROUNDS - 1
+                else:
+                    recorded_rounds = int(recovery["Rounds"])
+                    verified_rounds = recovered_candidate_rounds(
+                        work, resumed["head"], number, candidate_base)
+                    starting_round = recovery_round(
+                        max(recorded_rounds, verified_rounds), resumed.get("failed_qualification"))
                 if recovery.get("Agent model evidence"):
                     try:
                         result["agent_runs"] = json.loads(recovery["Agent model evidence"])
@@ -1315,26 +1370,67 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                     if not isinstance(result["agent_runs"], list):
                         raise RuntimeError("Recovered candidate has malformed agent model evidence")
             elif legacy_ready_handoff or legacy_publication:
-                candidate_base = (legacy_ready_handoff.get("Base SHA studied") if legacy_ready_handoff else
-                                  git(work, "merge-base", resumed["head"], base))
-                committed_rounds = int(git(work, "rev-list", "--first-parent", "--count",
-                                           f"{candidate_base}..{resumed['head']}"))
-                if not 1 <= committed_rounds <= MAX_ROUNDS:
-                    raise RuntimeError("Legacy PR recovery cannot verify its bounded correction history")
-                if (legacy_ready_handoff and legacy_ready_handoff.get("Rounds")
-                        and int(legacy_ready_handoff["Rounds"]) != committed_rounds):
-                    raise RuntimeError("Legacy READY_FOR_CI rounds do not match the candidate commit history")
-                starting_round = recovery_round(committed_rounds, resumed.get("failed_qualification"))
+                historical_target = ((legacy_ready_handoff or {}).get("Base SHA observed")
+                                     or (legacy_ready_handoff or {}).get("Base SHA synchronized")
+                                     or (legacy_publication or {}).get("Base SHA observed")
+                                     or (legacy_publication or {}).get("Base SHA synchronized")
+                                     or resumed["base"])
+                candidate_base = ((legacy_ready_handoff or {}).get("Base SHA studied")
+                                  or (legacy_publication or {}).get("Base SHA studied")
+                                  or git(work, "merge-base", resumed["head"], historical_target))
+                try:
+                    git(work, "merge-base", "--is-ancestor", historical_target, base)
+                except ProcessFailed as error:
+                    if error.code != 1:
+                        raise
+                    raise RuntimeError("Legacy PR recovery cannot verify a fast-forward from its historical target") from None
+                if (not (legacy_ready_handoff or {}).get("Base SHA studied")
+                        and not (legacy_publication or {}).get("Base SHA studied")
+                        and git(work, "show", "-s", "--format=%s", candidate_base) == f"Implement #{number}"):
+                    raise RuntimeError("Legacy PR recovery cannot infer its original base from candidate history")
+                if not legacy_ready_handoff or not legacy_ready_handoff.get("Rounds"):
+                    result["recovery_rounds_unknown"] = True
+                if legacy_ready_handoff and legacy_ready_handoff.get("Rounds"):
+                    if legacy_ready_handoff["Rounds"].lower() == "unknown":
+                        result["recovery_rounds_unknown"] = True
+                        starting_round = MAX_ROUNDS - 1
+                    else:
+                        committed_rounds = int(legacy_ready_handoff["Rounds"])
+                        committed_rounds = max(
+                            committed_rounds,
+                            recovered_candidate_rounds(work, resumed["head"], number, candidate_base))
+                        if not 1 <= committed_rounds <= MAX_ROUNDS:
+                            raise RuntimeError("Legacy PR recovery cannot verify its bounded correction history")
+                        starting_round = recovery_round(committed_rounds, resumed.get("failed_qualification"))
+                else:
+                    # Legacy publication markers did not reliably retain attempted rounds.
+                    # Revalidate once at the final allowed round and never grant another fix.
+                    recovered_candidate_rounds(work, resumed["head"], number, candidate_base)
+                    starting_round = MAX_ROUNDS - 1
             else:
                 raise RuntimeError("Recovered PR has no exact candidate and round evidence")
             if legacy_ready_handoff and legacy_ready_handoff.get("Base SHA observed"):
                 result["development_freeze_base"] = legacy_ready_handoff["Base SHA observed"]
             elif recovery and recovery.get("Base SHA observed"):
                 result["development_freeze_base"] = recovery["Base SHA observed"]
+            elif legacy_publication:
+                result["development_freeze_base"] = (legacy_publication.get("Base SHA observed")
+                                                      or legacy_publication.get("Base SHA synchronized"))
             if resumed.get("failed_qualification"):
-                result["qualification_base"] = (resumed.get("failed_qualification_base")
-                                                 or resumed["base"])
+                if result.get("recovery_rounds_unknown"):
+                    raise DeliveryBlocked("Legacy failed Qualification has unknown correction rounds",
+                                          "Reconcile the candidate history before another correction attempt.")
+                if not resumed.get("failed_qualification_base"):
+                    raise DeliveryBlocked("Failed Qualification has no recorded base identity",
+                                          "Reconcile the failure evidence against the current base before correcting.")
+                result["qualification_base"] = resumed["failed_qualification_base"]
                 require_recovery_base(result["qualification_base"], candidate_base, base)
+            try:
+                git(work, "merge-base", "--is-ancestor", resumed["base"], base)
+            except ProcessFailed as error:
+                if error.code != 1:
+                    raise
+                raise RuntimeError("Recovered PR historical base is outside the authorized target history") from None
             try:
                 git(work, "merge-base", "--is-ancestor", candidate_base, base)
             except ProcessFailed as error:
@@ -1375,10 +1471,6 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         # Re-read before the cooperative claim. A different base must be inspected afresh.
         if github.inspect() != issue:
             raise RuntimeError("Issue or base changed during checkout preparation")
-        if resumed and resumed.get("failed_qualification") and not resumed["draft"]:
-            progress(f"[Recovery] PR #{resumed['number']} - restoring Draft after validated failed Qualification")
-            github.restore_failed_qualification_draft(resumed["url"], (resumed["head"], resumed["base"]))
-            resumed["draft"] = True
         validate_remote_runner_requirements(validation)
         claim = github.start()
         result["last_state"] = "IN_PROGRESS"
@@ -1393,7 +1485,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             if not github.qualification_activation_at:
                 raise RuntimeError("Pending Qualification has no verified activation timestamp")
             result["resume_activation_base"] = github.qualification_activation_base
-            result["qualification_base"] = resumed["base"]
+            result["qualification_base"] = base
         if "workspace_setup" in validation and not resumed:
             result["stage"] = "workspace preparation"
             result["preparation"] = {"base": base, "working_directory": validation["working_directory"], "checks": []}

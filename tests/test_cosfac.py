@@ -1125,6 +1125,9 @@ class DeliveryTest(unittest.TestCase):
         }
         self.assertTrue(validate_ready_for_ci_handoff(
             fields, ISSUE, 16, "a" * 40, "cosfac/issue-12", "main", "d" * 40))
+        self.assertTrue(validate_ready_for_ci_handoff(
+            {**fields, "Rounds": "unknown"}, ISSUE, 16, "a" * 40,
+            "cosfac/issue-12", "main", "d" * 40))
         self.assertFalse(validate_ready_for_ci_handoff(
             fields, ISSUE, 16, "a" * 40, "cosfac/issue-12", "main", "e" * 40))
         incomplete = {key: value for key, value in fields.items() if key != "Implementation"}
@@ -1386,20 +1389,59 @@ class DeliveryTest(unittest.TestCase):
         interrupted = self.delivery()
         candidate = interrupted["candidate"]
         branch = self.github.existing_pr["branch"]
-        previous_candidate_evidence = list(self.github.recovery_notes)
-        self.github.recovery_notes = previous_candidate_evidence + [
+        self.github.recovery_notes = [
             "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"
-            f"published_branch: {branch}\npublished_candidate: {candidate}\n"
-            f"Issue authority: test-authority\nBase ref: main\nBase SHA observed: {self.github.base}"]
+            f"published_branch: {branch}\npublished_candidate: {candidate}"]
+        self.github.notes = []
+        development_count = self.developments
 
         result = self.delivery()
 
         self.assertEqual(result["status"], "PR_READY", result)
         self.assertEqual(result["pr"], self.github.existing_pr["url"])
         self.assertEqual(result["candidate"], candidate)
-        self.assertEqual(result["rounds"], 1)
-        self.assertTrue(any(item.get("role") == "Developer" and item.get("candidate") == candidate
-                            for item in result.get("agent_runs", [])))
+        self.assertLessEqual(result["rounds"], 3)
+        self.assertEqual(self.developments, development_count)
+        self.assertTrue(any("Rounds: unknown" in note for note in self.github.recovery_notes))
+        self.assertTrue(any("Rounds: unknown" in note for note in self.github.notes))
+
+        retried = self.delivery()
+
+        self.assertEqual(retried["status"], "PR_READY", retried)
+        self.assertEqual(retried["candidate"], candidate)
+        self.assertEqual(self.developments, development_count)
+
+    def test_legacy_recovery_rejects_conflicting_authority_or_base_ref(self):
+        self.github.interrupt_after_publish = True
+        interrupted = self.delivery()
+        branch = self.github.existing_pr["branch"]
+        candidate = interrupted["candidate"]
+        self.github.recovery_notes = [
+            "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"
+            f"published_branch: {branch}\npublished_candidate: {candidate}\n"
+            "Issue authority: stale\nBase ref: other"]
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("authority or Base ref", result["reason"])
+        self.assertEqual(self.developments, 1)
+
+    def test_legacy_recovery_rejects_same_number_pr_from_another_repository(self):
+        self.github.interrupt_after_publish = True
+        interrupted = self.delivery()
+        branch = self.github.existing_pr["branch"]
+        candidate = interrupted["candidate"]
+        self.github.notes = []
+        self.github.recovery_notes = [
+            "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"
+            f"published_branch: {branch}\npublished_candidate: {candidate}\n"
+            "pr: https://github.com/another/repository/pull/15"]
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("exact PR", result["reason"])
 
     def test_recovery_rejects_candidate_evidence_from_different_issue_authority(self):
         self.github.interrupt_after_publish = True
@@ -1504,13 +1546,13 @@ class DeliveryTest(unittest.TestCase):
                        "-m", "advance target during interruption")
         git(self.repo, "update-ref", "refs/heads/main", advanced)
         self.github.base = advanced
-        self.github.existing_pr["base"] = advanced
 
         from cosfac.cli import deliver
         result = deliver(ISSUE, False, self.repo, self.github, worker, self.root)
 
         self.assertEqual(result["status"], "PR_READY", result)
         self.assertEqual(result["candidate"], candidate)
+        self.assertEqual(result["base_observed"], advanced)
         self.assertEqual(result["preparation"]["base"], candidate_base)
         self.assertNotEqual(result["workspace"], interrupted["workspace"])
         self.assertEqual(result["preparation"]["checks"], [{"id": "prepare", "exit_code": 0}])
@@ -1518,6 +1560,31 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(git(Path(result["workspace"]), "config", "--get", "user.name"), "Caller Identity")
         self.assertEqual(git(Path(result["workspace"]), "config", "--get", "user.email"),
                          "caller@example.invalid")
+
+    def test_legacy_recovery_rejects_rewritten_target_history(self):
+        (self.repo / "target-update.txt").write_text("current target", encoding="utf-8")
+        git(self.repo, "add", "target-update.txt")
+        git(self.repo, "commit", "-m", "advance target before PR")
+        self.github.base = git(self.repo, "rev-parse", "HEAD")
+        self.github.interrupt_after_publish = True
+        interrupted = self.delivery()
+        candidate = interrupted["candidate"]
+        branch = self.github.existing_pr["branch"]
+        self.github.recovery_notes = [
+            "<!-- cosfac:v1 -->\nCOSFAC: BLOCKED\n"
+            f"published_branch: {branch}\npublished_candidate: {candidate}\n"
+            f"Base SHA studied: {git(self.repo, 'rev-parse', 'HEAD^')}\n"
+            f"Base SHA observed: {git(self.repo, 'rev-parse', 'HEAD')}"]
+        self.github.notes = []
+        rewritten = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD^", "-m", "rewritten target")
+        git(self.repo, "update-ref", "refs/heads/main", rewritten)
+        self.github.base = rewritten
+        self.github.existing_pr["base"] = rewritten
+
+        result = self.delivery()
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("outside the authorized target history", result["reason"])
 
     def test_resumed_pr_development_review_finding_corrects_same_pr_then_requalifies(self):
         self.change_contract(".coferlandia/development/validation.json", lambda config: (
@@ -2863,6 +2930,7 @@ class GitHubAdapterTest(unittest.TestCase):
         calls = []
         with patch.object(self.adapter, "pull", side_effect=[ready, {**ready, "draft": True}]), \
              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "ref", return_value=self.base), \
              patch.object(self.adapter, "pages", return_value=[comment, integration]), \
              patch.object(self.adapter, "require_issue"), \
              patch("cosfac.runtime.command", side_effect=lambda args, **kwargs: calls.append(args)):
@@ -2886,6 +2954,7 @@ class GitHubAdapterTest(unittest.TestCase):
         ]
         with patch.object(self.adapter, "pull", side_effect=[ready, draft]), \
              patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+             patch.object(self.adapter, "ref", return_value=self.base), \
              patch.object(self.adapter, "pages", return_value=comments), \
              patch.object(self.adapter, "require_issue"), \
              patch("cosfac.runtime.command") as command:
@@ -2917,9 +2986,11 @@ class GitHubAdapterTest(unittest.TestCase):
             with self.subTest(recovery=recovery.__name__), \
                  patch.object(self.adapter, "pull", return_value=ready), \
                  patch.object(self.adapter, "snapshot", return_value=(self.head, "e" * 40)), \
+                 patch.object(self.adapter, "ref", return_value="e" * 40), \
+                 patch.object(self.adapter, "api", return_value={"status": "diverged"}), \
                  patch.object(self.adapter, "pages", return_value=comments), \
                  patch("cosfac.runtime.command") as command:
-                with self.assertRaisesRegex(RuntimeError, "authoritative base changed"):
+                with self.assertRaisesRegex(RuntimeError, "authoritative base changed|not an ancestor"):
                     recovery(self.pr, (self.head, self.base))
             command.assert_not_called()
 
@@ -2949,6 +3020,7 @@ class GitHubAdapterTest(unittest.TestCase):
             with self.subTest(recovery=recovery.__name__), \
                  patch.object(self.adapter, "pull", return_value=ready), \
                  patch.object(self.adapter, "snapshot", return_value=(self.head, self.base)), \
+                 patch.object(self.adapter, "ref", return_value=self.base), \
                  patch.object(self.adapter, "pages", return_value=comments), \
                  patch.object(self.adapter, "require_issue", side_effect=RuntimeError("approval changed")), \
                  patch("cosfac.runtime.command") as command:
@@ -2970,6 +3042,7 @@ class GitHubAdapterTest(unittest.TestCase):
     def test_interrupted_integration_without_exact_evidence_stays_blocked(self):
         ready = {**self.pull, "draft": False}
         with patch.object(self.adapter, "pull", return_value=ready), \
+             patch.object(self.adapter, "ref", return_value=self.base), \
              patch.object(self.adapter, "pages", return_value=[]), \
              patch("cosfac.runtime.command") as run:
             with self.assertRaisesRegex(RuntimeError, "no exact COSFAC READY_FOR_MERGE evidence"):
@@ -4455,12 +4528,27 @@ class GitHubAdapterTest(unittest.TestCase):
             (root / "base.txt").write_text("base", encoding="utf-8")
             git(root, "add", "base.txt")
             git(root, "commit", "-m", "base")
+            candidate_base = git(root, "rev-parse", "HEAD")
             for value in range(3):
                 (root / "base.txt").write_text(str(value), encoding="utf-8")
                 git(root, "add", "base.txt")
                 git(root, "commit", "-m", "Implement #12")
             candidate = git(root, "rev-parse", "HEAD")
-            self.assertEqual(recovered_candidate_rounds(root, candidate, 12), 3)
+            verified_rounds = recovered_candidate_rounds(root, candidate, 12, candidate_base)
+            self.assertEqual(verified_rounds, 3)
+            with self.assertRaisesRegex(DeliveryBlocked, "Correction limit exhausted"):
+                recovery_round(max(1, verified_rounds), failed_candidate=True)
+            opaque_candidate = git(root, "commit-tree", f"{candidate_base}^{{tree}}", "-p",
+                                   candidate_base, "-m", "legacy candidate")
+            self.assertEqual(recovered_candidate_rounds(root, opaque_candidate, 12, candidate_base), 0)
+            unrelated_base = git(root, "commit-tree", f"{candidate_base}^{{tree}}", "-m", "unrelated base")
+            with self.assertRaisesRegex(RuntimeError, "studied base is not an ancestor"):
+                recovered_candidate_rounds(root, candidate, 12, unrelated_base)
+            (root / "base.txt").write_text("extra commit", encoding="utf-8")
+            git(root, "add", "base.txt")
+            git(root, "commit", "-m", "unexpected candidate commit")
+            with self.assertRaisesRegex(RuntimeError, "candidate history is ambiguous"):
+                recovered_candidate_rounds(root, git(root, "rev-parse", "HEAD"), 12, candidate_base)
 
     def test_remote_development_run_must_match_observed_base_sha(self):
         run = {**self.run, "name": "Coferlandia Development Validation",
@@ -5490,7 +5578,8 @@ class GitHubTargetResolutionTest(unittest.TestCase):
             f"Issue: {ISSUE}\nPR: 16\nCandidate SHA: {candidate}\nIssue authority: {self.authority()}\n"
             f"Qualified base SHA: {activation_base}")}
         issue, adapter = self.inspect("main", timeline=[cross_reference], pulls={16: pending},
-                                      pr_comments={16: [ready_for_ci, failed, activation, integration]}, return_adapter=True)
+                                      pr_comments={16: [ready_for_ci, failed, activation, integration]},
+                                      target_sha=activation_base, return_adapter=True)
         self.assertTrue(issue["existing_pr"]["pending_qualification"])
         self.assertFalse(issue["existing_pr"]["draft"])
         self.assertEqual(issue["existing_pr"]["qualification_activation_at"], activation["created_at"])
@@ -5500,10 +5589,11 @@ class GitHubTargetResolutionTest(unittest.TestCase):
             f"Development run base SHA: {'b' * 40}\n", "")}
         _, inline_adapter = self.inspect("main", timeline=[cross_reference], pulls={16: pending},
                                          pr_comments={16: [inline_only, failed, activation, integration]},
-                                         return_adapter=True)
+                                         target_sha=activation_base, return_adapter=True)
         self.assertEqual(inline_adapter.development_evidence_identity[5], "b" * 40)
         passive, _ = self.inspect("main", timeline=[cross_reference], pulls={16: pending},
-                                  pr_comments={16: [ready_for_ci, integration]}, return_adapter=True)
+                                  pr_comments={16: [ready_for_ci, integration]},
+                                  target_sha=activation_base, return_adapter=True)
         self.assertFalse(passive["existing_pr"]["pending_qualification"])
         self.assertTrue(passive["existing_pr"]["integration_started"])
         self.assertIsNone(passive["existing_pr"]["qualification_activation_at"])
@@ -5511,21 +5601,24 @@ class GitHubTargetResolutionTest(unittest.TestCase):
             f"Qualified base SHA: {base}", f"Qualified base SHA: {'a' * 40}")}
         with self.assertRaisesRegex(RuntimeError, "READY_FOR_CI does not match its activation"):
             self.inspect("main", timeline=[cross_reference], pulls={16: pending},
-                         pr_comments={16: [ready_for_ci, stale_activation]}, return_adapter=True)
+                         pr_comments={16: [ready_for_ci, stale_activation]},
+                         target_sha=activation_base, return_adapter=True)
         late_handoff = {**ready_for_ci, "created_at": "2026-12-24T18:00:02Z"}
         with self.assertRaisesRegex(RuntimeError, "does not predate Qualification activation"):
             self.inspect("main", timeline=[cross_reference], pulls={16: pending},
-                         pr_comments={16: [activation, late_handoff]}, return_adapter=True)
+                         pr_comments={16: [activation, late_handoff]},
+                         target_sha=activation_base, return_adapter=True)
         same_second_ready = {**ready_for_ci, "id": 20, "created_at": "2026-12-24T18:00:01Z"}
         same_second_activation = {**activation, "id": 21, "created_at": "2026-12-24T18:00:01Z"}
         ordered, _ = self.inspect("main", timeline=[cross_reference], pulls={16: pending},
                                   pr_comments={16: [same_second_ready, same_second_activation]},
-                                  return_adapter=True)
+                                  target_sha=activation_base, return_adapter=True)
         self.assertTrue(ordered["existing_pr"]["pending_qualification"])
         legacy_handoff = {**ready_for_ci, "body": ready_for_ci["body"].replace(
             f"Base SHA observed: {development_base}", f"Base SHA synchronized: {development_base}")}
         legacy, _ = self.inspect("main", timeline=[cross_reference], pulls={16: pending},
-                                 pr_comments={16: [legacy_handoff, activation]}, return_adapter=True)
+                                 pr_comments={16: [legacy_handoff, activation]},
+                                 target_sha=activation_base, return_adapter=True)
         self.assertTrue(legacy["existing_pr"]["pending_qualification"])
         self.assertEqual(legacy["existing_pr"]["ready_for_ci"]["Base SHA observed"], development_base)
         advanced_base = "e" * 40
@@ -5540,12 +5633,13 @@ class GitHubTargetResolutionTest(unittest.TestCase):
                                 f"Previous Qualification base SHA: {base}\nQualified base SHA: {advanced_base}")}
         rebased, _ = self.inspect("main", timeline=[cross_reference], pulls={16: advanced_pr},
                                   pr_comments={16: [ready_for_ci, activation, rebased_handoff, revalidated]},
-                                  return_adapter=True)
+                                  target_sha=advanced_base, return_adapter=True)
         self.assertTrue(rebased["existing_pr"]["pending_qualification"])
         self.assertEqual(rebased["existing_pr"]["qualification_activation_base"], advanced_base)
         advanced_without_marker, advanced_adapter = self.inspect(
             "main", timeline=[cross_reference], pulls={16: advanced_pr},
-            pr_comments={16: [ready_for_ci, activation]}, base_ahead=True, return_adapter=True)
+            pr_comments={16: [ready_for_ci, activation]}, base_ahead=True,
+            target_sha=advanced_base, return_adapter=True)
         self.assertTrue(advanced_without_marker["existing_pr"]["pending_qualification"])
         self.assertEqual(advanced_adapter.qualification_base_advance, (base, advanced_base))
         second_base = "f" * 40
@@ -5561,7 +5655,7 @@ class GitHubTargetResolutionTest(unittest.TestCase):
         twice_rebased, _ = self.inspect("main", timeline=[cross_reference], pulls={16: second_pr},
                                         pr_comments={16: [ready_for_ci, activation, rebased_handoff,
                                                           revalidated, second_handoff, second_revalidation]},
-                                        return_adapter=True)
+                                        target_sha=second_base, return_adapter=True)
         self.assertTrue(twice_rebased["existing_pr"]["pending_qualification"])
         self.assertEqual(twice_rebased["existing_pr"]["qualification_activation_base"], second_base)
 

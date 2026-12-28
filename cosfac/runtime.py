@@ -74,7 +74,8 @@ def validate_ready_for_ci_handoff(fields, issue, pr, candidate, pr_branch, base_
         and fields.get("Schema") == "1"
         and all(re.fullmatch(r"[0-9a-f]{40}", fields.get(key, "")) for key in shas)
         and recorded_qualification_base == qualification_base
-        and (not fields.get("Rounds") or (fields["Rounds"].isdecimal()
+        and (not fields.get("Rounds") or fields["Rounds"].lower() == "unknown"
+             or (fields["Rounds"].isdecimal()
                                            and 1 <= int(fields["Rounds"]) <= 3))
         and fields.get("Implementation") == "COMPLETE"
         and isinstance(validations, list)
@@ -1119,7 +1120,7 @@ class GitHub:
                             resumed_pr["head"]["ref"], self.integration_target, qualified_base):
                         raise RuntimeError(
                             "Pending Qualification READY_FOR_CI does not match its activation or required handoff fields")
-                    current_base = resumed_pr.get("base", {}).get("sha")
+                    current_base = self.ref(self.integration_target)
                     if qualified_base != current_base:
                         comparison = self.api(f"{self.endpoint}/compare/{qualified_base}...{current_base}")
                         if not comparison or comparison.get("status") != "ahead":
@@ -1209,6 +1210,8 @@ class GitHub:
         observed_base = result.get("development_freeze_base") or result.get("base_observed")
         if isinstance(observed_base, str) and re.fullmatch(r"[0-9a-f]{40}", observed_base):
             public["Base SHA observed"] = observed_base
+        if result.get("recovery_rounds_unknown"):
+            public["Rounds"] = "unknown"
         started = previous["body"].splitlines()[2]
         body = f"<!-- cosfac:v1 -->\nCOSFAC: {result['status']}\n{started}\n\n" + "\n".join(
             f"{key}: {value}" for key, value in public.items()
@@ -1488,8 +1491,10 @@ class GitHub:
 
     def restore_draft(self, pr, expected):
         pull = self.pull(pr)
-        if (pull["head"]["sha"], pull["base"]["sha"]) != expected:
-            raise RuntimeError("Ready PR candidate changed before Draft recovery")
+        current_base = self.ref(self.integration_target)
+        if (pull["head"]["sha"] != expected[0] or pull["base"].get("ref") != self.integration_target
+                or current_base != expected[1]):
+            raise RuntimeError("Ready PR candidate or authoritative base changed before Draft recovery")
         if pull["draft"]:
             return
         comments = self.pages(f"{self.endpoint}/issues/{pull['number']}/comments")
@@ -1522,18 +1527,25 @@ class GitHub:
         )
         if not authorized or not integration_started:
             raise RuntimeError("Ready PR has no exact COSFAC READY_FOR_MERGE evidence")
-        if self.snapshot(pr) != expected:
+        if self.snapshot(pr)[0] != expected[0] or self.ref(self.integration_target) != current_base:
             raise RuntimeError("PR candidate or authoritative base changed before Draft recovery")
-        self.require_issue(expected[1])
+        self.require_issue(current_base)
         command(["gh", "pr", "ready", pr, "--undo"], cwd=self.checkout)
         recovered = self.pull(pr)
-        if (not recovered["draft"] or (recovered["head"]["sha"], recovered["base"]["sha"]) != expected):
+        if (not recovered["draft"] or recovered["head"]["sha"] != expected[0]
+                or recovered["base"].get("ref") != self.integration_target
+                or self.ref(self.integration_target) != current_base):
             raise RuntimeError("Could not restore the exact COSFAC PR to Draft")
 
     def restore_failed_qualification_draft(self, pr, expected):
         pull = self.pull(pr)
-        if (pull["head"]["sha"], pull["base"]["sha"]) != expected:
-            raise RuntimeError("Qualification failure candidate changed before Draft recovery")
+        current_base = self.ref(self.integration_target)
+        if pull["head"]["sha"] != expected[0] or pull["base"].get("ref") != self.integration_target:
+            raise RuntimeError("Qualification failure candidate or authoritative base changed before Draft recovery")
+        if current_base != expected[1]:
+            comparison = self.api(f"{self.endpoint}/compare/{expected[1]}...{current_base}")
+            if not comparison or comparison.get("status") != "ahead":
+                raise RuntimeError("Qualification failure base is not an ancestor of the current target")
         if pull["draft"]:
             return
         comments = self.pages(f"{self.endpoint}/issues/{pull['number']}/comments")
@@ -1562,12 +1574,14 @@ class GitHub:
         activation_ids = {int(item["id"]) for item in activations if item.get("id") is not None}
         if not any(activation < failure for activation in activation_ids for failure in failure_ids):
             raise RuntimeError("Ready PR has no exact failed Qualification activation evidence")
-        if self.snapshot(pr) != expected:
+        if self.snapshot(pr)[0] != expected[0] or self.ref(self.integration_target) != current_base:
             raise RuntimeError("PR candidate or authoritative base changed before Draft recovery")
-        self.require_issue(expected[1])
+        self.require_issue(current_base)
         command(["gh", "pr", "ready", pr, "--undo"], cwd=self.checkout)
         recovered = self.pull(pr)
-        if (not recovered["draft"] or (recovered["head"]["sha"], recovered["base"]["sha"]) != expected):
+        if (not recovered["draft"] or recovered["head"]["sha"] != expected[0]
+                or recovered["base"].get("ref") != self.integration_target
+                or self.ref(self.integration_target) != current_base):
             raise RuntimeError("Could not restore the failed exact Qualification candidate to Draft")
 
     def development_label(self, pr, label, enabled, expected=None, timeout=1800):
@@ -2334,7 +2348,9 @@ class GitHub:
                 self.require_issue(expected[1], timeout=remaining())
                 before_ready = self.pull(pr, timeout=remaining())
                 if (before_ready.get("state") != "open" or not before_ready["draft"]
-                        or (before_ready["head"]["sha"], before_ready["base"]["sha"]) != expected):
+                        or before_ready["head"]["sha"] != expected[0]
+                        or before_ready["base"].get("sha") != expected[1]
+                        or before_ready["base"].get("ref") != self.integration_target):
                     raise RuntimeError("PR changed before the authorized ready-for-review activation")
                 if self.ref(self.integration_target, timeout=remaining()) != expected[1]:
                     raise RuntimeError("Integration target changed before the authorized ready-for-review activation")
@@ -2342,14 +2358,18 @@ class GitHub:
                 self.require_issue(expected[1], timeout=remaining())
                 final_ready_check = self.pull(pr, timeout=remaining())
                 if (final_ready_check.get("state") != "open" or not final_ready_check["draft"]
-                        or (final_ready_check["head"]["sha"], final_ready_check["base"]["sha"]) != expected
+                        or final_ready_check["head"]["sha"] != expected[0]
+                        or final_ready_check["base"].get("sha") != expected[1]
+                        or final_ready_check["base"].get("ref") != self.integration_target
                         or self.ref(self.integration_target, timeout=remaining()) != expected[1]):
                     raise RuntimeError("PR or base changed after the final readiness evidence check")
                 self.require_ready_for_ci(pr, expected, timeout=remaining())
                 command(["gh", "pr", "ready", pr], cwd=self.checkout, timeout=remaining())
                 after_ready = self.pull(pr, timeout=remaining())
                 if (after_ready.get("state") != "open" or after_ready["draft"]
-                        or (after_ready["head"]["sha"], after_ready["base"]["sha"]) != expected
+                        or after_ready["head"]["sha"] != expected[0]
+                        or after_ready["base"].get("sha") != expected[1]
+                        or after_ready["base"].get("ref") != self.integration_target
                         or self.ref(self.integration_target, timeout=remaining()) != expected[1]):
                     raise RuntimeError("PR changed during the authorized ready-for-review activation")
             elif (not activation_started
