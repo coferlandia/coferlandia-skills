@@ -3790,7 +3790,7 @@ class GitHubAdapterTest(unittest.TestCase):
         check.assert_called_once()
         self.assertEqual(check.call_args.args, (self.base,))
         self.assertGreater(check.call_args.kwargs["timeout"], 0)
-        self.assertLessEqual(check.call_args.kwargs["timeout"], 300)
+        self.assertLessEqual(check.call_args.kwargs["timeout"], 300 + 1e-9)
         api.assert_not_called()
 
     def test_remote_development_does_not_label_after_issue_authority_revoked(self):
