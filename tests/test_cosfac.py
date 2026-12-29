@@ -6481,3 +6481,43 @@ class HistoricalMarkerTest(unittest.TestCase):
 
             self.assertEqual(recovered_candidate_rounds(repo, merged, 12, base), 1)
             self.assertEqual(git(repo, "rev-parse", f"{merged}^1"), impl1)
+
+    def test_codex_development_review_scopes_policy_reconciliation_phase(self):
+        from cosfac.runtime import Codex
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            git(repo, "init", "-b", "main")
+            git(repo, "config", "user.name", "Fixture")
+            git(repo, "config", "user.email", "fixture@example.invalid")
+            (repo / "AGENTS.md").write_text("Assign issue when starting.\n", encoding="utf-8")
+            git(repo, "add", "AGENTS.md")
+            git(repo, "commit", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            worker = Codex.__new__(Codex)
+            worker.executable = "codex"
+            worker.catalog = Path(__file__).resolve().parents[1]
+            worker.registry = json.loads((worker.catalog / "prompts/registry.json").read_text(encoding="utf-8"))
+            worker.windows_config = []
+            captured = {}
+
+            def fake_command(args, **kwargs):
+                if args[0] == "git":
+                    return command(args, **kwargs)
+                captured["stdin"] = kwargs["stdin"]
+                out = Path(args[args.index("--output-last-message") + 1])
+                out.write_text(json.dumps({"status": "pass", "detail": "Policy doc update compatible"}),
+                               encoding="utf-8")
+                return ""
+
+            with patch("cosfac.runtime.command", side_effect=fake_command):
+                result = worker("development_review", repo, {
+                    "base": base,
+                    "candidate": base,
+                    "review_phase": "policy-reconciliation",
+                    "policy_documentation_changes": ["AGENTS.md"],
+                    "validation": [],
+                    "unrun_checks": [],
+                })
+            self.assertEqual(result["status"], "pass")
+            self.assertIn("policy-reconciliation", captured["stdin"])
+            self.assertIn("NOT reviewing the candidate code diff or validation evidence yet", captured["stdin"])

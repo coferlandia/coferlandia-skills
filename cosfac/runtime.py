@@ -2597,18 +2597,33 @@ class Codex:
                     "markers, run focused tests, and do not run git commit, git merge --abort, or switch branches."
                 )
         elif role == "development_review":
-            instructions = (
-                f"Perform the Development-controller review phase {context.get('review_phase')}. This is not "
-                "the downstream Independent Review. Inspect the exact frozen "
-                "candidate diff and confirm it is ready for the repository's declared remote Development "
-                "checks when phase is pre-submission, or confirm the GREEN evidence and candidate obligations "
-                "when phase is terminal-after-green. Treat only entries in unrun_checks as pending; validation "
-                "entries are evidence and may be passing. Never report evidence as passing unless the exact "
-                "candidate-bound entries say so. "
-                "Check that declared commands, services and working directory match the frozen base contract, "
-                "and that the candidate does not alter those contracts. Return pass only when safe to submit this "
-                "exact candidate; otherwise return fix or blocked with a concrete reason. Do not modify files."
-            )
+            if context.get("review_phase") == "policy-reconciliation":
+                instructions = (
+                    "Perform phase `policy-reconciliation` ONLY before local workspace setup, base synchronization, "
+                    "and validation. You are NOT reviewing the candidate code diff or validation evidence yet "
+                    "(`validation` is intentionally empty because sync and validation have not run yet). "
+                    "Inspect the updated policy documentation listed in `policy_documentation_changes` using the "
+                    "current instructions from `context.base`. Return `pass` unless the updated policy creates a "
+                    "material incompatibility with running local workspace setup/commands (for example, requiring "
+                    "isolated execution away from the invoking user's files, credentials, or network), revokes "
+                    "authority for this issue, or makes the approved contract unmeetable. Do not return `fix` or "
+                    "`blocked` for missing validation evidence, pending merge conflicts, or ordinary workflow/board "
+                    "documentation updates (such as issue assignment or Project status notes); report those as notes "
+                    "in `detail` and return `pass`. Do not modify files."
+                )
+            else:
+                instructions = (
+                    f"Perform the Development-controller review phase {context.get('review_phase')}. This is not "
+                    "the downstream Independent Review. Inspect the exact frozen "
+                    "candidate diff and confirm it is ready for the repository's declared remote Development "
+                    "checks when phase is pre-submission, or confirm the GREEN evidence and candidate obligations "
+                    "when phase is terminal-after-green. Treat only entries in unrun_checks as pending; validation "
+                    "entries are evidence and may be passing. Never report evidence as passing unless the exact "
+                    "candidate-bound entries say so. "
+                    "Check that declared commands, services and working directory match the frozen base contract, "
+                    "and that the candidate does not alter those contracts. Return pass only when safe to submit this "
+                    "exact candidate; otherwise return fix or blocked with a concrete reason. Do not modify files."
+                )
         else:
             keys.update(environment=["YES", "NO"], closeout=["CLOSE", "KEEP_OPEN"],
                         authority=None, strategy=["LOCAL", "GITHUB_NATIVE"],
