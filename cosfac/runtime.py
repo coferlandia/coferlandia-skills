@@ -2599,7 +2599,10 @@ class Codex:
                         "Act only as the controller-supervised Fix Agent applying a bounded correction "
                         "to an existing, already-approved COSFAC PR candidate using the exact findings in "
                         "`feedback`. Do NOT block because comments show existing work, an existing PR, or "
-                        "prior Fix Agent attempts. Apply Superpowers TDD using the installed skills."
+                        "prior Fix Agent attempts. Do NOT return `fix` or `blocked` just because your own "
+                        "new test fixture fails on the first attempt — fix your test fixture, complete the "
+                        "minimal production fix, verify focused tests pass inside this turn, and return `pass`. "
+                        "Apply Superpowers TDD using the installed skills."
                     )
                 else:
                     opening = (
