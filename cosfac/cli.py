@@ -911,10 +911,32 @@ def has_private_issue_context(context):
                    if isinstance(reference, dict)))
 
 
+def can_publish_review_findings(context):
+    return (not has_private_issue_context(context)
+            or context.get("private_same_owner_only") is True)
+
+
 def review_findings(assessment, context):
-    if has_private_issue_context(context):
+    if not can_publish_review_findings(context):
         return "Private issue context omitted from public evidence."
     return "\n".join(f"> {line.replace('<', '&lt;')}" for line in assessment["detail"].splitlines())
+
+
+def record_review_findings(github, pr, candidate, base, branch, phase, verdict, context):
+    if not pr or not can_publish_review_findings(context):
+        return
+    execution = verdict.get("_cosfac_execution") or {}
+    findings = "\n".join(f"> {line.replace('<', '&lt;')}" for line in verdict["detail"].splitlines())
+    github.evidence(pr, (
+        "<!-- cosfac-review-findings:v1 -->\n"
+        f"Phase: {phase}\n"
+        f"Candidate SHA: {candidate}\n"
+        f"Base reviewed: {branch}@{base}\n"
+        f"Verdict: {verdict['status'].upper()}\n"
+        f"Reviewer model: {execution.get('model', 'configured')} / "
+        f"{execution.get('reasoning_effort', 'configured')}\n\n"
+        f"Findings:\n{findings}"
+    ))
 
 
 def development_review(work, root, worker, context, result, validation, round_number, phase):
@@ -1145,8 +1167,12 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
         pre_review = development_review(work, root, worker, context, result, validation,
                                         round_number, "pre-submission")
         if pre_review["status"] == "fix":
+            record_review_findings(github, pr, candidate, result["base_observed"], context["branch"],
+                                   "pre-submission", pre_review, context)
             raise CandidateFailure(pre_review["detail"], "Address the Development pre-submission findings before activation.")
         if pre_review["status"] == "blocked":
+            record_review_findings(github, pr, candidate, result["base_observed"], context["branch"],
+                                   "pre-submission", pre_review, context)
             raise DeliveryBlocked(pre_review["detail"], "Resolve the Development pre-submission blocker before activation.")
         github.require_issue(current_base)
         result["stage"] = "remote Development Validation"
@@ -1882,7 +1908,9 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                     raise DeliveryBlocked(f"Correction limit exhausted: {feedback}",
                                           "Review the last failed check or review before starting another run.") from None
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, KeyboardInterrupt) as error:
-        private_context = has_private_issue_context(locals().get("context") or {})
+        active_context = locals().get("context") or {}
+        private_context = has_private_issue_context(active_context)
+        redact_output = private_context and not can_publish_review_findings(active_context)
         raw_reason = str(error) or "Interrupted. Reconcile the issue, PR and preserved checkout before retrying."
         if private_context and "root" in locals():
             try:
@@ -1897,7 +1925,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                 progress(f"[Diagnostics] private failure detail saved locally: {log_path}")
             except OSError:
                 pass
-        result["reason"] = ("Private issue context omitted from output." if private_context else raw_reason)
+        result["reason"] = ("Private issue context omitted from output." if redact_output else raw_reason)
         result["blocked_stage"] = result["stage"]
         safe_public_reason = (getattr(error, "public_reason", None)
                               if isinstance(error, DeliveryBlocked) else None)

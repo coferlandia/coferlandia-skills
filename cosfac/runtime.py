@@ -1188,6 +1188,7 @@ class GitHub:
                     {"author": item["user"]["login"], "body": item["body"], "url": item["html_url"]}
                     for item in comments
                 ], "referenced_issues": referenced_issues, "private_context": self.private_context,
+                "private_same_owner_only": bool((self.repository_metadata or {}).get("private") is True),
                 "existing_pr": resumed_pr}
 
     def start(self):

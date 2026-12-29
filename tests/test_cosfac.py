@@ -6585,3 +6585,34 @@ class HistoricalMarkerTest(unittest.TestCase):
             self.assertEqual(result["status"], "pass")
             self.assertIn("do NOT block because comments show existing work", captured["stdin"])
             self.assertNotIn("Stop as blocked if the issue is not an approved executable contract", captured["stdin"])
+
+    def test_private_same_owner_review_findings_are_published(self):
+        from cosfac.cli import can_publish_review_findings, record_review_findings, review_findings
+        public_with_private_ref = {"private_context": True, "private_same_owner_only": False}
+        private_same_owner = {"private_context": True, "private_same_owner_only": True}
+        assessment = {"detail": "arca_mcp.py:120 missing errorCode"}
+        self.assertFalse(can_publish_review_findings(public_with_private_ref))
+        self.assertTrue(can_publish_review_findings(private_same_owner))
+        self.assertEqual(review_findings(assessment, public_with_private_ref),
+                         "Private issue context omitted from public evidence.")
+        self.assertIn("arca_mcp.py:120 missing errorCode",
+                      review_findings(assessment, private_same_owner))
+        evidence = []
+        fake_github = type("G", (), {"evidence": lambda self, pr, body: evidence.append((pr, body))})()
+        record_review_findings(
+            fake_github, "https://github.com/coferlandia/secretarIA/pull/2986",
+            "a" * 40, "b" * 40, "dev", "pre-submission",
+            {"status": "fix", "detail": "arca_mcp.py:120 missing errorCode",
+             "_cosfac_execution": {"model": "gpt-6.2-sol", "reasoning_effort": "medium"}},
+            private_same_owner,
+        )
+        self.assertEqual(len(evidence), 1)
+        self.assertIn("<!-- cosfac-review-findings:v1 -->", evidence[0][1])
+        self.assertIn("arca_mcp.py:120 missing errorCode", evidence[0][1])
+        record_review_findings(
+            fake_github, "https://github.com/example/public/pull/1",
+            "a" * 40, "b" * 40, "main", "pre-submission",
+            {"status": "fix", "detail": "secret detail"},
+            public_with_private_ref,
+        )
+        self.assertEqual(len(evidence), 1)
