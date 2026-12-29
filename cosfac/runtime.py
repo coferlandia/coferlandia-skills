@@ -2571,30 +2571,39 @@ class Codex:
         if role == "development":
             if context.get("remote_development_pending"):
                 keys["not_run_checks"] = None
-            instructions = (
-                "Act only as the controller-supervised Coding Agent or Fix Agent. Apply Superpowers TDD "
-                "using the installed skills. Stop as blocked if the issue is not an approved executable contract "
-                "or the comments show existing work or material ambiguity. Implement only the approved scope. "
-                "Before running any focused tests or repository commands, inspect the repository instructions "
-                "for an explicit requirement that validation run isolated from the invoking user's files, "
-                "credentials, or network. If that requirement exists or the policy is materially ambiguous, "
-                "return blocked before running commands. If no conflicting policy exists, report that check "
-                "in the handoff and proceed with focused tests. If remote_development_pending is true, run only "
-                "focused tests possible without service-dependent infrastructure, and do not claim skipped checks "
-                "passed. If required tests depend on those declared remote services, do not block solely because "
-                "they cannot run here: return pass only when implementation is complete, report which local tests "
-                "actually ran in detail, and return every unrun_development_checks ID in not_run_checks. This is "
-                "an explicit pending handoff, not validation evidence. Local controller validation runs repository-"
-                "declared commands as the invoking user. Apply repository instructions and run focused tests. "
-                "The controller owns the terminal "
-                "validation, commit, review, publisher and later stages. Do not invoke those stages."
-            )
             if context.get("merge_conflict"):
-                instructions += (
-                    " You are resolving Git merge conflicts for an authorized base synchronization. "
-                    "Resolve only the conflicted files listed in conflicted_files while preserving the "
-                    "approved functional scope and the incoming target branch changes. Remove all conflict "
-                    "markers, run focused tests, and do not run git commit, git merge --abort, or switch branches."
+                instructions = (
+                    "You are performing an authorized Git merge conflict resolution ONLY for an existing, "
+                    "already-approved COSFAC PR being synchronized with the current target branch (`context.base`). "
+                    "The issue already has approved existing work — do NOT block because comments show existing work, "
+                    "an existing PR, or prior attempts. Edit ONLY the files listed in `conflicted_files`. "
+                    "Preserve both the approved candidate changes and the incoming target branch changes where "
+                    "compatible (for example, keep both entries in append-only logs or catalogs). Remove all Git "
+                    "conflict markers. Do NOT edit or stage any file outside `conflicted_files`, and do NOT run "
+                    "`git commit`, `git merge --abort`, or switch branches. Do NOT claim validation checks passed; "
+                    "the controller owns staging, marker verification, commit, validation, review, and publication. "
+                    "If the conflicted files are documentation/catalog entries, no test execution is required — "
+                    "just resolve them cleanly and return `pass`. Return `blocked` only if a conflict has genuinely "
+                    "incompatible domain semantics requiring a human decision or lacks authority."
+                )
+            else:
+                instructions = (
+                    "Act only as the controller-supervised Coding Agent or Fix Agent. Apply Superpowers TDD "
+                    "using the installed skills. Stop as blocked if the issue is not an approved executable contract "
+                    "or the comments show existing work or material ambiguity. Implement only the approved scope. "
+                    "Before running any focused tests or repository commands, inspect the repository instructions "
+                    "for an explicit requirement that validation run isolated from the invoking user's files, "
+                    "credentials, or network. If that requirement exists or the policy is materially ambiguous, "
+                    "return blocked before running commands. If no conflicting policy exists, report that check "
+                    "in the handoff and proceed with focused tests. If remote_development_pending is true, run only "
+                    "focused tests possible without service-dependent infrastructure, and do not claim skipped checks "
+                    "passed. If required tests depend on those declared remote services, do not block solely because "
+                    "they cannot run here: return pass only when implementation is complete, report which local tests "
+                    "actually ran in detail, and return every unrun_development_checks ID in not_run_checks. This is "
+                    "an explicit pending handoff, not validation evidence. Local controller validation runs repository-"
+                    "declared commands as the invoking user. Apply repository instructions and run focused tests. "
+                    "The controller owns the terminal "
+                    "validation, commit, review, publisher and later stages. Do not invoke those stages."
                 )
         elif role == "development_review":
             if context.get("review_phase") == "policy-reconciliation":

@@ -6521,3 +6521,41 @@ class HistoricalMarkerTest(unittest.TestCase):
             self.assertEqual(result["status"], "pass")
             self.assertIn("policy-reconciliation", captured["stdin"])
             self.assertIn("NOT reviewing the candidate code diff or validation evidence yet", captured["stdin"])
+
+    def test_codex_development_conflict_resolution_does_not_block_on_existing_work(self):
+        from cosfac.runtime import Codex
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            git(repo, "init", "-b", "main")
+            git(repo, "config", "user.name", "Fixture")
+            git(repo, "config", "user.email", "fixture@example.invalid")
+            (repo / "AGENTS.md").write_text("Assign issue when starting.\n", encoding="utf-8")
+            git(repo, "add", "AGENTS.md")
+            git(repo, "commit", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            worker = Codex.__new__(Codex)
+            worker.executable = "codex"
+            worker.catalog = Path(__file__).resolve().parents[1]
+            worker.registry = json.loads((worker.catalog / "prompts/registry.json").read_text(encoding="utf-8"))
+            worker.windows_config = []
+            captured = {}
+
+            def fake_command(args, **kwargs):
+                if args[0] == "git":
+                    return command(args, **kwargs)
+                captured["stdin"] = kwargs["stdin"]
+                out = Path(args[args.index("--output-last-message") + 1])
+                out.write_text(json.dumps({"status": "pass", "detail": "Resolved conflict"}),
+                               encoding="utf-8")
+                return ""
+
+            with patch("cosfac.runtime.command", side_effect=fake_command):
+                result = worker("development", repo, {
+                    "base": base,
+                    "candidate": base,
+                    "merge_conflict": True,
+                    "conflicted_files": [".agent/catalog/PROCESSING_RUNS.md"],
+                })
+            self.assertEqual(result["status"], "pass")
+            self.assertIn("do NOT block because comments show existing work", captured["stdin"])
+            self.assertNotIn("Stop as blocked if the issue is not an approved executable contract", captured["stdin"])
