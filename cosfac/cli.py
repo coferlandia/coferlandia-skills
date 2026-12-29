@@ -753,7 +753,7 @@ def recovered_candidate_base(work, candidate, issue_number, target_base=None):
     return commit
 
 
-def recovered_candidate_rounds(work, candidate, issue_number, candidate_base):
+def recovered_candidate_rounds(work, candidate, issue_number, candidate_base, max_rounds=MAX_ROUNDS):
     try:
         git(work, "merge-base", "--is-ancestor", candidate_base, candidate)
     except ProcessFailed as error:
@@ -776,7 +776,7 @@ def recovered_candidate_rounds(work, candidate, issue_number, candidate_base):
                 return 0
             raise RuntimeError("Recovered candidate history is ambiguous before its studied base")
         rounds += 1
-        if rounds > MAX_ROUNDS:
+        if rounds > max_rounds:
             raise RuntimeError("Recovered COSFAC candidate exceeds the supported correction history")
         if len(parents) != 1:
             raise RuntimeError("Cannot verify the original base of the recovered COSFAC candidate")
@@ -1546,13 +1546,13 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             if recovery:
                 candidate_base = recovery["Base SHA studied"]
                 if recovery["Rounds"].lower() == "unknown":
-                    recovered_candidate_rounds(work, resumed["head"], number, candidate_base)
+                    recovered_candidate_rounds(work, resumed["head"], number, candidate_base, max_rounds=round_limit)
                     result["recovery_rounds_unknown"] = True
                     starting_round = MAX_ROUNDS - 1
                 else:
                     recorded_rounds = int(recovery["Rounds"])
                     verified_rounds = recovered_candidate_rounds(
-                        work, resumed["head"], number, candidate_base)
+                        work, resumed["head"], number, candidate_base, max_rounds=round_limit)
                     starting_round = recovery_round(
                         max(recorded_rounds, verified_rounds), resumed.get("failed_qualification"))
                 if recovery.get("Agent model evidence"):
@@ -1597,14 +1597,15 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                         committed_rounds = int(legacy_ready_handoff["Rounds"])
                         committed_rounds = max(
                             committed_rounds,
-                            recovered_candidate_rounds(work, resumed["head"], number, candidate_base))
-                        if not 1 <= committed_rounds <= MAX_ROUNDS:
+                            recovered_candidate_rounds(work, resumed["head"], number, candidate_base,
+                                                       max_rounds=round_limit))
+                        if not 1 <= committed_rounds <= round_limit:
                             raise RuntimeError("Legacy PR recovery cannot verify its bounded correction history")
                         starting_round = recovery_round(committed_rounds, resumed.get("failed_qualification"))
                 else:
                     # Legacy publication markers did not reliably retain attempted rounds.
                     # Revalidate once at the final allowed round and never grant another fix.
-                    recovered_candidate_rounds(work, resumed["head"], number, candidate_base)
+                    recovered_candidate_rounds(work, resumed["head"], number, candidate_base, max_rounds=round_limit)
                     starting_round = MAX_ROUNDS - 1
             else:
                 if conflicting_ancestor_authority:
@@ -1627,8 +1628,9 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                     raise RuntimeError("Recovered PR has no exact candidate and round evidence")
                 candidate_base = recovered_candidate_base(work, resumed["head"], number, target_base=base)
                 require_recovered_candidate_lineage(work, candidate_base, resumed["head"])
-                verified_rounds = recovered_candidate_rounds(work, resumed["head"], number, candidate_base)
-                if not 1 <= verified_rounds <= MAX_ROUNDS:
+                verified_rounds = recovered_candidate_rounds(
+                    work, resumed["head"], number, candidate_base, max_rounds=round_limit)
+                if not 1 <= verified_rounds <= round_limit:
                     raise RuntimeError("Recovered PR has no exact candidate and round evidence")
                 result["recovery_rounds_unknown"] = True
                 starting_round = MAX_ROUNDS - 1
