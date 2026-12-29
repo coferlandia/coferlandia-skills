@@ -557,7 +557,13 @@ class GitHub:
         self.push_target = target
         # Validate Git's URL rewrite in the checkout that will execute the push.
         effective = git(work or self.checkout, "-c", f"remote.cosfac.url={target}",
-                        "remote", "get-url", "--push", "cosfac")
+                        "ls-remote", "--get-url", "cosfac")
+        push_rewrites = git(work or self.checkout, "config", "--get-regexp",
+                            r"^url\..*\.pushinsteadof$", allow_failure=True)
+        for line in push_rewrites.splitlines():
+            parts = line.split(None, 1)
+            if len(parts) == 2 and target.startswith(parts[1]):
+                raise RuntimeError("Candidate checkout rewrites the approved push destination")
         match = re.fullmatch(
             r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+)",
             effective.removesuffix(".git"), re.ASCII,

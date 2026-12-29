@@ -3018,8 +3018,10 @@ class GitHubAdapterTest(unittest.TestCase):
                 self.adapter.effective(self.pr, (self.head, self.base), True, timeout=5)
 
     def transport(self, args, **kwargs):
-        if args[:1] == ["git"] and args[-4:] == ["remote", "get-url", "--push", "cosfac"]:
+        if args[:1] == ["git"] and args[-3:] == ["ls-remote", "--get-url", "cosfac"]:
             return args[2].split("=", 1)[1]
+        if args[:3] == ["git", "config", "--get-regexp"]:
+            return ""
         if args[:4] == ["git", "remote", "get-url", "--push"]:
             return "https://github.com/example/product.git"
         if args[:3] == ["git", "branch", "--show-current"]:
@@ -3118,8 +3120,10 @@ class GitHubAdapterTest(unittest.TestCase):
         def fake_git(path, *args, **kwargs):
             if args == ("remote", "get-url", "--push", "--all", "origin"):
                 return "https://github.com/example/product.git"
-            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+            if args[:1] == ("-c",) and args[-3:] == ("ls-remote", "--get-url", "cosfac"):
                 return "git@github.com:example/product.git"
+            if args[:2] == ("config", "--get-regexp"):
+                return ""
             raise AssertionError(args)
 
         with patch("cosfac.runtime.git", side_effect=fake_git):
@@ -3346,8 +3350,10 @@ class GitHubAdapterTest(unittest.TestCase):
 
         def fake_git(path, *args, **kwargs):
             commands.append(args)
-            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+            if args[:1] == ("-c",) and args[-3:] == ("ls-remote", "--get-url", "cosfac"):
                 return args[1].split("=", 1)[1]
+            if args[:2] == ("config", "--get-regexp"):
+                return ""
             if args == ("remote", "get-url", "--push", "--all", "origin"):
                 return "https://github.com/example/product.git"
             if args[:2] == ("merge-base", "--is-ancestor") and args[2:] == (self.head, "f" * 40):
@@ -4913,8 +4919,10 @@ class GitHubAdapterTest(unittest.TestCase):
             calls.append(args)
             if args == ("remote", "get-url", "--push", "--all", "origin"):
                 return "https://github.com/example/product.git"
-            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+            if args[:1] == ("-c",) and args[-3:] == ("ls-remote", "--get-url", "cosfac"):
                 return args[1].split("=", 1)[1]
+            if args[:2] == ("config", "--get-regexp"):
+                return ""
             if args[:1] == ("push",):
                 return ""
             raise AssertionError(args)
@@ -4936,8 +4944,10 @@ class GitHubAdapterTest(unittest.TestCase):
             calls.append(args)
             if args == ("remote", "get-url", "--push", "--all", "origin"):
                 return "https://github.com/example/product.git"
-            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+            if args[:1] == ("-c",) and args[-3:] == ("ls-remote", "--get-url", "cosfac"):
                 return args[1].split("=", 1)[1]
+            if args[:2] == ("config", "--get-regexp"):
+                return ""
             if args[:1] == ("push",):
                 return ""
             raise AssertionError(args)
@@ -4970,7 +4980,8 @@ class GitHubAdapterTest(unittest.TestCase):
              patch.object(adapter, "snapshot", return_value=(old, self.base)), \
              patch.object(GitHub, "ref", return_value=self.base), \
              patch("cosfac.runtime.git", side_effect=lambda path, *args, **kwargs:
-                     args[1].split("=", 1)[1] if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac")
+                     args[1].split("=", 1)[1] if args[:1] == ("-c",) and args[-3:] == ("ls-remote", "--get-url", "cosfac")
+                     else "" if args[:2] == ("config", "--get-regexp")
                      else "https://github.com/example/product.git" if args == ("remote", "get-url", "--push", "--all", "origin")
                     else "" if args[:1] == ("push",)
                    else "" if args[:2] == ("merge-base", "--is-ancestor") and args[2:] == (old, candidate)
@@ -5002,8 +5013,10 @@ class GitHubAdapterTest(unittest.TestCase):
         commands = []
         def fake_git(path, *args, **kwargs):
             commands.append(args)
-            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+            if args[:1] == ("-c",) and args[-3:] == ("ls-remote", "--get-url", "cosfac"):
                 return args[1].split("=", 1)[1]
+            if args[:2] == ("config", "--get-regexp"):
+                return ""
             if args == ("remote", "get-url", "--push", "--all", "origin"):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
@@ -5033,8 +5046,10 @@ class GitHubAdapterTest(unittest.TestCase):
 
         def fake_git(path, *args, **kwargs):
             commands.append(args)
-            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+            if args[:1] == ("-c",) and args[-3:] == ("ls-remote", "--get-url", "cosfac"):
                 return args[1].split("=", 1)[1]
+            if args[:2] == ("config", "--get-regexp"):
+                return ""
             if args == ("remote", "get-url", "--push", "--all", "origin"):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
@@ -5068,8 +5083,10 @@ class GitHubAdapterTest(unittest.TestCase):
 
         def fake_git(path, *args, **kwargs):
             commands.append(args)
-            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+            if args[:1] == ("-c",) and args[-3:] == ("ls-remote", "--get-url", "cosfac"):
                 return args[1].split("=", 1)[1]
+            if args[:2] == ("config", "--get-regexp"):
+                return ""
             if args == ("remote", "get-url", "--push", "--all", "origin"):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
@@ -5105,8 +5122,10 @@ class GitHubAdapterTest(unittest.TestCase):
 
         def fake_git(path, *args, **kwargs):
             commands.append(args)
-            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+            if args[:1] == ("-c",) and args[-3:] == ("ls-remote", "--get-url", "cosfac"):
                 return args[1].split("=", 1)[1]
+            if args[:2] == ("config", "--get-regexp"):
+                return ""
             if args == ("remote", "get-url", "--push", "--all", "origin"):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
@@ -5141,8 +5160,10 @@ class GitHubAdapterTest(unittest.TestCase):
 
         def fake_git(path, *args, **kwargs):
             commands.append(args)
-            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+            if args[:1] == ("-c",) and args[-3:] == ("ls-remote", "--get-url", "cosfac"):
                 return args[1].split("=", 1)[1]
+            if args[:2] == ("config", "--get-regexp"):
+                return ""
             if args == ("remote", "get-url", "--push", "--all", "origin"):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
@@ -5173,8 +5194,10 @@ class GitHubAdapterTest(unittest.TestCase):
 
         def fake_git(path, *args, **kwargs):
             commands.append(args)
-            if args[:1] == ("-c",) and args[-4:] == ("remote", "get-url", "--push", "cosfac"):
+            if args[:1] == ("-c",) and args[-3:] == ("ls-remote", "--get-url", "cosfac"):
                 return args[1].split("=", 1)[1]
+            if args[:2] == ("config", "--get-regexp"):
+                return ""
             if args == ("remote", "get-url", "--push", "--all", "origin"):
                 return "https://github.com/example/product.git"
             if args[:1] == ("push",):
