@@ -2594,10 +2594,21 @@ class Codex:
                     "incompatible domain semantics requiring a human decision or lacks authority."
                 )
             else:
+                if context.get("feedback"):
+                    opening = (
+                        "Act only as the controller-supervised Fix Agent applying a bounded correction "
+                        "to an existing, already-approved COSFAC PR candidate using the exact findings in "
+                        "`feedback`. Do NOT block because comments show existing work, an existing PR, or "
+                        "prior Fix Agent attempts. Apply Superpowers TDD using the installed skills."
+                    )
+                else:
+                    opening = (
+                        "Act only as the controller-supervised Coding Agent or Fix Agent. Apply Superpowers TDD "
+                        "using the installed skills. Stop as blocked if the issue is not an approved executable contract "
+                        "or the comments show existing work or material ambiguity."
+                    )
                 instructions = (
-                    "Act only as the controller-supervised Coding Agent or Fix Agent. Apply Superpowers TDD "
-                    "using the installed skills. Stop as blocked if the issue is not an approved executable contract "
-                    "or the comments show existing work or material ambiguity. Implement only the approved scope. "
+                    f"{opening} Implement only the approved scope. "
                     "Before running any focused tests or repository commands, inspect the repository instructions "
                     "for an explicit requirement that validation run isolated from the invoking user's files, "
                     "credentials, or network. If that requirement exists or the policy is materially ambiguous, "
