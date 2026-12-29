@@ -1883,8 +1883,21 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                                           "Review the last failed check or review before starting another run.") from None
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, KeyboardInterrupt) as error:
         private_context = has_private_issue_context(locals().get("context") or {})
-        result["reason"] = ("Private issue context omitted from output." if private_context else
-                            str(error) or "Interrupted. Reconcile the issue, PR and preserved checkout before retrying.")
+        raw_reason = str(error) or "Interrupted. Reconcile the issue, PR and preserved checkout before retrying."
+        if private_context and "root" in locals():
+            try:
+                log_path = Path(root) / "last-failure.txt"
+                log_path.write_text(
+                    f"Issue: {url}\nPR: {result.get('pr') or 'none'}\n"
+                    f"Candidate: {result.get('candidate') or 'none'}\n"
+                    f"Stage: {result.get('stage') or 'unknown'}\n"
+                    f"Reason:\n{raw_reason}\n",
+                    encoding="utf-8",
+                )
+                progress(f"[Diagnostics] private failure detail saved locally: {log_path}")
+            except OSError:
+                pass
+        result["reason"] = ("Private issue context omitted from output." if private_context else raw_reason)
         result["blocked_stage"] = result["stage"]
         safe_public_reason = (getattr(error, "public_reason", None)
                               if isinstance(error, DeliveryBlocked) else None)

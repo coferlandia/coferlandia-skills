@@ -316,6 +316,9 @@ class DeliveryTest(unittest.TestCase):
             cli.main()
         self.assertNotIn(private_text, stdout.getvalue())
         self.assertNotIn(private_text, result["reason"])
+        failure_log = Path(result["workspace"]).parent / "last-failure.txt"
+        self.assertTrue(failure_log.is_file())
+        self.assertIn(private_text, failure_log.read_text(encoding="utf-8"))
 
     def test_ready_qualification_resume_revalidates_remote_development_without_reactivation(self):
         from cosfac.cli import qualify
