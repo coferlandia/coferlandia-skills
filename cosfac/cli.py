@@ -257,7 +257,6 @@ def synchronize_candidate_with_base(work, worker, context, result, github, old_h
         github.development_evidence_identity = None
     result["candidate"] = new_head
     result["synced_candidate"] = new_head
-    result["base"] = target_base
     result["base_observed"] = target_base
     result["development_freeze_base"] = target_base
     result["synced_target_base"] = target_base
@@ -1542,6 +1541,12 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                 candidate_base = ((legacy_ready_handoff or {}).get("Base SHA studied")
                                   or (legacy_publication or {}).get("Base SHA studied")
                                   or git(work, "merge-base", resumed["head"], historical_target))
+                try:
+                    git(work, "merge-base", "--is-ancestor", candidate_base, resumed["head"])
+                except ProcessFailed as error:
+                    if error.code != 1:
+                        raise
+                    candidate_base = recovered_candidate_base(work, resumed["head"], number, target_base=base)
                 try:
                     git(work, "merge-base", "--is-ancestor", historical_target, base)
                 except ProcessFailed as error:
