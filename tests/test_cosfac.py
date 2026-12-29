@@ -88,7 +88,7 @@ class GitHub:
 
     def update(self, work, pr, expected, candidate):
         assert pr.endswith("/15") and self.snapshot(pr) == expected
-        assert git(work, "rev-parse", "HEAD^") == expected[0]
+        git(work, "merge-base", "--is-ancestor", expected[0], candidate)
         self.candidate = candidate
         self.events.append("updated")
 
@@ -2028,6 +2028,30 @@ class DeliveryTest(unittest.TestCase):
         self.assertIn("conflict", result["reason"].lower())
         self.assertNotIn("updated", self.github.events)
         self.assertNotIn("draft", self.github.events)
+
+    def test_extra_rounds_allows_authorized_fix_without_resetting_history(self):
+        self._setup_legacy_pilot_pr(conflict=True, agents_change=False, extra_commits=3)
+        calls = {"validate": 0}
+
+        def failing_once(*args, **kwargs):
+            if kwargs.get("validation") and any("assert Path('value')" in str(a) for a in args[0]):
+                calls["validate"] += 1
+                if calls["validate"] == 1:
+                    raise ProcessFailed("bash", 1, "first validation failed")
+            return command(*args, **kwargs)
+
+        def worker(role, cwd, context):
+            if role == "development" and context.get("merge_conflict"):
+                (cwd / "catalog.md").write_text("row: merged\n", encoding="utf-8")
+                return {"status": "pass", "detail": "Resolved conflict"}
+            return self.worker(role, cwd, context)
+
+        from cosfac.cli import deliver
+        with patch("cosfac.cli.command", side_effect=failing_once):
+            result = deliver(ISSUE, False, self.repo, self.github, worker, self.root, extra_rounds=1)
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(result["rounds"], 4)
+        self.assertEqual(self.developments, 1)
 
     def test_legacy_pr_recovery_blocks_when_validation_fails_at_exhausted_budget(self):
         self._setup_legacy_pilot_pr(conflict=True, agents_change=False, extra_commits=3)

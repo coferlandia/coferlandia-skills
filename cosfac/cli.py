@@ -1092,7 +1092,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
         branch, candidate, base, "unknown" if result.get("recovery_rounds_unknown") else round_number + 1,
         result.get("development_freeze_base") or result.get("base_observed") or base,
         [entry for entry in result.get("agent_runs", []) if entry.get("candidate") == candidate])
-    progress(f"[Qualification] starting - round {round_number + 1}/{MAX_ROUNDS} - candidate {candidate[:8]}")
+    progress(f"[Qualification] starting - round {round_number + 1}/{result.get('round_limit', MAX_ROUNDS)} - candidate {candidate[:8]}")
     if pr:
         # The PR head is the publication identity; the JSON field is only a report.
         published_head, published_base = github.snapshot(pr)
@@ -1389,9 +1389,13 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
     result["status"] = "COMPLETE" if integrate else "PR_READY"
 
 
-def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=None):
+def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=None, extra_rounds=0):
+    if extra_rounds < 0:
+        raise ValueError("extra_rounds must be >= 0")
+    round_limit = MAX_ROUNDS + extra_rounds
     started = time.monotonic()
-    result = {"status": "BLOCKED", "issue": url, "pr": None, "candidate": None, "validations": []}
+    result = {"status": "BLOCKED", "issue": url, "pr": None, "candidate": None, "validations": [],
+              "round_limit": round_limit}
     claim = None
     workspace_lock = None
     result.update(stage="repository preflight", last_state="NOT_STARTED")
@@ -1777,7 +1781,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                 profile_contract.validate_profile(config, verify_fingerprint=True)
                 resumed_entry = True
                 progress(f"[Revalidation] candidate {synced[:8]} invalidated prior evidence after base sync")
-        for round_number in range(starting_round, MAX_ROUNDS):
+        for round_number in range(starting_round, round_limit):
             result["rounds"] = round_number + 1
             try:
                 prepare_base_ref(work, issue["branch"], context_base, github.fetch_base)
@@ -1852,7 +1856,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                 if not remote_development_enabled(validation, result):
                     result["stage"] = "Development Review"
                     progress(f"[Development Review] candidate {result['candidate'][:8]} - round "
-                             f"{round_number + 1}/{MAX_ROUNDS}")
+                             f"{round_number + 1}/{round_limit}")
                     verdict = development_review(work, root, worker, context, result, validation,
                                                  round_number, "terminal-local")
                     if verdict["status"] == "fix":
@@ -1897,14 +1901,14 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                         raise RuntimeError(
                             f"DEVELOPMENT_RECONCILIATION_REQUIRED: correction needs the current base; "
                             f"review finding requires candidate reconciliation: {feedback}") from None
-                if round_number + 1 < MAX_ROUNDS and remote_development_enabled(validation, result) and result.get("pr"):
+                if round_number + 1 < round_limit and remote_development_enabled(validation, result) and result.get("pr"):
                     expected = github.snapshot(result["pr"])
                     if expected[0] != result.get("candidate"):
                         raise RuntimeError("Candidate changed before Development correction") from None
                     label = validation["github"]["submission"]["trigger"]["label"]
                     progress(f"[Development Validation] disarming {label} before correction")
                     github.disarm_development_label(result["pr"], label, expected)
-                if round_number + 1 == MAX_ROUNDS:
+                if round_number + 1 == round_limit:
                     raise DeliveryBlocked(f"Correction limit exhausted: {feedback}",
                                           "Review the last failed check or review before starting another run.") from None
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, KeyboardInterrupt) as error:
@@ -1962,8 +1966,10 @@ def main():
     parser.add_argument("issue", help="https://github.com/OWNER/REPO/issues/NUMBER")
     parser.add_argument("--integrate", action="store_true",
                         help="Request Integration; blocked until GitHub can bind exact head and base SHAs")
+    parser.add_argument("--extra-rounds", type=int, default=0,
+                        help="Explicitly authorize additional correction rounds beyond MAX_ROUNDS without resetting history")
     args = parser.parse_args()
-    result = deliver(args.issue, args.integrate, Path.cwd())
+    result = deliver(args.issue, args.integrate, Path.cwd(), extra_rounds=args.extra_rounds)
     print(json.dumps(result, ensure_ascii=True))
     return int(result["status"] == "BLOCKED")
 
