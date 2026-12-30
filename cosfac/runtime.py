@@ -1191,7 +1191,66 @@ class GitHub:
                 "private_same_owner_only": bool((self.repository_metadata or {}).get("private") is True),
                 "existing_pr": resumed_pr}
 
+    def ensure_assignee(self):
+        try:
+            issue = self.current_issue(timeout=30)
+            assignees = [item.get("login") for item in (issue.get("assignees") or []) if item.get("login")]
+            if self.login in assignees:
+                return
+            if assignees:
+                progress(f"[Ownership] #{self.number} already assigned to {', '.join(assignees)}; leaving unchanged")
+                return
+            self.api(f"{self.issue}/assignees", "-f", f"assignees[]={self.login}", timeout=30)
+            updated = self.current_issue(timeout=30)
+            if self.login in [item.get("login") for item in (updated.get("assignees") or [])]:
+                progress(f"[Ownership] assigned #{self.number} to @{self.login}")
+            else:
+                progress(f"[Ownership] warning: assignment of #{self.number} to @{self.login} could not be verified")
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError) as error:
+            progress(f"[Ownership] skipped: {error}")
+
+    def move_project_in_progress(self, project_ref, status_name="In progress"):
+        if not project_ref:
+            return
+        match = re.fullmatch(r"([A-Za-z0-9_.-]+)/(?:projects/)?([1-9][0-9]*)", str(project_ref).strip())
+        if not match:
+            progress(f"[Kanban] skipped: invalid project reference {project_ref!r}")
+            return
+        owner, number = match.group(1), match.group(2)
+        try:
+            view = json.loads(command(
+                ["gh", "project", "view", number, "--owner", owner, "--format", "json"],
+                cwd=self.checkout, timeout=30))
+            project_id = view["id"]
+            fields = json.loads(command(
+                ["gh", "project", "field-list", number, "--owner", owner, "--format", "json"],
+                cwd=self.checkout, timeout=30))
+            status_field = next((f for f in fields.get("fields", []) if f.get("name") == "Status"), None)
+            if not status_field:
+                progress(f"[Kanban] skipped: no Status field in {owner}/projects/{number}")
+                return
+            option = next((o for o in status_field.get("options", [])
+                           if (o.get("name") or "").casefold() == status_name.casefold()), None)
+            if not option:
+                progress(f"[Kanban] skipped: no '{status_name}' option in {owner}/projects/{number}")
+                return
+            added = json.loads(command(
+                ["gh", "project", "item-add", number, "--owner", owner, "--url", self.url, "--format", "json"],
+                cwd=self.checkout, timeout=30))
+            item_id = added.get("id")
+            if not item_id:
+                progress(f"[Kanban] skipped: could not resolve item ID for #{self.number}")
+                return
+            command([
+                "gh", "project", "item-edit", "--id", item_id, "--project-id", project_id,
+                "--field-id", status_field["id"], "--single-select-option-id", option["id"],
+            ], cwd=self.checkout, timeout=30)
+            progress(f"[Kanban] #{self.number} -> {option['name']} ({owner}/projects/{number})")
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError) as error:
+            progress(f"[Kanban] skipped: {error}")
+
     def start(self):
+        self.ensure_assignee()
         body = f"<!-- cosfac:v1 -->\nCOSFAC: IN_PROGRESS\nStarted: {datetime.now(timezone.utc).isoformat()}"
         comment = self.api(f"{self.issue}/comments", "-f", f"body={body}")
         if comment["user"]["login"] != self.login:
@@ -2541,11 +2600,12 @@ class Codex:
             if role == "development":
                 preparation_instructions = (
                     "The controller reports a successful, repository-declared workspace preparation. Use its runtime "
-                    "inside this workspace at the repository root (`.venv/Scripts/python.exe` on Windows or "
-                    "`.venv/bin/python` on POSIX — relative to `workspace_identity.path`, NOT inside subdirectories "
-                    "like `apps/backend/.venv`). Shell activation does not persist across calls. Verify the focused "
-                    "real test, do not repeat authorized setup needlessly, and do not request network access. "
-                    "Preparation does not prove a test passed or replace terminal Development validation."
+                    "inside this workspace as the repository documents it; invoke an explicit local interpreter at "
+                    "the repository root (`.venv/Scripts/python.exe` on Windows or `.venv/bin/python` on POSIX — "
+                    "relative to `workspace_identity.path`, NOT inside subdirectories like `apps/backend/.venv`). "
+                    "Shell activation does not persist across calls. Verify the focused real test, do not repeat "
+                    "authorized setup needlessly, and do not request network access. Preparation does not prove a "
+                    "test passed or replace terminal Development validation."
                 )
             else:
                 preparation_instructions = (
@@ -2642,17 +2702,28 @@ class Codex:
                     "in `detail` and return `pass`. Do not modify files."
                 )
             else:
+                re_review_note = (
+                    " This is a re-review after a prior `FIX`. Verify that the previously reported blockers "
+                    "in `prior_review_findings` are resolved and check only the changed lines for regressions; "
+                    "do NOT re-audit unrelated code from scratch or invent new minor nits."
+                    if context.get("prior_review_findings") else ""
+                )
                 instructions = (
                     f"Perform the Development-controller review phase {context.get('review_phase')}. This is not "
-                    "the downstream Independent Review. Inspect the exact frozen "
-                    "candidate diff and confirm it is ready for the repository's declared remote Development "
-                    "checks when phase is pre-submission, or confirm the GREEN evidence and candidate obligations "
+                    "the downstream Independent Review. Focus strictly on real functional defects, failing or "
+                    "missing required tests, security/privacy leaks, or violations of the frozen Development "
+                    "contract (`commands`, `services`, `working_directory`, workflows). Do NOT return `fix` for "
+                    "documentation typos, accent/encoding nits (such as `?` in prose), formatting, blank lines, "
+                    "naming preferences, or speculative edge cases outside the approved issue contract. "
+                    "Confirm the candidate is ready for the repository's declared remote Development checks "
+                    "when phase is pre-submission, or confirm the GREEN evidence and candidate obligations "
                     "when phase is terminal-after-green. Treat only entries in unrun_checks as pending; validation "
                     "entries are evidence and may be passing. Never report evidence as passing unless the exact "
                     "candidate-bound entries say so. "
                     "Check that declared commands, services and working directory match the frozen base contract, "
                     "and that the candidate does not alter those contracts. Return pass only when safe to submit this "
-                    "exact candidate; otherwise return fix or blocked with a concrete reason. Do not modify files."
+                    f"exact candidate; otherwise return fix or blocked with a concrete functional reason.{re_review_note} "
+                    "Do not modify files."
                 )
         else:
             keys.update(environment=["YES", "NO"], closeout=["CLOSE", "KEEP_OPEN"],

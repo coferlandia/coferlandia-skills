@@ -6655,3 +6655,101 @@ class HistoricalMarkerTest(unittest.TestCase):
             public_with_private_ref,
         )
         self.assertEqual(len(evidence), 1)
+
+    def test_ensure_assignee_assigns_only_when_unassigned(self):
+        from cosfac.runtime import GitHub
+        adapter = GitHub("coferlandia/secretarIA", 2871, Path.cwd())
+        adapter.login = "diegocofre"
+        calls = []
+
+        def fake_api(path, *args, **kwargs):
+            calls.append((path, args))
+            if path == adapter.issue:
+                return {"html_url": adapter.url,
+                        "assignees": [{"login": "diegocofre"}] if any("assignees" in c[0] for c in calls) else []}
+            return {}
+
+        with patch.object(adapter, "api", side_effect=fake_api):
+            adapter.ensure_assignee()
+        self.assertTrue(any(path.endswith("/assignees") and "assignees[]=diegocofre" in args for path, args in calls))
+
+        other_calls = []
+
+        def other_api(path, *args, **kwargs):
+            other_calls.append((path, args))
+            return {"html_url": adapter.url, "assignees": [{"login": "someone-else"}]}
+
+        with patch.object(adapter, "api", side_effect=other_api):
+            adapter.ensure_assignee()
+        self.assertFalse(any(path.endswith("/assignees") for path, _ in other_calls))
+
+    def test_move_project_in_progress_updates_status_option(self):
+        from cosfac.runtime import GitHub
+        adapter = GitHub("coferlandia/secretarIA", 2871, Path.cwd())
+        seen = []
+
+        def fake_command(args, **kwargs):
+            seen.append(args)
+            if args[:3] == ["gh", "project", "view"]:
+                return json.dumps({"id": "PVT_1"})
+            if args[:3] == ["gh", "project", "field-list"]:
+                return json.dumps({"fields": [{"id": "PVTSSF_1", "name": "Status", "options": [
+                    {"id": "opt_todo", "name": "Backlog"},
+                    {"id": "opt_ip", "name": "In progress"},
+                ]}]})
+            if args[:3] == ["gh", "project", "item-add"]:
+                return json.dumps({"id": "PVTI_1"})
+            if args[:3] == ["gh", "project", "item-edit"]:
+                return ""
+            raise AssertionError(args)
+
+        with patch("cosfac.runtime.command", side_effect=fake_command):
+            adapter.move_project_in_progress("diegocofre/projects/1")
+        edit = next(args for args in seen if args[:3] == ["gh", "project", "item-edit"])
+        self.assertIn("PVTI_1", edit)
+        self.assertIn("PVT_1", edit)
+        self.assertIn("PVTSSF_1", edit)
+        self.assertIn("opt_ip", edit)
+
+    def test_detect_project_ref_reads_agents_md(self):
+        from cosfac.cli import detect_project_ref
+        with patch("cosfac.cli.git", return_value="Track in `diegocofre/projects/1` as **In progress**."):
+            self.assertEqual(detect_project_ref(Path.cwd(), "a" * 40), "diegocofre/projects/1")
+        with patch("cosfac.cli.git", return_value="No project board configured."):
+            self.assertIsNone(detect_project_ref(Path.cwd(), "a" * 40))
+
+    def test_codex_pre_submission_focuses_on_functional_blockers_and_prior_findings(self):
+        from cosfac.runtime import Codex
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            git(repo, "init", "-b", "main")
+            git(repo, "config", "user.name", "Fixture")
+            git(repo, "config", "user.email", "fixture@example.invalid")
+            (repo / "AGENTS.md").write_text("Rules.\n", encoding="utf-8")
+            git(repo, "add", "AGENTS.md")
+            git(repo, "commit", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            worker = Codex.__new__(Codex)
+            worker.executable = "codex"
+            worker.catalog = Path(__file__).resolve().parents[1]
+            worker.registry = json.loads((worker.catalog / "prompts/registry.json").read_text(encoding="utf-8"))
+            worker.windows_config = []
+            captured = {}
+
+            def fake_command(args, **kwargs):
+                if args[0] == "git":
+                    return command(args, **kwargs)
+                captured["stdin"] = kwargs["stdin"]
+                out = Path(args[args.index("--output-last-message") + 1])
+                out.write_text(json.dumps({"status": "pass", "detail": "No functional blockers"}),
+                               encoding="utf-8")
+                return ""
+
+            with patch("cosfac.runtime.command", side_effect=fake_command):
+                worker("development_review", repo, {
+                    "base": base, "candidate": base, "review_phase": "pre-submission",
+                    "prior_review_findings": "Fix arca_mcp.py:741",
+                    "validation": [], "unrun_checks": [],
+                })
+            self.assertIn("Do NOT return `fix` for documentation typos", captured["stdin"])
+            self.assertIn("prior_review_findings", captured["stdin"])

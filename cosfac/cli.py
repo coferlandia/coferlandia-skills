@@ -939,6 +939,12 @@ def record_review_findings(github, pr, candidate, base, branch, phase, verdict, 
     ))
 
 
+def detect_project_ref(work, base):
+    agents = git(work, "show", f"{base}:AGENTS.md", allow_failure=True)
+    match = re.search(r"\b([A-Za-z0-9_.-]+/projects/[1-9][0-9]*)\b", agents or "")
+    return match.group(1) if match else None
+
+
 def development_review(work, root, worker, context, result, validation, round_number, phase):
     candidate = result["candidate"]
     observed_base = result["base_observed"]
@@ -946,7 +952,7 @@ def development_review(work, root, worker, context, result, validation, round_nu
     git(work, "worktree", "add", "--detach", str(review), candidate)
     logical_base = git(work, "rev-parse", f"refs/heads/{context['branch']}")
     identity = workspace_identity(review, context["branch"], candidate, logical_base)
-    verdict = worker_result(worker, "development_review", review, {
+    payload = {
         **context, "base": observed_base, "candidate": candidate,
         "development_fingerprint": validation.get("fingerprint")
         or contract_module("development").development_fingerprint(validation),
@@ -954,7 +960,10 @@ def development_review(work, root, worker, context, result, validation, round_nu
         "unrun_checks": (list(result["validations"])
                          if phase == "pre-submission" and remote_development_enabled(validation, result) else []),
         "review_phase": phase,
-    })
+    }
+    if result.get("prior_review_findings") and phase == "pre-submission":
+        payload["prior_review_findings"] = result["prior_review_findings"]
+    verdict = worker_result(worker, "development_review", review, payload)
     result.setdefault("agent_runs", []).append(verdict["_cosfac_execution"])
     if git(review, "status", "--porcelain") or git(review, "rev-parse", "HEAD") != candidate:
         raise RuntimeError("Development reviewer modified the frozen candidate")
@@ -1167,6 +1176,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
         pre_review = development_review(work, root, worker, context, result, validation,
                                         round_number, "pre-submission")
         if pre_review["status"] == "fix":
+            result["prior_review_findings"] = pre_review["detail"]
             record_review_findings(github, pr, candidate, result["base_observed"], context["branch"],
                                    "pre-submission", pre_review, context)
             raise CandidateFailure(pre_review["detail"], "Address the Development pre-submission findings before activation.")
@@ -1390,7 +1400,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
 
 
 def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=None, extra_rounds=0,
-            reauthorize=False):
+            reauthorize=False, project=None):
     if extra_rounds < 0:
         raise ValueError("extra_rounds must be >= 0")
     round_limit = MAX_ROUNDS + extra_rounds
@@ -1709,6 +1719,10 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
             raise RuntimeError("Issue or base changed during checkout preparation")
         validate_remote_runner_requirements(validation)
         claim = github.start()
+        if isinstance(github, GitHub):
+            project_ref = project or detect_project_ref(work, base)
+            if project_ref:
+                github.move_project_in_progress(project_ref)
         result["last_state"] = "IN_PROGRESS"
         context = {**issue, "base": context_base, "url": url, "number": number, "integrate": integrate}
         if policy_documentation_changes:
@@ -1976,9 +1990,11 @@ def main():
                         help="Explicitly authorize additional correction rounds beyond MAX_ROUNDS without resetting history")
     parser.add_argument("--reauthorize", action="store_true",
                         help="Accept an updated Issue authority hash on recovery and revalidate the candidate afresh")
+    parser.add_argument("--project", default=None,
+                        help="Optional GitHub Project (OWNER/NUMBER) to move the issue to 'In progress' on start")
     args = parser.parse_args()
     result = deliver(args.issue, args.integrate, Path.cwd(), extra_rounds=args.extra_rounds,
-                     reauthorize=args.reauthorize)
+                     reauthorize=args.reauthorize, project=args.project)
     print(json.dumps(result, ensure_ascii=True))
     return int(result["status"] == "BLOCKED")
 
