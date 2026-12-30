@@ -2541,11 +2541,11 @@ class Codex:
             if role == "development":
                 preparation_instructions = (
                     "The controller reports a successful, repository-declared workspace preparation. Use its runtime "
-                    "inside this workspace as the repository documents it; invoke an explicit local interpreter such "
-                    "as .venv/Scripts/python.exe on Windows or .venv/bin/python on POSIX. Shell activation does not "
-                    "persist across calls. Verify the focused real test, do not repeat authorized setup needlessly, "
-                    "and do not request network access. Preparation does not prove a test passed or replace terminal "
-                    "Development validation."
+                    "inside this workspace at the repository root (`.venv/Scripts/python.exe` on Windows or "
+                    "`.venv/bin/python` on POSIX — relative to `workspace_identity.path`, NOT inside subdirectories "
+                    "like `apps/backend/.venv`). Shell activation does not persist across calls. Verify the focused "
+                    "real test, do not repeat authorized setup needlessly, and do not request network access. "
+                    "Preparation does not prove a test passed or replace terminal Development validation."
                 )
             else:
                 preparation_instructions = (
