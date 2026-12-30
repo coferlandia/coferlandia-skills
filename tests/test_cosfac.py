@@ -1461,6 +1461,21 @@ class DeliveryTest(unittest.TestCase):
         self.assertIn("authority", result["reason"].lower())
         self.assertEqual(self.developments, development_count)
 
+    def test_recovery_allows_explicit_reauthorize_after_operator_clarification(self):
+        self.github.interrupt_after_publish = True
+        interrupted = self.delivery()
+        self.github.recovery_notes = [self.github.recovery_notes[0].replace(
+            "Issue authority: test-authority", "Issue authority: previous-authority")]
+        self.github.notes = [note.replace("Issue authority: test-authority", "Issue authority: previous-authority")
+                             for note in self.github.notes]
+
+        from cosfac.cli import deliver
+        result = deliver(ISSUE, False, self.repo, self.github, self.worker, self.root, reauthorize=True)
+
+        self.assertEqual(result["status"], "PR_READY", result)
+        self.assertEqual(result["candidate"], interrupted["candidate"])
+        self.assertTrue(any("Issue authority: test-authority" in note for note in self.github.notes))
+
     def test_recovery_rejects_candidate_base_outside_target_history(self):
         self.github.interrupt_after_publish = True
         self.delivery()

@@ -1389,7 +1389,8 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
     result["status"] = "COMPLETE" if integrate else "PR_READY"
 
 
-def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=None, extra_rounds=0):
+def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=None, extra_rounds=0,
+            reauthorize=False):
     if extra_rounds < 0:
         raise ValueError("extra_rounds must be >= 0")
     round_limit = MAX_ROUNDS + extra_rounds
@@ -1494,16 +1495,16 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                             and (not fields.get("issue") or issue_identity_matches(fields.get("issue"), url))
                             and (not fields.get("pr") or fields["pr"].rstrip("/") in
                                  (str(resumed["number"]), resumed["url"].rstrip("/")))):
-                        if ((fields.get("Issue authority")
-                             and fields["Issue authority"] != github.approved_authority)
-                                or (fields.get("Base ref") and fields["Base ref"] != issue["branch"])):
+                        if (fields.get("Base ref") and fields["Base ref"] != issue["branch"]) or (
+                                not reauthorize and fields.get("Issue authority")
+                                and fields["Issue authority"] != github.approved_authority):
                             conflicting_ancestor_authority = True
                         else:
                             prior_owned_publications.append(fields)
-                    if (exact_legacy_candidate
-                            and ((fields.get("Issue authority")
-                                  and fields["Issue authority"] != github.approved_authority)
-                                 or (fields.get("Base ref") and fields["Base ref"] != issue["branch"]))):
+                    if exact_legacy_candidate and (
+                            (fields.get("Base ref") and fields["Base ref"] != issue["branch"])
+                            or (not reauthorize and fields.get("Issue authority")
+                                and fields["Issue authority"] != github.approved_authority)):
                         raise RuntimeError("Legacy recovery evidence conflicts with current Issue authority or Base ref")
                     if exact_legacy_candidate and fields.get("pr"):
                         recorded_pr = fields["pr"].rstrip("/")
@@ -1520,9 +1521,12 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                     and fields.get("Candidate SHA") == resumed["head"]
                     and issue_identity_matches(fields.get("Issue"), url))
                 if exact_candidate_evidence and (
-                        fields.get("Issue authority") != github.approved_authority
-                        or fields.get("Base ref") != issue["branch"]):
+                        fields.get("Base ref") != issue["branch"]
+                        or (not reauthorize and fields.get("Issue authority") != github.approved_authority)):
                     raise RuntimeError("Recovered candidate evidence does not match the current Issue authority or Base ref")
+                if (exact_candidate_evidence and reauthorize
+                        and fields.get("Issue authority") != github.approved_authority):
+                    progress(f"[Recovery] reauthorizing candidate {resumed['head'][:8]} under updated Issue authority")
                 if (exact_candidate_evidence and fields.get("Base SHA studied") and fields.get("Rounds")):
                     if recovery and recovery["Base SHA studied"] != fields["Base SHA studied"]:
                         raise RuntimeError("Conflicting recovery evidence for the exact PR candidate")
@@ -1709,7 +1713,7 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
         context = {**issue, "base": context_base, "url": url, "number": number, "integrate": integrate}
         if policy_documentation_changes:
             context["policy_documentation_changes"] = policy_documentation_changes
-        pending_qualification = bool(resumed and resumed.get("pending_qualification"))
+        pending_qualification = bool(resumed and resumed.get("pending_qualification") and not reauthorize)
         if pending_qualification:
             github.qualification_activation_at = resumed.get("qualification_activation_at")
             github.qualification_activation_candidate = resumed.get("qualification_activation_candidate")
@@ -1970,8 +1974,11 @@ def main():
                         help="Request Integration; blocked until GitHub can bind exact head and base SHAs")
     parser.add_argument("--extra-rounds", type=int, default=0,
                         help="Explicitly authorize additional correction rounds beyond MAX_ROUNDS without resetting history")
+    parser.add_argument("--reauthorize", action="store_true",
+                        help="Accept an updated Issue authority hash on recovery and revalidate the candidate afresh")
     args = parser.parse_args()
-    result = deliver(args.issue, args.integrate, Path.cwd(), extra_rounds=args.extra_rounds)
+    result = deliver(args.issue, args.integrate, Path.cwd(), extra_rounds=args.extra_rounds,
+                     reauthorize=args.reauthorize)
     print(json.dumps(result, ensure_ascii=True))
     return int(result["status"] == "BLOCKED")
 
