@@ -1856,7 +1856,7 @@ class GitHub:
                 or trigger.get("kind") != "pull-request-label" or not trigger["label"]):
             raise DeliveryBlocked("No supported repository-owned remote Development trigger is declared",
                                   "Restore or adapt the approved Development contract before continuing.")
-        deadline = time.monotonic() + 300
+        deadline = time.monotonic() + 900
         remaining = lambda: min(300, max(0.1, deadline - time.monotonic()))
         pull = self.pull(pr, timeout=remaining())
         if not pull["draft"] or self.snapshot(pr, timeout=remaining()) != expected:
