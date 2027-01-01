@@ -6753,3 +6753,81 @@ class HistoricalMarkerTest(unittest.TestCase):
                 })
             self.assertIn("Do NOT return `fix` for documentation typos", captured["stdin"])
             self.assertIn("prior_review_findings", captured["stdin"])
+
+    def test_sanitize_worker_context_strips_markers_and_existing_pr_comments(self):
+        from cosfac.runtime import _sanitize_worker_context
+        raw = {
+            "title": "FISCAL/S2",
+            "body": "Approved contract.",
+            "base": "a" * 40,
+            "candidate": "b" * 40,
+            "comments": [
+                {"author": "bot", "body": "<!-- cosfac:v1 -->\nState: IN_PROGRESS"},
+                {"author": "bot", "body": "  <!-- coferlandia-ready-for-ci:v1 -->\nState: READY_FOR_CI"},
+                {"author": "bot", "body": "<!-- independent-review:v1 -->\nReady: NO"},
+                {"author": "diego", "body": "Use allowlist referencing <!-- cosfac:v1 --> note in prose."},
+            ],
+            "referenced_issues": [{
+                "repository": "coferlandia/secretarIA", "number": 2868, "body": "Epic body",
+                "comments": [
+                    {"author": "bot", "body": "<!-- cosfac-claim:v1 -->\nclaimed"},
+                    {"author": "diego", "body": "Keep backward compatibility."},
+                ],
+            }],
+            "existing_pr": {"number": 2986, "comments": [{"author": "bot", "body": "huge log"}]},
+            "preparation": {"checks": []},
+        }
+        cleaned = _sanitize_worker_context("development_review", raw)
+        self.assertNotIn("existing_pr", cleaned)
+        self.assertEqual(len(cleaned["comments"]), 1)
+        self.assertIn("Use allowlist", cleaned["comments"][0]["body"])
+        self.assertEqual(len(cleaned["referenced_issues"][0]["comments"]), 1)
+        self.assertEqual(cleaned["referenced_issues"][0]["comments"][0]["body"], "Keep backward compatibility.")
+        self.assertIn("existing_pr", raw)
+
+        minimal = _sanitize_worker_context("development", {
+            **raw, "merge_conflict": True, "conflicted_files": ["PROCESSING_RUNS.md"],
+        })
+        self.assertEqual(minimal["conflicted_files"], ["PROCESSING_RUNS.md"])
+        for omitted in ("body", "comments", "referenced_issues", "existing_pr", "preparation"):
+            self.assertNotIn(omitted, minimal)
+
+    def test_role_references_are_scoped_and_fail_closed(self):
+        from cosfac.runtime import Codex, _extract_markdown_sections
+        worker = Codex.__new__(Codex)
+        worker.catalog = Path(__file__).resolve().parents[1]
+
+        self.assertEqual(worker._role_references("development", {"merge_conflict": True}), "")
+        self.assertEqual(worker._role_references("development_review", {"review_phase": "policy-reconciliation"}), "")
+
+        fix_refs = worker._role_references("development", {"feedback": "fix test"})
+        self.assertIn("## Role: fix-agent", fix_refs)
+        self.assertIn("### Execution integrity", fix_refs)
+        self.assertNotIn("## Role: analyst", fix_refs)
+        self.assertNotIn("## Entry and ownership", fix_refs)
+
+        dev_refs = worker._role_references("development", {})
+        self.assertIn("## Role: coding-agent", dev_refs)
+        self.assertIn("## Test Impact", dev_refs)
+        self.assertIn("## Implementation", dev_refs)
+        self.assertNotIn("## Role: analyst", dev_refs)
+        self.assertNotIn("## Durable READY_FOR_CI handoff", dev_refs)
+
+        dev_rev_refs = worker._role_references("development_review", {"review_phase": "pre-submission"})
+        self.assertIn("## Role: code-reviewer", dev_rev_refs)
+        self.assertIn("## Review", dev_rev_refs)
+        self.assertNotIn("## Test Impact", dev_rev_refs)
+        self.assertNotIn("## Entry and ownership", dev_rev_refs)
+
+        ind_refs = worker._role_references("review", {"integrate": False})
+        self.assertIn("## Evaluation", ind_refs)
+        self.assertIn("## Execution boundary", ind_refs)
+        self.assertNotIn("## Publication destination", ind_refs)
+        self.assertNotIn("# CI — GitHub-native Qualification", ind_refs)
+        self.assertNotIn("# READY_FOR_MERGE v1", ind_refs)
+
+        ind_merge_refs = worker._role_references("review", {"integrate": True})
+        self.assertIn("# READY_FOR_MERGE v1", ind_merge_refs)
+
+        with self.assertRaisesRegex(RuntimeError, "Missing canonical section"):
+            _extract_markdown_sections(worker.catalog, "prompts/chat-reviewer.md", ("## Does Not Exist",))
