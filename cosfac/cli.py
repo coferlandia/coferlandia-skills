@@ -727,10 +727,10 @@ def workspace_identity(work, logical_branch, head_sha, logical_base_sha):
             "logical_branch": logical_branch, "logical_base_sha": logical_base_sha}
 
 
-def recovered_candidate_base(work, candidate, issue_number, target_base=None):
+def recovered_candidate_base(work, candidate, issue_number, target_base=None, max_rounds=MAX_ROUNDS):
     commit = candidate
     expected_subject = f"Implement #{issue_number}"
-    for _ in range(MAX_ROUNDS + 5):
+    for _ in range(max_rounds + 5):
         subject = git(work, "show", "-s", "--format=%s", commit)
         parents = git(work, "show", "-s", "--format=%P", commit).split()
         if len(parents) == 2 and subject.startswith("Merge "):
@@ -1590,7 +1590,8 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                 except ProcessFailed as error:
                     if error.code != 1:
                         raise
-                    candidate_base = recovered_candidate_base(work, resumed["head"], number, target_base=base)
+                    candidate_base = recovered_candidate_base(work, resumed["head"], number, target_base=base,
+                                                              max_rounds=round_limit)
                 try:
                     git(work, "merge-base", "--is-ancestor", historical_target, base)
                 except ProcessFailed as error:
@@ -1640,7 +1641,8 @@ def deliver(url, integrate, checkout, github=None, worker=None, workspace_root=N
                             raise
                 if not verified_ancestor:
                     raise RuntimeError("Recovered PR has no exact candidate and round evidence")
-                candidate_base = recovered_candidate_base(work, resumed["head"], number, target_base=base)
+                candidate_base = recovered_candidate_base(work, resumed["head"], number, target_base=base,
+                                                              max_rounds=round_limit)
                 require_recovered_candidate_lineage(work, candidate_base, resumed["head"])
                 verified_rounds = recovered_candidate_rounds(
                     work, resumed["head"], number, candidate_base, max_rounds=round_limit)
