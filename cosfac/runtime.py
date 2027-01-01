@@ -1782,7 +1782,7 @@ class GitHub:
         title = (f"Development Validation / PR #{number} candidate:{candidate} "
                  f"fingerprint:{fingerprint}")
         matching = [run for run in response["workflow_runs"]
-                    if run.get("name") == "Coferlandia Development Validation"
+                    if run.get("name") in {"Coferlandia Development Validation", title}
                     and run.get("display_title") == title and run.get("head_sha") == candidate
                     and run.get("created_at", "") >= since
                     and any(ref.get("number") == number and ref.get("head", {}).get("sha") == candidate
