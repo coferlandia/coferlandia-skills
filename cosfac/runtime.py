@@ -2029,7 +2029,7 @@ class GitHub:
         last_run_state = None
         last_check_counts = None
         while time.monotonic() < deadline:
-            timeout = min(10, max(0.1, remaining() / 3))
+            timeout = min(60, max(0.1, remaining() / 3))
             if self.snapshot(pr, timeout=timeout) != expected or not self.pull(pr, timeout=timeout)["draft"]:
                 raise RuntimeError("Candidate or Draft state changed during remote Development")
             latest = self.development_run(contract, pull["number"], expected[0], expected[1], fingerprint,
