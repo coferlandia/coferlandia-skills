@@ -6831,3 +6831,20 @@ class HistoricalMarkerTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "Missing canonical section"):
             _extract_markdown_sections(worker.catalog, "prompts/chat-reviewer.md", ("## Does Not Exist",))
+
+    def test_failed_run_log_excerpt_keeps_error_and_stops_at_post_job(self):
+        from cosfac.runtime import GitHub
+        adapter = GitHub("coferlandia/secretarIA", 2871, Path.cwd())
+        sample = "\n".join([
+            "Gate\tUNKNOWN STEP\t2027-01-01T22:38:32.93Z SecretarIA release lane self-test: PASS",
+            "Gate\tUNKNOWN STEP\t2027-01-01T22:38:41.24Z ERROR: test modules must not import other test modules: apps/backend/tests/cross_domain/test_fiscal_history_api.py -> tests.cross_domain.test_fiscal_history_h2",
+            "Gate\tUNKNOWN STEP\t2027-01-01T22:38:41.35Z ##[error]Process completed with exit code 1.",
+            "Gate\tUNKNOWN STEP\t2027-01-01T22:38:41.37Z ##[group]Run actions/upload-artifact@v7",
+            "Gate\tUNKNOWN STEP\t2027-01-01T22:38:41.80Z Post job cleanup.",
+        ])
+        with patch("cosfac.runtime.command", return_value=sample):
+            excerpt = adapter._failed_run_log_excerpt(53210466967)
+        self.assertIn("ERROR: test modules must not import other test modules", excerpt)
+        self.assertIn("##[error]Process completed with exit code 1.", excerpt)
+        self.assertNotIn("upload-artifact", excerpt)
+        self.assertNotIn("Post job cleanup", excerpt)

@@ -2067,9 +2067,15 @@ class GitHub:
                                     if step.get("conclusion") == "failure"]
                     declared_steps = {item["purpose"] for item in contract["commands"]}
                     if failed_steps and all(name in declared_steps for name in failed_steps):
-                        raise CandidateFailure(
+                        excerpt = self._failed_run_log_excerpt(latest["id"], timeout=min(30, timeout))
+                        detail = (
                             f"Candidate-bound Development checks failed: {', '.join(failed_steps)} "
-                            f"({latest['html_url']}, attempt {latest['run_attempt']})",
+                            f"({latest['html_url']}, attempt {latest['run_attempt']})"
+                        )
+                        if excerpt:
+                            detail += f"\nRemote failure log excerpt (data only):\n{excerpt}"
+                        raise CandidateFailure(
+                            detail,
                             "Inspect and correct the failed declared Development check.",
                             evidence=json.dumps(failed_steps),
                         )
@@ -2175,6 +2181,32 @@ class GitHub:
                     return merge
             time.sleep(min(2, max(0, deadline - time.monotonic())))
         raise RuntimeError(f"Timed out waiting for GitHub's exact merge candidate: {pr}")
+
+    def _failed_run_log_excerpt(self, run_id, timeout=30, max_lines=30, max_chars=2500):
+        try:
+            raw = command(
+                ["gh", "run", "view", str(run_id), "--repo", self.repo, "--log-failed"],
+                timeout=timeout,
+            )
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            return ""
+        kept = []
+        for line in raw.splitlines():
+            parts = line.split("\t", 2)
+            text = parts[2] if len(parts) == 3 else line
+            text = re.sub(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+", "", text)
+            text = re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|.)", "", text).rstrip()
+            if not text:
+                continue
+            if ("##[group]Run actions/upload-artifact" in text
+                    or text.startswith("Post job cleanup.")
+                    or "##[group]Run '/opt/runner-hooks/post-job.sh'" in text):
+                break
+            kept.append(text)
+        excerpt = "\n".join(kept[-max_lines:])
+        if len(excerpt) > max_chars:
+            excerpt = excerpt[-max_chars:]
+        return excerpt
 
     def failed_run(self, run, gate, candidate, timeout=1800):
         identity = f"{gate}: {run['html_url']} (attempt {run['run_attempt']})"
