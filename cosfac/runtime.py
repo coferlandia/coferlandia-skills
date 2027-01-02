@@ -2871,29 +2871,50 @@ class Codex:
                     "documentation updates (such as issue assignment or Project status notes); report those as notes "
                     "in `detail` and return `pass`. Do not modify files."
                 )
-            else:
-                re_review_note = (
-                    " This is a re-review after a prior `FIX`. Verify that the previously reported blockers "
-                    "in `prior_review_findings` are resolved and check only the changed lines for regressions; "
-                    "do NOT re-audit unrelated code from scratch or invent new minor nits."
-                    if context.get("prior_review_findings") else ""
-                )
+            elif context.get("review_mode") == "verify-fixes" or context.get("prior_review_findings"):
                 instructions = (
-                    f"Perform the Development-controller review phase {context.get('review_phase')}. This is not "
-                    "the downstream Independent Review. Focus strictly on real functional defects, failing or "
-                    "missing required tests, security/privacy leaks, or violations of the frozen Development "
-                    "contract (`commands`, `services`, `working_directory`, workflows). Do NOT return `fix` for "
-                    "documentation typos, accent/encoding nits (such as `?` in prose), formatting, blank lines, "
-                    "naming preferences, or speculative edge cases outside the approved issue contract. "
-                    "Confirm the candidate is ready for the repository's declared remote Development checks "
-                    "when phase is pre-submission, or confirm the GREEN evidence and candidate obligations "
-                    "when phase is terminal-after-green. Treat only entries in unrun_checks as pending; validation "
-                    "entries are evidence and may be passing. Never report evidence as passing unless the exact "
-                    "candidate-bound entries say so. "
-                    "Check that declared commands, services and working directory match the frozen base contract, "
-                    "and that the candidate does not alter those contracts. Return pass only when safe to submit this "
-                    f"exact candidate; otherwise return fix or blocked with a concrete functional reason.{re_review_note} "
+                    f"Perform the Development-controller review phase {context.get('review_phase')} in "
+                    "`verify-fixes` mode after a prior full review returned `FIX`. This is NOT a fresh full audit. "
+                    "Your scope is STRICTLY bounded to two checks: "
+                    "(1) confirm whether each blocker listed in `prior_review_findings` is resolved, and "
+                    "(2) inspect ONLY the changed lines in `delta_diff` (`review_baseline_sha..candidate`) "
+                    "for direct regressions or violations of the frozen Development contract. "
+                    "Do NOT re-audit unchanged files, do NOT search unrelated code for new edge cases, and "
+                    "Do NOT return `fix` for documentation typos, accent/encoding nits (such as `?` in prose), "
+                    "formatting, naming preferences, or any finding outside `prior_review_findings` and `delta_diff`. "
+                    "Treat only entries in unrun_checks as pending. Return `pass` when all previously reported "
+                    "blockers are resolved with no direct regression in the delta; otherwise return `fix` listing "
+                    "ONLY the still-open items or direct delta regression. Do not modify files."
+                )
+            elif context.get("review_mode") == "verify-green-evidence":
+                instructions = (
+                    "Perform phase `terminal-after-green` in `verify-green-evidence` mode. "
+                    "This exact candidate already passed the `pre-submission` code review and the repository's "
+                    "remote Development Validation gate just completed GREEN. Do NOT re-audit the source code "
+                    "from scratch or invent new code findings. Confirm ONLY that the GREEN candidate-bound "
+                    "evidence in `validation` matches this candidate and the frozen Development contract "
+                    "(`commands`, `services`, `working_directory`, workflows) with no unrun checks left. "
+                    "Return `pass` unless evidence is missing, stale, or the frozen contract was violated. "
                     "Do not modify files."
+                )
+            else:
+                instructions = (
+                    f"Perform the Development-controller review phase {context.get('review_phase')} (`full` mode). "
+                    "This is the single full Development review pass before remote checks — NOT the downstream "
+                    "Independent Review. Focus strictly on real functional defects, failing or missing required "
+                    "tests, security/privacy leaks, or violations of the frozen Development contract "
+                    "(`commands`, `services`, `working_directory`, workflows). Report ALL material blockers "
+                    "together in ONE consolidated list so the Fix Agent can resolve them in one round instead of "
+                    "one by one. Do NOT return `fix` for documentation typos, accent/encoding nits (such as `?` "
+                    "in prose), formatting, blank lines, naming preferences, or speculative edge cases outside "
+                    "the approved issue contract. Confirm the candidate is ready for the repository's declared "
+                    "remote Development checks when phase is pre-submission, or confirm the GREEN evidence and "
+                    "candidate obligations when phase is terminal-after-green. Treat only entries in unrun_checks "
+                    "as pending; validation entries are evidence and may be passing. Never report evidence as "
+                    "passing unless the exact candidate-bound entries say so. Check that declared commands, "
+                    "services and working directory match the frozen base contract, and that the candidate does "
+                    "not alter those contracts. Return pass only when safe to submit this exact candidate; "
+                    "otherwise return fix or blocked with a concrete functional reason. Do not modify files."
                 )
         else:
             keys.update(environment=["YES", "NO"], closeout=["CLOSE", "KEEP_OPEN"],

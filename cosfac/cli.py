@@ -968,8 +968,22 @@ def development_review(work, root, worker, context, result, validation, round_nu
                          if phase == "pre-submission" and remote_development_enabled(validation, result) else []),
         "review_phase": phase,
     }
-    if result.get("prior_review_findings") and phase == "pre-submission":
+    if phase == "pre-submission" and result.get("prior_review_findings"):
+        payload["review_mode"] = "verify-fixes"
         payload["prior_review_findings"] = result["prior_review_findings"]
+        baseline = result.get("review_baseline_sha")
+        if baseline and git(work, "cat-file", "-t", baseline, allow_failure=True) == "commit":
+            payload["review_baseline_sha"] = baseline
+            changed = git(work, "diff", "--name-only", baseline, candidate, allow_failure=True)
+            if changed:
+                payload["changed_since_review"] = changed.splitlines()
+            delta = git(work, "diff", baseline, candidate, allow_failure=True)
+            if delta:
+                payload["delta_diff"] = delta[:16000]
+    elif phase == "pre-submission":
+        payload["review_mode"] = "full"
+    elif phase == "terminal-after-green":
+        payload["review_mode"] = "verify-green-evidence"
     verdict = worker_result(worker, "development_review", review, payload)
     result.setdefault("agent_runs", []).append(verdict["_cosfac_execution"])
     if git(review, "status", "--porcelain") or git(review, "rev-parse", "HEAD") != candidate:
@@ -1186,6 +1200,7 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
                                         round_number, "pre-submission")
         if pre_review["status"] == "fix":
             result["prior_review_findings"] = pre_review["detail"]
+            result["review_baseline_sha"] = candidate
             record_review_findings(github, pr, candidate, result["base_observed"], context["branch"],
                                    "pre-submission", pre_review, context)
             raise CandidateFailure(pre_review["detail"], "Address the Development pre-submission findings before activation.")
@@ -1193,6 +1208,8 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
             record_review_findings(github, pr, candidate, result["base_observed"], context["branch"],
                                    "pre-submission", pre_review, context)
             raise DeliveryBlocked(pre_review["detail"], "Resolve the Development pre-submission blocker before activation.")
+        result.pop("review_baseline_sha", None)
+        result.pop("prior_review_findings", None)
         github.require_issue(current_base)
         result["stage"] = "remote Development Validation"
         progress(f"[Development Validation] GitHub Actions - candidate {candidate[:8]} - starting")

@@ -6848,3 +6848,56 @@ class HistoricalMarkerTest(unittest.TestCase):
         self.assertIn("##[error]Process completed with exit code 1.", excerpt)
         self.assertNotIn("upload-artifact", excerpt)
         self.assertNotIn("Post job cleanup", excerpt)
+
+    def test_development_review_modes_bound_re_reviews_and_green_checks(self):
+        from cosfac.runtime import Codex
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            git(repo, "init", "-b", "main")
+            git(repo, "config", "user.name", "Fixture")
+            git(repo, "config", "user.email", "fixture@example.invalid")
+            (repo / "AGENTS.md").write_text("Rules.\n", encoding="utf-8")
+            git(repo, "add", "AGENTS.md")
+            git(repo, "commit", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            worker = Codex.__new__(Codex)
+            worker.executable = "codex"
+            worker.catalog = Path(__file__).resolve().parents[1]
+            worker.registry = json.loads((worker.catalog / "prompts/registry.json").read_text(encoding="utf-8"))
+            worker.windows_config = []
+            seen = {}
+
+            def run(mode_key):
+                def fake_command(args, **kwargs):
+                    if args[0] == "git":
+                        return command(args, **kwargs)
+                    seen[mode_key] = kwargs["stdin"]
+                    out = Path(args[args.index("--output-last-message") + 1])
+                    out.write_text(json.dumps({"status": "pass", "detail": "ok"}), encoding="utf-8")
+                    return ""
+                return fake_command
+
+            with patch("cosfac.runtime.command", side_effect=run("full")):
+                worker("development_review", repo, {
+                    "base": base, "candidate": base, "review_phase": "pre-submission",
+                    "review_mode": "full", "validation": [], "unrun_checks": [],
+                })
+            with patch("cosfac.runtime.command", side_effect=run("verify")):
+                worker("development_review", repo, {
+                    "base": base, "candidate": base, "review_phase": "pre-submission",
+                    "review_mode": "verify-fixes", "prior_review_findings": "Fix A",
+                    "review_baseline_sha": base, "delta_diff": "+fixed A",
+                    "validation": [], "unrun_checks": [],
+                })
+            with patch("cosfac.runtime.command", side_effect=run("green")):
+                worker("development_review", repo, {
+                    "base": base, "candidate": base, "review_phase": "terminal-after-green",
+                    "review_mode": "verify-green-evidence", "validation": ["gate: PASS"],
+                    "unrun_checks": [],
+                })
+            self.assertIn("ONE consolidated list", seen["full"])
+            self.assertIn("STRICTLY bounded to two checks", seen["verify"])
+            self.assertIn("Do NOT re-audit unchanged files", seen["verify"])
+            self.assertIn("delta_diff", seen["verify"])
+            self.assertIn("verify-green-evidence", seen["green"])
+            self.assertIn("Do NOT re-audit the source code", seen["green"])
