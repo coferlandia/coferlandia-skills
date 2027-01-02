@@ -1178,7 +1178,9 @@ def qualify(work, root, github, worker, context, result, assessment, validation,
         completed = {"remote-development": result.get("development_evidence", "verified candidate-bound run")}
     elif remote:
         github.require_issue(current_base)
-        verify_policy_before_activation(work, github, current_base, base, validation, config)
+        verify_policy_before_activation(
+            work, github, current_base, result.get("development_freeze_base") or base,
+            validation, config)
         pre_review = development_review(work, root, worker, context, result, validation,
                                         round_number, "pre-submission")
         if pre_review["status"] == "fix":
