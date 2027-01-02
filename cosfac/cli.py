@@ -824,14 +824,15 @@ def develop(work, root, worker, github, context, result, validation, runner, rou
     result.pop("development_run_base", None)
     observed_base = github.ref(context["branch"])
     prepare_base_ref(work, context["branch"], observed_base, github.fetch_base)
+    policy_base = result.get("development_freeze_base") or base
     policy_paths = sorted({"AGENTS.md", PROFILE, DEVELOPMENT, ".github/workflows",
                            *validation.get("documentation", [])})
-    if git(work, "diff", "--name-only", base, observed_base, "--", *policy_paths):
+    if git(work, "diff", "--name-only", policy_base, observed_base, "--", *policy_paths):
         raise DeliveryBlocked("Target validation policy changed while Development was running",
                               "Reconcile the current target's validation policy before running local checks.")
     result["base_observed"] = observed_base
     result["development_freeze_base"] = observed_base
-    if git(work, "diff", "--name-only", base, candidate, "--", PROFILE, DEVELOPMENT):
+    if git(work, "diff", "--name-only", policy_base, candidate, "--", PROFILE, DEVELOPMENT):
         raise RuntimeError("Candidate changed the validation contracts. Reconcile with repository authority.")
     if git(work, "diff", "--name-only", base, candidate, "--", ".github/workflows"):
         raise RuntimeError("Candidate changed GitHub Actions workflows. Reconcile with repository authority.")
