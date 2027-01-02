@@ -741,6 +741,12 @@ def recovered_candidate_base(work, candidate, issue_number, target_base=None, ma
                 except ProcessFailed as error:
                     if error.code != 1:
                         raise
+                try:
+                    git(work, "merge-base", "--is-ancestor", parents[1], target_base)
+                    return parents[1]
+                except ProcessFailed as error:
+                    if error.code != 1:
+                        raise
             commit = parents[0]
             continue
         if subject != expected_subject:
