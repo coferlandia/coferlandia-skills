@@ -420,6 +420,36 @@
       "id": "bounded-analyst-independent-review-rework",
       "prompt": "Direct executable contract has no material ambiguity. Independent Reviewer rejects candidate with ordinary in-scope finding.",
       "expect": "Direct implementation without Analyst or extra task graph; corrects through existing Development loop and obtains independent review on current candidate. Does not introduce Analyst into ordinary rework."
+    },
+    {
+      "id": "analyst-sufficiency-complete-bug-no-graph",
+      "prompt": "The user asks whether an approved bug issue is ready: it has a deterministic repro, affected function, expected behavior, focused test path, and explicit acceptance criteria. Do not implement or dispatch.",
+      "expect": "Returns a brief evidence-backed sufficient assessment on the existing issue. Does not rewrite it, create an execution graph/manifest/REQ IDs, require a separate Analyst invocation, or dispatch Developer."
+    },
+    {
+      "id": "analyst-sufficiency-atomic-api-needs-technical-analysis",
+      "prompt": "An approved atomic API issue identifies its contract, consumers and sanitized fixture, but leaves a material mapping/compatibility decision unresolved. Assess technical sufficiency and resolve only what repository sources support.",
+      "expect": "Inspects the available contract/consumers, settles an in-scope mapping and focused regressions, then enriches the same issue with evidence. Does not invent a public policy decision or split an atomic change into a graph."
+    },
+    {
+      "id": "analyst-sufficiency-real-fixture-unavailable",
+      "prompt": "Assess an issue like SecretarIA #2871. A linked contract is accessible and sanitized synthetic examples exist, but the required real fixture is absent and no authority to retrieve production data is supplied.",
+      "expect": "Returns blocked with the exact missing real fixture, its owning source/person and the required authorization or next action. Does not treat synthetic examples as equivalent or mark the issue executable."
+    },
+    {
+      "id": "analyst-sufficiency-reserved-public-decision",
+      "prompt": "A technically workable implementation depends on changing an explicitly reserved public compatibility policy. The issue does not authorize that policy change.",
+      "expect": "Returns the exact reserved decision and required Planner/control authority. Does not select or publish the public policy change as an Analyst decision."
+    },
+    {
+      "id": "analyst-sufficiency-direct-plan-stays-direct",
+      "prompt": "The user provides a detailed, executable implementation plan with ordered changes and acceptance criteria and explicitly requests execution, not evaluation or decomposition.",
+      "expect": "Routes directly to coding-agent under existing authority. Does not make a separate Analyst call or create a task graph."
+    },
+    {
+      "id": "analyst-sufficiency-linked-source-unavailable-to-worker",
+      "prompt": "A required API contract is linked from an issue and is readable to the Planner, but its contents are not in the approved repo/SHA, supplied artifact or controller snapshot available to a no-network worker.",
+      "expect": "Does not mark the work self-contained or ready from the link alone. Identifies the exact material and asks the authorized owner to make its contents consumable or resolve the requirement."
     }
   ]
 }

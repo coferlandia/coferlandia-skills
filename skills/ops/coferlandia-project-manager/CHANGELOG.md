@@ -1,5 +1,17 @@
 # Changelog — coferlandia-project-manager
 
+## 0.13.0 — 2026-12-25
+
+### Changed
+
+- Applies technical-sufficiency criteria while retaining explicit workflow selection and direct-plan execution.
+
+## 0.12.0 — 2026-12-22
+
+### Changed
+
+- Clarifies that the PM may use technical-sufficiency criteria while retaining workflow selection and direct-plan execution.
+
 ## 0.11.0 — 2026-12-02
 
 ### Changed

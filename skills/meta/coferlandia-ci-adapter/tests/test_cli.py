@@ -61,6 +61,7 @@ class AdapterCLITests(unittest.TestCase):
         profile["token"] = "abc"
         with self.assertRaises(ValueError):
             module.validate_profile(profile)
+
         profile = self.sample()
         profile["github"]["gates"][0]["allowed_conclusions"] = []
         with self.assertRaises(ValueError):
@@ -72,6 +73,15 @@ class AdapterCLITests(unittest.TestCase):
         profile = self.sample()
         profile["local"]["environment"] = ["API_TOKEN=super-secret"]
         with self.assertRaises(ValueError):
+            module.validate_profile(profile)
+
+    def test_workspace_setup_is_not_allowed_in_qualification_profile(self):
+        module = load_profile_module()
+        profile = self.sample()
+        profile["workspace_setup"] = [
+            {"id": "prepare", "command": "python prepare.py", "purpose": "Prepare local workspace"}
+        ]
+        with self.assertRaisesRegex(ValueError, "unknown top-level fields: .*workspace_setup"):
             module.validate_profile(profile)
 
     def test_profile_supports_ready_for_review_activation_and_fingerprints_it(self):

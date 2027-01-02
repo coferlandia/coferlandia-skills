@@ -24,6 +24,8 @@ class ProjectManagerWorkflowContractTests(unittest.TestCase):
     def test_direct_capable_agent_path_does_not_require_analyst(self) -> None:
         self.assertIn("Direct capable-agent execution", self.text)
         self.assertIn("Analyst decomposition is not mandatory", self.text)
+        self.assertIn("use the Analyst's technical-sufficiency criteria to choose whether analysis is needed", self.text)
+        self.assertIn("retains workflow selection", self.text)
 
     def test_local_fallback_does_not_restore_pm_task_database(self) -> None:
         self.assertIn(".agent/work-items/<epic>/", self.text)

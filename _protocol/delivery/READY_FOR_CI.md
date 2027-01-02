@@ -31,10 +31,17 @@ Validity requires all of the following:
 
 > Compatibility: an existing schema-v1 handoff created by an older controller may contain `Base SHA synchronized` instead of `Base SHA observed`. Qualification may treat that exact SHA as the historical observed base for the unchanged candidate. New Development handoffs write only `Base SHA observed`; the legacy field does not restore routine-currentization semantics.
 
+Schema-v1 producers that predate COSFAC's base-advance evidence fields remain valid. If
+`Development run base SHA` is absent, no separate remote run base was recorded. If
+`Qualification base SHA` is absent, use `Base SHA observed` as the Qualification base. New
+COSFAC handoffs include these fields when their values are known.
+
 - the recorded Candidate SHA equals the current PR head;
 - when repository policy exposes a controlling PR work item, the `Issue:` field matches that exact current identity; the same controlling work-item identity must be preserved through `READY_FOR_MERGE` and Integration closeout;
 - the handoff exists and validates before any repository-declared Qualification activation mutation such as Draft -> Ready; activation never backfills or implies `READY_FOR_CI`;
 - `Base SHA observed` identifies the exact authoritative development base seen when Development froze the candidate;
+- when present, `Development run base SHA` identifies the exact base attached to the remote Development run; this may differ from the freeze base if the target advanced before activation;
+- when present, `Qualification base SHA` identifies the exact current target base used for Qualification; when absent, it is the `Base SHA observed` value;
 - base advancement by itself does not require Development to mutate the candidate or refresh candidate-bound evidence; any repository policy that explicitly requires pre-Qualification synchronization remains authoritative and must be satisfied before handoff;
 - development validation evidence was produced against that exact Candidate SHA;
 - `Development evidence` is present, identifies the exact candidate as `candidate:<sha>`, and the handoff's PR number and branch match the current pull request;

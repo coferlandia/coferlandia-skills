@@ -33,7 +33,7 @@ jobs:
       - name: Record Development contract
         shell: bash
         run: |
-          echo "Development contract fingerprint: 28fd45a6c2d2ad564a9688520bfec757228f81b4de82e0ff38d57853bb9510b3" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Development contract fingerprint: 6cc897ea4738faf9637068ce36bffadbff949fa0f1757d20e9a9c7900165a80c" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "Candidate SHA: ${{ github.event.pull_request.head.sha }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: "Set up Python"
         uses: "actions/setup-python@v7"
@@ -48,7 +48,7 @@ jobs:
         shell: bash
         working-directory: "."
         run: |
-          python skills/meta/coferlandia-ci-adapter/scripts/coferlandia-ci-adapter-cli.py profile check --profile .coferlandia/ci/profile.json --expect-fingerprint a1134ddd0e1ab9bc78f1f59067f36acf0755c6ab3bf7dbd74f56bc8c2fbb9625 --json
+          python skills/meta/coferlandia-ci-adapter/scripts/coferlandia-ci-adapter-cli.py profile check --profile .coferlandia/ci/profile.json --expect-fingerprint c2f659130dcbdc6ca08c844e9679d74060d83c232cfe0f0c20e9ed101bede8b8 --json
       - name: "Validate changed Chat prompt and shared delivery contracts"
         shell: bash
         working-directory: "."

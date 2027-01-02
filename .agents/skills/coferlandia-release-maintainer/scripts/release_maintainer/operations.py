@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import stat
+import subprocess
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,7 @@ from .model import (
     plugin_version,
     render_readme_block,
     render_release_section,
+    run_git,
     set_skill_version,
     skill_version,
     unreleased_body,
@@ -155,7 +158,10 @@ def check_release(root: Path, base: str | None, release_ready: bool) -> dict[str
                 if json.loads(old_plugin_text).get("version") == current_plugin:
                     errors.append("shipped surface changed without repo/plugin version bump")
         except ReleaseError as error:
-            warnings.append(str(error))
+            if release_ready:
+                errors.append(f"release-ready comparison failed: {error}")
+            else:
+                warnings.append(str(error))
 
     return {
         "command": "check",
@@ -241,9 +247,14 @@ def build_package(root: Path, output: Path, verify: bool) -> tuple[dict[str, Any
     if temporary.exists():
         temporary.unlink()
     files = list(iter_package_files(root))
+    tracked_modes = package_file_modes(root)
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path in files:
-            archive.write(path, path.relative_to(root).as_posix())
+            entry = zipfile.ZipInfo(path.relative_to(root).as_posix(), (1980, 1, 1, 0, 0, 0))
+            entry.create_system = 3
+            entry.external_attr = package_file_mode(root, path, tracked_modes) << 16
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(entry, path.read_bytes())
     temporary.replace(output)
 
     errors: list[str] = []
@@ -288,6 +299,30 @@ def build_package(root: Path, output: Path, verify: bool) -> tuple[dict[str, Any
         "errors": errors,
     }
     return result, 0 if not errors else 1
+
+
+def package_file_modes(root: Path) -> dict[str, int]:
+    tracked = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--stage", "-z"],
+        capture_output=True,
+        check=False,
+    )
+    modes = {}
+    for entry in tracked.stdout.split(b"\0"):
+        metadata, separator, relative = entry.partition(b"\t")
+        if not separator:
+            continue
+        mode = metadata.split(b" ", 1)[0]
+        if mode in {b"100644", b"100755"}:
+            modes[relative.decode("utf-8", "surrogateescape")] = int(mode, 8)
+    return modes
+
+
+def package_file_mode(root: Path, path: Path, tracked_modes: dict[str, int] | None = None) -> int:
+    relative = path.relative_to(root).as_posix()
+    if tracked_modes is not None and relative in tracked_modes:
+        return tracked_modes[relative]
+    return 0o100755 if stat.S_IMODE(path.stat().st_mode) & 0o111 else 0o100644
 
 
 def self_check(root: Path) -> tuple[dict[str, Any], int]:

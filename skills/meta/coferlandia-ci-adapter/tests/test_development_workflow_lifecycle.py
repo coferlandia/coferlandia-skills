@@ -64,7 +64,7 @@ class DevelopmentWorkflowLifecycleTests(unittest.TestCase):
             }
             workflow = module.render_development_workflow(contract)
             self.assertNotIn("\nconcurrency:", workflow)
-            self.assertIn("    concurrency:\n      group: coferlandia-development-${{ github.event.pull_request.number }}\n      cancel-in-progress: true", workflow)
+            self.assertIn("    concurrency:\n      group: coferlandia-development-${{ github.event.pull_request.number }}\n      cancel-in-progress: false", workflow)
             self.assertNotIn("workflow_dispatch:", workflow)
             self.assertIn('branches: ["dev", "main"]', workflow)
             self.assertIn("persist-credentials: false", workflow)
